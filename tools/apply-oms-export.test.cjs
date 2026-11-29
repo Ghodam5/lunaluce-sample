@@ -175,3 +175,31 @@ test('v69 OMSの下書きに無い定型文でも、商品の注意事項が使�
     require(path.join(tmp, 'tools/notice-templates.cjs')).load();
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('OMSとサイトの元データが違っても、未編集なら差分ゼロ、題名変更なら題名だけ', () => {
+  const tmp = sandbox();
+  try {
+    const draft = draftOf(tmp);
+    const card = draft.cards.find(c => c.id === 'recommended-features');
+    const cardPath = 'site-src/home-promos/' + card.id + '.json';
+    const original = read(path.join(tmp, cardPath));
+    card.tiles[0].image = 'images/oms-old-image.png';
+    draft.notices = [];
+    draft.productLayout = { side: ['buy'], below: [] };
+    draft.siteBaseline = structuredClone(draft);
+    const unchanged = run(tmp, draft);
+    a.deepEqual(unchanged.errors, []);
+    a.deepEqual(unchanged.applied, []);
+
+    card.title = '反映テスト用の題名';
+    const changed = run(tmp, draft);
+    a.deepEqual(changed.errors, []);
+    a.deepEqual(changed.applied.flatMap(x => x.files), [cardPath]);
+    a.deepEqual(read(path.join(tmp, cardPath)), { ...original, title: card.title });
+    a.deepEqual(run(tmp, draft).applied.flatMap(x => x.files), []);
+
+    card.title = '別の題名';
+    a.match(run(tmp, draft).errors[0].error, /サイト側でもカードを変更済み/);
+    a.equal(read(path.join(tmp, cardPath)).title, '反映テスト用の題名');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
