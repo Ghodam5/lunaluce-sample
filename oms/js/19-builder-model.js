@@ -68,6 +68,8 @@
         b.sections = cloneData(data.homeSections || []); // トップの商品の段（2.24）
         b.listing = {};
         b.plans = [];
+        b.siteExportBase = cloneData(builderExportPayload());
+        b.siteDaysBase = JSON.stringify(b.days);
         b.base = builderSnapshot();
         try {
           const ups = JSON.parse(localStorage.getItem(BUILDER_UPLOAD_KEY) || 'null');
@@ -388,6 +390,16 @@
       if (kind === 'campaign') { card.badge = ''; card.showCountdown = true; card.startsAt = ''; card.endsAt = ''; card.timeZone = 'Asia/Tokyo'; }
       return card;
     }
+    function builderSiteExportPayload() {
+      const payload = builderExportPayload();
+      const base = state.builder.siteExportBase;
+      const keys = ['manifest', 'cards', 'homeSections', 'notices', 'noticeTemplates',
+        'productLayout', 'businessDays', 'texts', 'storeInfo', 'productTax', 'uploads'];
+      if (JSON.stringify(state.builder.days) === state.builder.siteDaysBase) payload.businessDays = base.businessDays;
+      payload.siteBaseline = Object.fromEntries(keys.map(function (key) { return [key, base[key]]; }));
+      return payload;
+    }
+
     function builderExportPayload() {
       const b = state.builder;
       return {
