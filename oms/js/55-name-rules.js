@@ -96,23 +96,23 @@
     function renderNameRulesTab(host) {
       function listHtml(kind, title, lead) {
         const list = state.nameRules[kind];
-        return '<section class="nr-sec"><h3>' + title + '</h3><p class="sub">' + lead + '</p><table class="nr-table"><thead><tr><th>名前</th>' + state.nameRules.kinds.map(function (u) { return '<th>' + escapeHtml(u.name) + '</th>'; }).join('') + '<th>並び</th><th></th></tr></thead><tbody>' +
+        return '<section class="nr-sec"><h3>' + title + '</h3><p class="sub">' + lead + '</p><div class="nr-table-scroll" tabindex="0" role="region" aria-label="' + title + 'の一覧"><table class="nr-table"><thead><tr><th>名前</th>' + state.nameRules.kinds.map(function (u) { return '<th>' + escapeHtml(u.name) + '</th>'; }).join('') + '<th>並び</th><th></th></tr></thead><tbody>' +
           list.map(function (r, i) {
             return '<tr><td><input type="text" maxlength="40" value="' + escapeHtml(r.name) + '" data-nr="name" data-kind="' + kind + '" data-i="' + i + '"></td>' +
               state.nameRules.kinds.map(function (u) { return '<td class="nr-c"><input type="checkbox" data-nr="use" data-use="' + u.id + '" data-kind="' + kind + '" data-i="' + i + '"' + (!r.uses || r.uses[u.id] !== false ? ' checked' : '') + ' aria-label="' + escapeHtml(u.name) + 'に使う"></td>'; }).join('') +
               '<td class="nr-c"><button type="button" data-nr="up" data-kind="' + kind + '" data-i="' + i + '"' + (i ? '' : ' disabled') + '>↑</button><button type="button" data-nr="down" data-kind="' + kind + '" data-i="' + i + '"' + (i < list.length - 1 ? '' : ' disabled') + '>↓</button></td>' +
               '<td class="nr-c"><button type="button" class="nr-del" data-nr="del" data-kind="' + kind + '" data-i="' + i + '">消す</button></td></tr>';
-          }).join('') + '</tbody></table><button type="button" class="nr-add" data-nr="add" data-kind="' + kind + '">＋ ' + title + 'を足す</button></section>';
+          }).join('') + '</tbody></table></div><button type="button" class="nr-add" data-nr="add" data-kind="' + kind + '">＋ ' + title + 'を足す</button></section>';
       }
       function kindsHtml() {
         const ks = state.nameRules.kinds;
-        return '<section class="nr-sec"><h3>加工の種類</h3><p class="sub">シール・のし・カード・レーザー彫刻など、名入れする物や作業の種類。足す・消す・名前を変える・並べ替えができます。料金の決まりと、書体・色の「どこに使うか」の欄になります。</p><table class="nr-table"><thead><tr><th>名前</th><th>使っている料金の決まり</th><th>並び</th><th></th></tr></thead><tbody>' +
+        return '<section class="nr-sec"><h3>加工の種類</h3><p class="sub">シール・のし・カード・レーザー彫刻など、名入れする物や作業の種類。足す・消す・名前を変える・並べ替えができます。料金の決まりと、書体・色の「どこに使うか」の欄になります。</p><div class="nr-table-scroll" tabindex="0" role="region" aria-label="加工の種類の一覧"><table class="nr-table"><thead><tr><th>名前</th><th>使っている料金の決まり</th><th>並び</th><th></th></tr></thead><tbody>' +
           ks.map(function (k, i) {
             const used = state.nameRules.feeRules.filter(function (r) { return r.kind === k.id; }).length;
             return '<tr><td><input type="text" maxlength="30" value="' + escapeHtml(k.name) + '" data-nr="kname" data-i="' + i + '" aria-label="加工の種類の名前"></td><td class="nr-c">' + used + '件</td>' +
               '<td class="nr-c"><button type="button" data-nr="kup" data-i="' + i + '"' + (i ? '' : ' disabled') + '>↑</button><button type="button" data-nr="kdown" data-i="' + i + '"' + (i < ks.length - 1 ? '' : ' disabled') + '>↓</button></td>' +
               '<td class="nr-c"><button type="button" class="nr-del" data-nr="kdel" data-i="' + i + '"' + (used || ks.length < 2 ? ' disabled title="料金の決まりで使っている間は消せません"' : '') + '>消す</button></td></tr>';
-          }).join('') + '</tbody></table><button type="button" class="nr-add" data-nr="kadd">＋ 加工の種類を足す</button></section>';
+          }).join('') + '</tbody></table></div><button type="button" class="nr-add" data-nr="kadd">＋ 加工の種類を足す</button></section>';
       }
       function paint() {
         const rules = state.nameRules.feeRules;

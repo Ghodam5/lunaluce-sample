@@ -22,7 +22,7 @@
     function workOrderHtml(order) {
       const view = designView(order);
       const counts = partCounts(order);
-      const fees = feeNumbers(order);
+      const fees = feeNumbers(order, state.draft);
       const d = state.draft || {};
       const delivery = d.delivery || order.deliveryDate || '';
       const rush = order.rushTicket

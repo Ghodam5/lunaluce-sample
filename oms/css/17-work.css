@@ -126,11 +126,13 @@
     .nr-note { padding: 8px 12px; border-radius: 8px; background: var(--champagne-soft); color: var(--taupe); font-size: 13px; }
     .nr-sec { margin: 14px 0; padding: 14px; background: var(--white); border: 1px solid var(--line); border-radius: 12px; }
     .nr-sec h3 { margin: 0 0 2px; }
-    .nr-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 8px; }
-    .nr-form label { display: grid; gap: 4px; font-size: 12px; color: var(--taupe); }
+    .nr-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 10px; margin-top: 8px; }
+    .nr-form label { min-width: 0; display: grid; gap: 4px; font-size: 12px; color: var(--taupe); }
+    .nr-form input, .nr-form select { min-width: 0; }
     .nr-form input[type="number"] { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
     .nr-form .nr-chk { display: flex; align-items: center; gap: 6px; color: var(--ink); font-size: 13px; }
     .nr-eg { margin: 10px 0 0; padding: 8px 12px; background: var(--ivory-warm); border-radius: 8px; font-size: 13px; }
+    .nr-table-scroll { overflow-x: auto; }
     .nr-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
     .nr-table th { white-space: nowrap; text-align: left; font-size: 12px; color: var(--taupe); padding: 4px 6px; border-bottom: 1px solid var(--line); }
     .nr-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); }
@@ -144,7 +146,7 @@
     .nr-rule { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--ivory); }
     .nr-rule.is-off { opacity: .55; }
     .nr-rule-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .nr-rule-head input[type="text"] { flex: 1; min-width: 160px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-weight: 600; }
+    .nr-rule-head input[type="text"] { flex: 1; min-width: min(160px, 100%); padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-weight: 600; }
     .nr-rule-head button { padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--white); font: inherit; font-size: 12px; cursor: pointer; }
     .nr-rule-head button:disabled { opacity: .35; cursor: default; }
     .nr-rule-head .nr-del { color: var(--urgent); }
