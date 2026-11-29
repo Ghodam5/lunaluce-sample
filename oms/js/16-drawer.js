@@ -200,7 +200,7 @@
       function paint() {
         const order = currentOrder();
         if (!order) { host.innerHTML = ''; return; }
-        const fees = feeNumbers(order);
+        const fees = feeNumbers(order, state.draft);
         const extra = fees.extraTotal > 0
           ? '文字数超過 ' + feeExtraText(fees) + '（決まりごとに1注文1回）'
           : '文字数超過 ' + formatYen(0);
@@ -208,6 +208,8 @@
         host.innerHTML = '<div class="card"><h3>この注文の料金</h3><div class="lines"><p data-fee="extra">' + escapeHtml(extra) + '</p><p data-fee="noshi">のし ' + formatYen(fees.noshi) + '</p><p data-fee="wrap">ラッピング ' + formatYen(fees.wrapping) + '</p><p class="total">オプション計 ' + formatYen(total) + '</p></div></div>';
       }
       on('oms:open', paint);
+      on('oms:change', paint);
+      on('oms:draft', paint);
     }
     function renderDrawerCampaign(host) {
       function paint() {
@@ -249,7 +251,7 @@
       function paint() {
         const order = currentOrder();
         if (!order) { host.innerHTML = ''; return; }
-        const fees = feeNumbers(order);
+        const fees = feeNumbers(order, state.draft);
         const counts = partCounts(order);
         const clock = orderClock(order);
         const rows = [

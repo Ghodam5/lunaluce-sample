@@ -250,11 +250,20 @@
     }
     function submitManualOrder() {
       const type = document.getElementById('manual-type').value;
+      const stamp = tokyoStamp(new Date());
+      const receivedAt = stamp.slice(0, 16).replace('T', ' ');
+      const prefix = (type.indexOf('FAX') === 0 ? 'FAX' : 'TEL') + '-' + stamp.slice(0, 10).replace(/-/g, '') + '-';
+      let sequence = state.orders.length + 1;
+      let id = prefix + String(sequence).padStart(2, '0');
+      while (state.orders.some(function (existing) { return existing.id === id; })) {
+        sequence += 1;
+        id = prefix + String(sequence).padStart(2, '0');
+      }
       const order = applyStaffDefaults({
-        id: (type.indexOf('FAX') === 0 ? 'FAX' : 'TEL') + '-20261119-' + String(state.orders.length + 1).padStart(2, '0'),
+        id: id,
         channel: 'MANUAL',
         channelLabel: type,
-        orderDate: TODAY + ' 10:19',
+        orderDate: receivedAt,
         weddingDate: document.getElementById('manual-wedding').value || '2026-12-12',
         deliveryDate: document.getElementById('manual-delivery').value || '2026-12-05',
         partPer: { sweets: 1, box: 1, thanksCard: 0, miniSeal: 1 },
@@ -275,7 +284,7 @@
         status: '新規受付',
         warning: null,
         selected: true,
-        rawPayload: { source: 'Manual ' + type, entered_at: TODAY + ' 10:19' }
+        rawPayload: { source: 'Manual ' + type, entered_at: receivedAt }
       });
       state.orders.unshift(order);
       closeManualOrderModal();
