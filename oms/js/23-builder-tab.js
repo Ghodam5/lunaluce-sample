@@ -173,7 +173,7 @@
         builderScrollToEditor();
         return;
       }
-      if (name === 'export') { downloadJson('site-builder-draft.json', builderExportPayload()); showToast('site-builder-draft.json を書き出しました。サイトへの反映は担当者が確認してから行います。'); return; }
+      if (name === 'export') { downloadJson('site-builder-draft.json', builderSiteExportPayload()); showToast('site-builder-draft.json を書き出しました。サイトへの反映は担当者が確認してから行います。'); return; }
       if (name === 'reset') { builderResetDraft(); showToast('変更を取り消して、いまのサイトの内容に戻しました。「↶ 元に戻す」で取り消す前に戻せます。'); }
     }
     function builderAddPhotos(p, list) {

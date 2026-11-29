@@ -222,7 +222,7 @@
     function reflectRun(destId, dry) {
       const r = reflectState();
       const dest = REFLECT_DESTS.find(function (d) { return d.id === destId; });
-      const payload = builderExportPayload();
+      const payload = destId === 'site' ? builderSiteExportPayload() : builderExportPayload();
       const snapshot = reflectSnapshot(payload);
       r.confirm = '';
       if (destId === 'rakuten' || destId === 'yahoo') {
