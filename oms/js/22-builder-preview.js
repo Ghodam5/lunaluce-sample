@@ -43,7 +43,7 @@
         let main = '';
         if (s.type === 'card' && builderSelected()) {
           const card = builderSelected();
-          main = '<p class="pv-note">' + (builderOnNow(card, nowIso) ? 'いまトップに表示されます' : card.active ? '期間外のため、いまは表示されません' : '「トップに表示する」が切れています') + '</p>' + builderCardPreview(card, nowIso);
+          main = '<button type="button" data-b="preview-overview">カード一覧に戻る</button><p class="pv-note">' + (builderOnNow(card, nowIso) ? 'いまトップに表示されます' : card.active ? '期間外のため、いまは表示されません' : '「トップに表示する」が切れています') + '</p>' + builderVisualCard(card, nowIso);
         } else if (s.type === 'product' && builderSelected()) {
           main = '<p class="pv-note">商品ページの見え方（簡易）</p>' + builderProductPreview(builderSelected());
         } else if (s.type === 'plan' && builderSelected()) {
@@ -74,7 +74,7 @@
           const t = builderSelected();
           main = builderCardPreview({ kind: 'products', theme: t.id, title: t.name + 'のカード', text: 'この色の組み合わせで表示されます。', cta: 'ボタンの見え方', ids: [] }, nowIso);
         } else {
-          main = '<p class="pv-note">トップのカード（表示されるものだけ・上から順）</p><div class="pv-rail">' + builderCardOrder(b.cards).filter(function (c) { return builderOnNow(c, nowIso); }).map(function (c) { return builderCardPreview(c, nowIso); }).join('') + '</div>';
+          main = '<p class="pv-note">トップのカード（表示されるものだけ・上から順）</p><div class="pv-rail">' + builderCardOrder(b.cards).filter(function (c) { return builderOnNow(c, nowIso); }).map(function (c) { return builderVisualBlock(c, nowIso); }).join('') + '</div>';
         }
         const errs = builderAllErrors();
         const dirty = builderDirty();
