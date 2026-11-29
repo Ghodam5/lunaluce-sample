@@ -11,7 +11,8 @@ const rel = p => path.relative(root, p).split(path.sep).join('/');
 const readJson = p => JSON.parse(fs.readFileSync(p, 'utf8'));
 // 中身が同じ（キーの順番だけ違う）ときは書かない。差分を小さくするため
 const canon = v => Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => (o[k] = canon(v[k]), o), {}) : v;
-const writeJson = (p, v) => { if (fs.existsSync(p) && JSON.stringify(canon(readJson(p))) === JSON.stringify(canon(v))) return; fs.writeFileSync(p, JSON.stringify(v, null, 2) + '\n'); };
+const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+const writeJson = (p, v) => { if (fs.existsSync(p) && same(readJson(p), v)) return; fs.writeFileSync(p, JSON.stringify(v, null, 2) + '\n'); };
 const isTime = v => typeof v === 'string' && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(v) && Number.isFinite(Date.parse(v));
 const PAGES = path.join(root, 'site-src/pages');
 
@@ -61,6 +62,8 @@ function notices(draft, touch) {
 function cards(draft, touch) {
   const dir = path.join(root, 'site-src/home-promos');
   const files = [];
+  const baseline = draft.siteBaseline;
+  const originalCards = new Map((baseline?.cards || []).map(c => [c.id, c]));
   // 画像（OMSで取り込んだもの）を先に置く。置き場は images/uploads/ だけ
   for (const u of draft.uploads || []) {
     if (typeof u.path !== 'string' || !/^images\/uploads\/[a-z0-9][a-z0-9_-]{0,80}\.(?:jpg|png)$/.test(u.path)) throw Error('画像の置き場が不正: ' + u.path);
@@ -80,14 +83,38 @@ function cards(draft, touch) {
   for (const id of manifest) {
     if (!/^[a-z0-9][a-z0-9-]{0,49}$/.test(id)) throw Error('カードのIDが不正: ' + id);
     const p = path.join(dir, id + '.json');
+    const edited = byId.get(id);
+    const original = originalCards.get(id);
+    if (original && same(original, edited)) continue;
+    let output = edited;
+    if (baseline && fs.existsSync(p)) {
+      output = readJson(p);
+      if (!original && !same(output, edited)) throw Error('既存カードとIDが重複: ' + id);
+      for (const key of new Set([...Object.keys(original || {}), ...Object.keys(edited)])) {
+        if (same(original?.[key], edited[key])) continue;
+        if (!same(output[key], original?.[key]) && !same(output[key], edited[key])) {
+          throw Error('サイト側でもカードを変更済み: ' + id + ' / ' + key);
+        }
+        if (Object.hasOwn(edited, key)) output[key] = edited[key];
+        else delete output[key];
+      }
+    } else if (original) {
+      throw Error('サイト側に編集中のカードがありません: ' + id);
+    }
     touch(p);
-    writeJson(p, byId.get(id));
+    writeJson(p, output);
     files.push(p);
   }
   const mp = path.join(dir, 'manifest.json');
-  touch(mp);
-  writeJson(mp, manifest);
-  files.push(mp);
+  if (!baseline || !same(manifest, baseline.manifest)) {
+    if (baseline && fs.existsSync(mp)) {
+      const live = readJson(mp);
+      if (!same(live, baseline.manifest) && !same(live, manifest)) throw Error('サイト側でもカードの並びを変更済み');
+    }
+    touch(mp);
+    writeJson(mp, manifest);
+    files.push(mp);
+  }
   // 並びから外れたカードのファイルは残す（掲載はmanifestで決まる。消すのは人が確かめてから）
   delete require.cache[require.resolve('./promos.cjs')];
   require('./promos.cjs').all();
@@ -193,15 +220,17 @@ const LATER = [
 function apply(draft) {
   if (!draft || draft.kind !== 'luna-site-builder-draft' || draft.schemaVersion !== 1) throw Error('OMSのサイトビルダーの書き出しではありません');
   const report = { applied: [], later: [], errors: [] };
-  if (Array.isArray(draft.homeSections) && draft.homeSections.length) part(report, 'homeSections', 'トップの商品の段', t => sections(draft, t));
-  if (Array.isArray(draft.notices)) part(report, 'notices', '流れる文言', t => notices(draft, t));
-  if (Array.isArray(draft.cards) && draft.cards.length) part(report, 'cards', 'トップのカード', t => cards(draft, t));
+  const baseline = draft.siteBaseline;
+  const changed = (...keys) => !baseline || keys.some(key => !same(draft[key], baseline[key]));
+  if (changed('homeSections') && Array.isArray(draft.homeSections) && draft.homeSections.length) part(report, 'homeSections', 'トップの商品の段', t => sections(draft, t));
+  if (changed('notices') && Array.isArray(draft.notices)) part(report, 'notices', '流れる文言', t => notices(draft, t));
+  if (changed('cards', 'manifest', 'uploads') && Array.isArray(draft.cards) && (baseline || draft.cards.length)) part(report, 'cards', 'トップのカード', t => cards(draft, t));
   // 定型文を先に入れる（段組みに置いた定型文 note:id を確かめるため）
-  if (Array.isArray(draft.noticeTemplates) && draft.noticeTemplates.length) part(report, 'noticeTemplates', '注意事項の定型文', t => noticeTemplates(draft, t));
-  if (draft.productLayout && Array.isArray(draft.productLayout.side)) part(report, 'productLayout', '商品ページの段組み', t => productLayout(draft, t));
-  if (draft.businessDays && Array.isArray(draft.businessDays.holidays)) part(report, 'businessDays', '営業日', t => businessDays(draft, t));
-  if (Array.isArray(draft.texts) && draft.texts.length) part(report, 'texts', '表示する文字', t => texts(draft, t));
-  if (draft.storeInfo || draft.productTax) part(report, 'storeInfo', 'お店の案内・送料・税率', t => storeInfo(draft, t));
+  if (changed('noticeTemplates') && Array.isArray(draft.noticeTemplates) && draft.noticeTemplates.length) part(report, 'noticeTemplates', '注意事項の定型文', t => noticeTemplates(draft, t));
+  if (changed('productLayout') && draft.productLayout && Array.isArray(draft.productLayout.side)) part(report, 'productLayout', '商品ページの段組み', t => productLayout(draft, t));
+  if (changed('businessDays') && draft.businessDays && Array.isArray(draft.businessDays.holidays)) part(report, 'businessDays', '営業日', t => businessDays(draft, t));
+  if (changed('texts') && Array.isArray(draft.texts) && draft.texts.length) part(report, 'texts', '表示する文字', t => texts(draft, t));
+  if (changed('storeInfo', 'productTax') && (draft.storeInfo || draft.productTax)) part(report, 'storeInfo', 'お店の案内・送料・税率', t => storeInfo(draft, t));
   for (const [key, label, count] of LATER) { const n = count(draft); if (n) report.later.push({ part: key, label, count: n, reason: 'サイト側の受け口はこれから作ります' }); }
   return report;
 }
