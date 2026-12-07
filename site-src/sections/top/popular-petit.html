@@ -5,7 +5,7 @@
 var now=new Date(Date.now()+9*3600e3),d=Math.floor(now.getTime()/864e5),cyc=Math.floor(d/3),part=d%3;
 var a=[];for(var i=0;i<30;i++)a.push(i);var x=cyc*2654435761>>>0;function rnd(){x^=x<<13;x>>>=0;x^=x>>>17;x^=x<<5;x>>>=0;return x/4294967296;}
 for(var i=a.length-1;i>0;i--){var j=Math.floor(rnd()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;}
-var show=a.slice(part*10,part*10+10),rail=r.querySelector('.rail'),more=rail.querySelector('.more-card');
+var n=Math.min(30,Math.max(1,+r.getAttribute('data-max')||10)),st=(part*n)%30,show=[];for(var k=0;k<n;k++)show.push(a[(st+k)%30]);var rail=r.querySelector('.rail'),more=rail.querySelector('.more-card');
 rail.querySelectorAll('.prod').forEach(function(e){e.hidden=true;});
 show.forEach(function(k){var e=rail.querySelector('.prod[data-i="'+k+'"]');if(e){e.hidden=false;rail.insertBefore(e,more);}});
 var m=now.getUTCMonth()+1,dd=now.getUTCDate(),s=r.querySelector('.pd-date');if(s)s.textContent=m+'月'+dd+'日のおすすめ';})();</script>

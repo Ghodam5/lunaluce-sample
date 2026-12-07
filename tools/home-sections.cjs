@@ -11,6 +11,10 @@ const LAYOUT = path.join(root, 'site-src/home-layout.json');
 const START = '<!-- home-sections:start（site-src/home-sections.json から tools/home-sections.cjs が作る。ここは直接直さない） -->';
 const END = '<!-- home-sections:end -->';
 const MAX_IDS = 30;
+// 段に並べる数（OMSの「並べる数」）。書いていない段は10件まで（売れ筋TOP10と同じ）。
+const DEFAULT_MAX = 10;
+const maxOf = s => s.max === undefined ? DEFAULT_MAX : s.max;
+const CARD = /<a class="prod"[\s\S]*?<\/a>/g;
 const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const isTime = v => /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(v) && Number.isFinite(Date.parse(v));
@@ -29,6 +33,7 @@ function load() {
     if (typeof s.active !== 'boolean') throw Error('段の表示は真偽値: ' + s.id);
     for (const k of ['startsAt', 'endsAt']) if (s[k] && !isTime(s[k])) throw Error('段の日時を確認: ' + s.id);
     if (s.startsAt && s.endsAt && Date.parse(s.startsAt) >= Date.parse(s.endsAt)) throw Error('段の期間が逆: ' + s.id);
+    if (s.max !== undefined && !(Number.isInteger(s.max) && s.max >= 1 && s.max <= MAX_IDS)) throw Error('段の並べる数は1〜' + MAX_IDS + ': ' + s.id);
     if (s.kind === 'fixed') {
       if (!fs.existsSync(path.join(root, 'site-src/sections/top', s.id + '.html'))) throw Error('いまある段が見つかりません: ' + s.id);
     } else if (s.kind === 'row') {
@@ -43,7 +48,7 @@ function load() {
 }
 function rowHtml(s) {
   const href = s.href ? esc(s.href) : '';
-  const cards = s.ids.map(id => {
+  const cards = s.ids.slice(0, maxOf(s)).map(id => {
     const p = product(id);
     const name = (p.tags || []).includes('名入れ') ? '<span class="n">名入れ</span>' : '';
     const img = p.image ? '<img src="' + esc(p.image) + '" alt="' + esc(p.title) + '" loading="lazy" width="520" height="520">' : '';
@@ -54,9 +59,20 @@ function rowHtml(s) {
     '<div class="rail-wrap"><button class="rail-nav prev" type="button" aria-label="前の商品へ">‹</button><div class="rail">' + cards +
     (href ? '<a class="more-card" href="' + href + '"><i>→</i>すべて見る</a>' : '') + '</div><button class="rail-nav next" type="button" aria-label="次の商品へ">›</button></div></section>';
 }
+// いまある段。並べる数より商品が多いときだけ、多い分を外した中身をここに書く（少ないときは部品をそのまま呼ぶ）。
+// いま人気のプチギフトは30点から毎日入れ替えるので、外さずに data-max で一度に出す数を渡す。
+function fixedHtml(s) {
+  const call = '{{@ top/' + s.id + '}}';
+  const src = read(path.join(root, 'site-src/sections/top', s.id + '.html')).replace(/\n+$/, '');
+  const max = maxOf(s);
+  if (s.id === 'popular-petit') return max === DEFAULT_MAX ? call : src.replace('<section class="rowsec" id="petit-daily">', '<section class="rowsec" id="petit-daily" data-max="' + max + '">');
+  if ((src.match(CARD) || []).length <= max) return call;
+  let n = 0;
+  return src.replace(CARD, x => (++n > max ? '' : x));
+}
 function render(data) {
   return data.sections.filter(s => s.active).map(s => {
-    let html = s.kind === 'fixed' ? '{{@ top/' + s.id + '}}' : rowHtml(s);
+    let html = s.kind === 'fixed' ? fixedHtml(s) : rowHtml(s);
     if (s.id === 'ranking' && s.kind === 'fixed') html = '<div id="rank">' + html + '</div>';
     if (s.startsAt || s.endsAt) html = '<div hidden data-placement-id="home-sec-' + s.id + '">' + html + '</div>';
     return html;
@@ -86,7 +102,7 @@ function build(check = false) {
   }
   return data.sections.length;
 }
-module.exports = { load, render, build, rowHtml };
+module.exports = { load, render, build, rowHtml, DEFAULT_MAX };
 if (require.main === module) {
   try { console.log('トップの段: ' + build(process.argv.includes('--check')) + '件'); } catch (e) { console.error(e.message); process.exitCode = 1; }
 }
