@@ -14,7 +14,7 @@
     function builderSectionHasItems(s) { return s.kind === 'row' || SECTION_NO_ITEMS.indexOf(s.id) < 0; }
     function builderSectionMaxField(s) {
       const note = s.kind === 'row' ? '商品が多いときは、ここまで並べます。' : s.id === 'popular-petit' ? '売れている30点から毎日入れ替えて、ここで決めた数を出します。' : 'いまある段は、用意した商品（10件）より多くは並びません。';
-      return '<label class="fld"><span>並べる数（横にスライドする商品の数）</span><input type="number" min="1" max="' + SECTION_MAX + '" step="1" data-f="max" value="' + builderSectionMax(s) + '"><small>1〜' + SECTION_MAX + '件。決めていない段は' + SECTION_DEFAULT + '件です。' + note + '</small></label>';
+      return '<label class="fld"><span>並べる数（横にスライドする商品の数）</span><input type="number" min="1" max="' + SECTION_MAX + '" step="1" data-f="max" value="' + escapeHtml(s.max === undefined || s.max === '' ? String(SECTION_DEFAULT) : String(s.max)) + '"><small>1〜' + SECTION_MAX + '件。決めていない段は' + SECTION_DEFAULT + '件です。' + note + '</small></label>';
     }
     const SECTION_SRC = { plan: '企画から', cat: 'カテゴリーから', pick: '選んだ商品' };
     function builderSections() {
@@ -205,8 +205,8 @@
       if (!s) return true;
       if (name === 'sec-pick') { s.ids = (s.ids || []).concat([el.dataset.id]).slice(0, SECTION_MAX); builderChanged(true); return true; }
       if (name === 'sec-prod-move') {
-        const ids = builderSectionIds(s);
-        if (s.src === 'pick') { s.ids = ids; builderMove(s.ids, Number(el.dataset.i), Number(el.dataset.dir)); builderChanged(true); }
+        // 並べる数より後ろの商品も消さない（表示は先頭から並べる数まで。並べ替えは全体の並びで行う）
+        if (s.src === 'pick') { const ex = s.exclude || []; s.ids = (s.ids || []).filter(function (id) { return ex.indexOf(id) < 0 && builderProduct(id); }); builderMove(s.ids, Number(el.dataset.i), Number(el.dataset.dir)); builderChanged(true); }
         return true;
       }
       if (name === 'sec-prod-remove') {
