@@ -89,7 +89,7 @@
           '<ol class="sec-prods">' + ids.map(function (id, i) {
             const p = builderProduct(id);
             return '<li>' + (p.image ? '<img src="' + escapeHtml(builderImg(p.image)) + '" alt="">' : '<span class="noimg"></span>') + '<span>' + escapeHtml(p.title) + '</span>' +
-              (s.src === 'pick' ? '<span class="mv"><button type="button" data-b="sec-prod-move" data-i="' + i + '" data-dir="-1" aria-label="前へ">←</button><button type="button" data-b="sec-prod-move" data-i="' + i + '" data-dir="1" aria-label="後へ">→</button></span>' : '') +
+              (s.src === 'pick' ? '<span class="mv"><button type="button" data-b="sec-prod-move" data-i="' + i + '" data-dir="-1" aria-label="前へ"' + (i === 0 ? ' disabled' : '') + '>←</button><button type="button" data-b="sec-prod-move" data-i="' + i + '" data-dir="1" aria-label="後へ"' + (i === ids.length - 1 ? ' disabled' : '') + '>→</button></span>' : '') +
               '<button type="button" data-b="sec-prod-remove" data-id="' + escapeHtml(id) + '" aria-label="この商品を段から外す">×</button></li>';
           }).join('') + '</ol>';
       }
@@ -205,8 +205,8 @@
       if (!s) return true;
       if (name === 'sec-pick') { s.ids = (s.ids || []).concat([el.dataset.id]).slice(0, SECTION_MAX); builderChanged(true); return true; }
       if (name === 'sec-prod-move') {
-        // 並べる数より後ろの商品も消さない（表示は先頭から並べる数まで。並べ替えは全体の並びで行う）
-        if (s.src === 'pick') { const ex = s.exclude || []; s.ids = (s.ids || []).filter(function (id) { return ex.indexOf(id) < 0 && builderProduct(id); }); builderMove(s.ids, Number(el.dataset.i), Number(el.dataset.dir)); builderChanged(true); }
+        // 並べる数より後ろの商品も消さない。並べ替えは見えている範囲の中だけ（見えない商品と入れ替えない）
+        if (s.src === 'pick') { const ex = s.exclude || []; s.ids = (s.ids || []).filter(function (id) { return ex.indexOf(id) < 0 && builderProduct(id); }); const i = Number(el.dataset.i), to = i + Number(el.dataset.dir); if (to >= 0 && to < Math.min(s.ids.length, builderSectionMax(s))) { builderMove(s.ids, i, Number(el.dataset.dir)); builderChanged(true); } }
         return true;
       }
       if (name === 'sec-prod-remove') {
