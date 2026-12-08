@@ -162,3 +162,18 @@
       [data-part="header-tabs"] button { flex: 1 1 0; min-width: 0; font-size: 15px; }
     }
 
+
+    /* 新OMS（v2）の見分け（js/07-header の OMS_EDITION で文言・色を変える） */
+    [data-part="header-brand"] .badge.edition small {
+      margin-left: 5px;
+      font-size: 10px;
+      font-weight: 500;
+      opacity: 0.9;
+    }
+    [data-part="header"] .edition-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 4px;
+    }

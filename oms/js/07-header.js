@@ -1,6 +1,9 @@
 // Luna Luce OMS 部品JS: 07-header（元は luna_luce_oms_ui_v2.html の <script>。並び順どおりに読み込む）
+    // 新OMS（v2）の見分け。文言と色はここだけ直せば変わる（旧OMSは oms-split-builder なので出ない）
+    const OMS_EDITION = { label: '新OMS v2', note: 'テスト中', color: '#2f6fb5' };
     function renderHeaderBrand(host) {
-      host.innerHTML = '<div class="brand"><div class="mark" aria-hidden="true">L</div><h1>Luna Luce<span class="badge">OMS 2.58</span></h1><span class="who" data-slot="user"></span></div>';
+      host.innerHTML = '<div class="brand"><div class="mark" aria-hidden="true">L</div><h1>Luna Luce<span class="badge">OMS 2.58</span><span class="badge edition" style="background:' + OMS_EDITION.color + '">' + escapeHtml(OMS_EDITION.label) + (OMS_EDITION.note ? '<small>' + escapeHtml(OMS_EDITION.note) + '</small>' : '') + '</span></h1><span class="who" data-slot="user"></span></div>';
+      if (document.title.indexOf(OMS_EDITION.label) !== 0) document.title = OMS_EDITION.label + '｜' + document.title;
       if (typeof renderHeaderUser === 'function') renderHeaderUser(host.querySelector('[data-slot="user"]')); // 42-header-user
     }
     function renderHeaderStatus(host) {
@@ -29,7 +32,7 @@
       { name: 'header-tabs', render: renderHeaderTabs }
     ];
     function renderHeader(host) {
-      host.innerHTML = '<div class="header-spacer"></div><div class="header-bar"><div class="header-stack" data-slot="stack"></div></div>';
+      host.innerHTML = '<div class="header-spacer"></div><div class="header-bar"><div class="edition-line" style="background:' + OMS_EDITION.color + '"></div><div class="header-stack" data-slot="stack"></div></div>';
       mountOrdered(host.querySelector('[data-slot="stack"]'), HEADER_PARTS);
       const bar = host.querySelector('.header-bar');
       let away = false;
