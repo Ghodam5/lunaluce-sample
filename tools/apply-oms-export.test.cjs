@@ -10,7 +10,16 @@ function sandbox() {
     fs.cpSync(path.join(root, f), path.join(tmp, f), { recursive: true });
   }
   fs.mkdirSync(path.join(tmp, 'images'));
-  for (const f of fs.readdirSync(path.join(root, 'images'))) if (f !== 'uploads') fs.symlinkSync(path.join(root, 'images', f), path.join(tmp, 'images', f));
+  for (const f of fs.readdirSync(path.join(root, 'images'))) {
+    if (f === 'uploads') continue;
+    const source = path.join(root, 'images', f), target = path.join(tmp, 'images', f);
+    try { fs.symlinkSync(source, target, fs.statSync(source).isDirectory() && process.platform === 'win32' ? 'junction' : undefined); }
+    catch (error) {
+      if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) throw error;
+      if (fs.statSync(source).isDirectory()) fs.cpSync(source, target, { recursive: true });
+      else { try { fs.linkSync(source, target); } catch (_) { fs.copyFileSync(source, target); } }
+    }
+  }
   return tmp;
 }
 // いまのサイトと同じ内容の書き出し
