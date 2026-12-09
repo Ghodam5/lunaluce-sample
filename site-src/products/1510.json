@@ -1,5 +1,5 @@
 {
-  "active": true,
+  "active": false,
   "product": {
     "id": "1510",
     "code": "2024agq-d6",
@@ -223,7 +223,8 @@
         "width": 700,
         "height": 700
       }
-    ]
+    ],
+    "mergedInto": "270"
   },
   "commerce": {
     "sourceDate": "2026-11-12",
