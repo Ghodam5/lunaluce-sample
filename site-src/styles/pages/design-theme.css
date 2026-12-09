@@ -174,7 +174,8 @@
 .td-theme .sheet-fax-badge{background:#f5f3ef}
 .td-theme .dark-th,.td-theme .section-bar-label{background:#eeebe6!important}
 .td-theme .item-card{border:1px solid #dad6cf}
-.td-theme .tl-header,.td-theme .tl-item{border-bottom:1px solid #e0ddd7}
+.td-theme .tl-item{border:1px solid #e0ddd7}
+.td-theme .tl-header{border-bottom:1px dashed #e0ddd7}
 .td-theme .progress-bar-bg{background:#ebe8e3}
 .td-theme .check-table .done{background:#f6f5f3}
 .td-theme .faq-item{border:1px solid #dad4ca}
@@ -252,3 +253,8 @@
 .td-theme #sidecat[hidden],.td-theme .side .box2[hidden]{display:none!important}
 /* 案内ページの緑の絵（images/ui/*.svg は緑1色）を金茶に */
 .td-theme img[src*="images/ui/"]{filter:hue-rotate(-140deg) saturate(.7) brightness(.95)}
+/* v90 はみ出し・切れの手直し（茶色のページだけ） */
+/* 商品名は2行で止め、切れる所に「…」を出す（2行目の途中で文字が欠けて見えないように） */
+.td-theme .prod h4,.td-theme .prod h3:not(.detail-related *){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* 5円キャンペーンのボタン：最後の文字にキラキラが重ならないよう少し余白を */
+.td-theme .cats a.cp-fav :is(.lf,.ls){padding-right:8px}
