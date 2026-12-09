@@ -35,6 +35,10 @@ tabs.forEach(b=>b.addEventListener('click',()=>{tabs.forEach(x=>{x.classList.tog
 // モザイクの丸いナビの「予算」は予算のタブを開いてから移る
 root.querySelectorAll('[data-td-go]').forEach(l=>l.addEventListener('click',()=>{const t=root.querySelector('[data-td-tab="'+l.dataset.tdGo+'"]');if(t)t.click();}));
 
+// モザイクの丸いナビのCartの数は、ヘッダーのカートの数（demo-cart.js が書き換える）をそのまま写す
+const pillCnt=root.querySelector('.td-pill-cart b'),hdCnt=document.querySelector('.hd .cnt');
+if(pillCnt&&hdCnt){const sync=()=>{pillCnt.textContent=hdCnt.textContent.trim()||'0';};sync();new MutationObserver(sync).observe(hdCnt,{childList:true,characterData:true,subtree:true});}
+
 /* 3 スクロールで現れる */
 const rev=[...root.querySelectorAll('.td-reveal')];
 if('IntersectionObserver' in window){const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}}),{rootMargin:'0px 0px -8% 0px',threshold:.06});rev.forEach(r=>io.observe(r));}
