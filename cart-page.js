@@ -6,7 +6,7 @@ const esc=OrderForm.escape,FREE=20000;
 let CART=[],localChange=false,hydrating=true,problems=[];
 const money=n=>n.toLocaleString('ja-JP')+'円';
 function mutate(fn){localChange=true;try{fn()}catch(e){document.getElementById('cart-feedback').textContent=e.message}finally{localChange=false}}
-function readCart(){CART=DemoCart.read().map(r=>{const p=ShopCatalog.get(r.id);return Object.assign({},p,{product:p,row:r,id:'r'+p.id.replace(/[^\w-]/g,'')+'s'+r.sku,name:p.title,short:p.title,img:p.image.replace(/^images\//,''),price:DemoCart.price(r)})})}
+function readCart(){CART=DemoCart.read().map(r=>{const p0=ShopCatalog.get(r.id),p=window.ProductOptions?ProductOptions.forRow(p0,r):p0;return Object.assign({},p,{product:p,row:r,id:'r'+p.id.replace(/[^\w-]/g,'')+'s'+r.sku,name:p.title,short:p.title,img:p.image.replace(/^images\//,''),price:DemoCart.price(r)})})}
 function drawRows(){
  readCart();
  document.getElementById('demo-cart-lines').innerHTML=CART.length?CART.map(c=>{
