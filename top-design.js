@@ -58,7 +58,7 @@ if(rail){const track=rail.querySelector('.td-day-track');
   if(rail.scrollLeft>=half())rail.scrollLeft-=half();requestAnimationFrame(step);}
  requestAnimationFrame(step);
  rail.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')hold=true;});
- rail.addEventListener('pointerleave',()=>{hold=false;});
+ rail.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')hold=false;});
  rail.addEventListener('touchstart',()=>{hold=true;clearTimeout(rail._t);},{passive:true});
  rail.addEventListener('touchend',()=>{clearTimeout(rail._t);rail._t=setTimeout(()=>hold=false,2500);},{passive:true});
  rail.addEventListener('focusin',()=>hold=true);rail.addEventListener('focusout',()=>hold=false);
@@ -67,7 +67,8 @@ if(rail){const track=rail.querySelector('.td-day-track');
  addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-sx;if(!moved&&Math.abs(dx)>5){moved=true;rail.classList.add('dragging');}if(moved)rail.scrollLeft=sl-dx;});
  addEventListener('pointerup',()=>{if(!down)return;down=false;if(moved){rail.classList.remove('dragging');setTimeout(()=>moved=false,0);}});
  rail.addEventListener('click',e=>{if(moved){e.preventDefault();e.stopPropagation();}},true);
- rail.addEventListener('wheel',e=>{if(!fine.matches||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;e.preventDefault();rail.scrollLeft+=e.deltaY*(e.deltaMode===1?40:1);if(rail.scrollLeft<=0)rail.scrollLeft+=half();},{passive:false});}
+ // 縦のホイールはページのスクロールに使う（ここでは横に変えない）。横のホイール・トラックパッドはそのまま横に動く
+}
 
 /* 6 Ranking */
 const C=window.ShopCatalog,rk=root.querySelector('#td-rank');
