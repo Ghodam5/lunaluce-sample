@@ -202,9 +202,11 @@
         "site-src/pages/category-design.html",
         "site-src/pages/item-design.html",
         "site-src/styles/pages/design-theme.css",
-        "design-theme.js"
+        "design-theme.js",
+        "design-theme-boot.js",
+        "tools/design-theme-colors.cjs"
       ],
-      "edit": "茶色デザイン（v87）。新トップ案と同じ色・ヘッダー・フッターを、top-design.html・category-design.html・item-design.html（body.td-theme）にだけ付ける。色は site-src/styles/pages/design-theme.css の .td-theme で共通の色の名前（--teal など）を置きかえる。design-theme.js がリンクを茶色版へつなぎ、PC幅で丸いナビをヘッダーへ移す。category-design.html・item-design.html は category.html・item.html の写しなので、元を直したらこちらも直す。"
+      "edit": "茶色デザイン（v87）。新トップ案と同じ色・ヘッダー・フッターを、top-design.html・category-design.html・item-design.html（body.td-theme）にだけ付ける。色は site-src/styles/pages/design-theme.css の .td-theme で共通の色の名前（--teal など）を置きかえる。design-theme.js がリンクを茶色版へつなぎ、PC幅で丸いナビをヘッダーへ移す。category-design.html・item-design.html は category.html・item.html の写しなので、元を直したらこちらも直す。 v89〜：そのほかのページは、茶色のページから進むと ?td=1 が付き、共通の頭の部品（navigation-head）が読む design-theme-boot.js が茶色に切りかえる（?td=1 なしでは何もしない）。共通CSSの緑系の色は node tools/design-theme-colors.cjs で design-theme.css の自動生成の区画に置きかえを書き出す（共通CSSを直したら実行し直す）。"
     }
   }
 }
