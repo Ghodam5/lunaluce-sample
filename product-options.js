@@ -5,7 +5,7 @@
 'use strict';
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 /* 見た目は共通CSSを変えずにこのファイルだけで持つ（共通部品の保護のため） */
-var CSS=".popt{display:grid;gap:14px;margin:4px 0 14px} .popt-axis{border:0;margin:0;padding:0;min-width:0} .popt-axis legend{font-weight:700;font-size:14px;margin-bottom:8px;padding:0} .popt-axis legend .rq{font-style:normal;font-size:11px;color:#fff;background:var(--coral,#b45c52);border-radius:4px;padding:1px 6px;margin-left:4px;vertical-align:1px} .popt-vals{display:flex;flex-wrap:wrap;gap:8px} .popt-val{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:8px 14px;border:1.5px solid #d6cfc4;border-radius:10px;background:#fff;color:inherit;font:inherit;font-size:14px;cursor:pointer;text-align:left} .popt-val span{display:grid;line-height:1.3} .popt-val small{font-size:11px;color:var(--sub,#606a73)} .popt-val b{font-size:12px;color:var(--coral-d,#bf3c29);font-weight:700;white-space:nowrap} .popt-val[aria-pressed=\"true\"]{border-color:var(--teal,#217c77);box-shadow:0 0 0 1px var(--teal,#217c77) inset;background:#f1f8f7} .popt-val:disabled{opacity:.4;cursor:not-allowed} .popt-val:focus-visible{outline:3px solid var(--teal,#217c77);outline-offset:2px} .popt-sw{width:18px;height:18px;border-radius:50%;border:1px solid rgba(0,0,0,.15);flex:none} .popt-picked{margin:0;font-size:13px;color:var(--sub,#606a73)} .cart-opts{margin:4px 0;display:grid;gap:2px;font-size:13px} .cart-opts div{display:flex;gap:6px;flex-wrap:wrap} .cart-opts dt{color:var(--sub,#606a73)} .cart-opts dt::after{content:\"：\"} .cart-opts dd{margin:0;font-weight:700} .cart-opts small{font-weight:400;color:var(--sub,#606a73)}";
+var CSS=".fnotice:empty{display:none} .popt{display:grid;gap:14px;margin:4px 0 14px} .popt-axis{border:0;margin:0;padding:0;min-width:0} .popt-axis legend{font-weight:700;font-size:14px;margin-bottom:8px;padding:0} .popt-axis legend .rq{font-style:normal;font-size:11px;color:#fff;background:var(--coral,#b45c52);border-radius:4px;padding:1px 6px;margin-left:4px;vertical-align:1px} .popt-vals{display:flex;flex-wrap:wrap;gap:8px} .popt-val{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:8px 14px;border:1.5px solid #d6cfc4;border-radius:10px;background:#fff;color:inherit;font:inherit;font-size:14px;cursor:pointer;text-align:left} .popt-val span{display:grid;line-height:1.3} .popt-val small{font-size:11px;color:var(--sub,#606a73)} .popt-val b{font-size:12px;color:var(--coral-d,#bf3c29);font-weight:700;white-space:nowrap} .popt-val[aria-pressed=\"true\"]{border-color:var(--teal,#217c77);box-shadow:0 0 0 1px var(--teal,#217c77) inset;background:#f1f8f7} .popt-val:disabled{opacity:.4;cursor:not-allowed} .popt-val:focus-visible{outline:3px solid var(--teal,#217c77);outline-offset:2px} .popt-sw{width:18px;height:18px;border-radius:50%;border:1px solid rgba(0,0,0,.15);flex:none} .popt-picked{margin:0;font-size:13px;color:var(--sub,#606a73)} .cart-opts{margin:4px 0;display:grid;gap:2px;font-size:13px} .cart-opts div{display:flex;gap:6px;flex-wrap:wrap} .cart-opts dt{color:var(--sub,#606a73)} .cart-opts dt::after{content:\"：\"} .cart-opts dd{margin:0;font-weight:700} .cart-opts small{font-weight:400;color:var(--sub,#606a73)}";
 function style(){if(document.getElementById('product-options-style'))return;var el=document.createElement('style');el.id='product-options-style';el.textContent=CSS;document.head.appendChild(el)}
 style();
 function has(p){return !!(p&&Array.isArray(p.options)&&p.options.length&&p.skus.every(function(s){return Array.isArray(s.o)&&s.o.length===p.options.length}))}
@@ -35,6 +35,7 @@ function html(p){
 }
 /* 選んだ値に写真があれば、その写真を先頭にし、続けて共通の写真を並べる。 */
 function photosFor(p,picked){
+ var i=skuIndex(p,picked);if(i>=0&&Array.isArray(p.skus[i].photos)&&p.skus[i].photos.length)return p.skus[i].photos;
  var own=[];p.options.forEach(function(ax,a){var val=ax.values.find(function(x){return x.v===picked[a]});if(val&&Array.isArray(val.photos))own=own.concat(val.photos)});
  if(!own.length)return null;
  return own.concat(Array.isArray(p.commonPhotos)?p.commonPhotos:[]);
@@ -61,6 +62,11 @@ function bind(host,p,select,onChange){
  paint();
 }
 /* カート・注文確認で、選んだ値の写真（女の子ならピンクの写真）を出す */
-function image(p,row){if(!has(p)||!row||!p.skus[row.sku])return p.image;var o=p.skus[row.sku].o,src='';p.options.forEach(function(ax,a){var val=ax.values.find(function(x){return x.v===o[a]});if(!src&&val&&val.photos&&val.photos[0])src=val.photos[0].src});return src||p.image}
-window.ProductOptions={image:image,has:has,html:html,bind:bind,describe:describe,text:text,skuIndex:skuIndex};
+function image(p,row){if(!has(p)||!row||!p.skus[row.sku])return p.image;var sp=p.skus[row.sku].photos;if(Array.isArray(sp)&&sp[0])return sp[0].src;var o=p.skus[row.sku].o,src='';p.options.forEach(function(ax,a){var val=ax.values.find(function(x){return x.v===o[a]});if(!src&&val&&val.photos&&val.photos[0])src=val.photos[0].src});return src||p.image}
+/* 名入れの入力欄のうち、選んだ選択肢に関係ない欄（例：メッセージを選んだときのイニシャル欄）を外した商品の写しを返す。
+   欄の番号（f0, f1…）がずれないよう、外す欄は「表示だけの空の欄」に置き換える。 */
+function forRow(p,row){if(!has(p)||!p.spec||!row||!p.skus[row.sku])return p;var o=p.skus[row.sku].o;if(!p.spec.fields.some(function(f){return f.when}))return p;
+ var fields=p.spec.fields.map(function(f){if(!f.when||(f.when.in||[]).indexOf(o[f.when.axis])>=0)return f;return {k:f.k,part:'notice',label:'',req:false}});
+ return Object.assign({},p,{spec:Object.assign({},p.spec,{fields:fields})});}
+window.ProductOptions={forRow:forRow,image:image,has:has,html:html,bind:bind,describe:describe,text:text,skuIndex:skuIndex};
 })();
