@@ -35,36 +35,6 @@
 .td-mosaic figure:nth-child(2n) img{animation-duration:21s;animation-direction:alternate-reverse}
 .td-mosaic figure:nth-child(3n) img{animation-duration:24s}
 .td-pill{position:absolute;left:24px;right:24px;top:22px;z-index:3;display:flex;align-items:center;gap:clamp(10px,2vw,28px);padding:8px 10px 8px 12px;border-radius:999px;background:rgba(248,243,236,.72);backdrop-filter:blur(10px) saturate(1.2);-webkit-backdrop-filter:blur(10px) saturate(1.2);border:1px solid rgba(255,255,255,.7);box-shadow:0 8px 24px rgba(60,40,20,.12);font-size:12.5px;letter-spacing:.12em;color:var(--td-ink);opacity:0;animation:td-in .8s .9s ease forwards}
-/* ヘッダー（このページだけ）：下地を透明にして茶色を見せる。スクロール後は薄く敷いて読みやすく */
-.td-page header.hd{background:transparent;border-bottom-color:transparent;transition:background-color .3s ease,box-shadow .3s ease}
-.td-page header.hd.td-hd-scrolled{background:rgba(243,237,227,.9);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 6px 18px rgba(60,40,20,.08)}
-.td-page header.hd .cats{border-top-color:transparent}
-/* ロゴの白い地も消して茶色になじませる（白×茶＝茶） */
-.td-page header.hd .logo{isolation:auto;background:var(--td-bg);border-radius:0}
-.td-page header.hd .logo .brand-gif-frame{mix-blend-mode:multiply}
-@media (min-width:1024px){
- .td-hd-pill header.hd .hd-pc{display:flex!important;align-items:center;gap:clamp(12px,1.6vw,24px);max-width:none;padding:0 clamp(16px,2vw,28px)}
- .td-hd-pill header.hd .hd-pc .logo{flex-shrink:0;margin-left:clamp(0px,3vw,48px)}
- .td-hd-pill header.hd .hd-pc .icons{flex-shrink:0;margin-left:0}
- .td-hd-pill header.hd .hd-pc .icons a[href="sample-cart.html"]{display:none}
- .td-hd-find{flex-shrink:0;font-family:inherit}
- .td-pill.td-pill-hd{position:static;flex:1;min-width:0;opacity:1;animation:none;padding:6px 8px 6px 20px;gap:clamp(8px,1.4vw,22px)}
- .td-pill.td-pill-hd .td-pill-search{min-width:0}
- .td-pill.td-pill-hd .td-pill-search input{width:clamp(110px,14vw,220px)}
-}
-@media (min-width:1024px) and (max-width:1199px){
- .td-pill.td-pill-hd{font-size:12px;letter-spacing:.06em}
- .td-pill.td-pill-hd .td-pill-search input{width:110px}
- .td-hd-pill header.hd .hd-pc .icons a{font-size:11px}
-}
-.td-pill>a{white-space:nowrap}.td-pill>a:hover{color:var(--td-gold)}
-.td-pill-find{display:flex;gap:8px;align-items:center;border:1px solid var(--td-line);background:rgba(255,255,255,.6);border-radius:999px;padding:7px 16px;cursor:pointer;font-size:12.5px;letter-spacing:.12em;color:inherit}
-.td-pill-logo{font-family:var(--td-latin);font-size:20px;letter-spacing:.06em;margin-right:clamp(0px,1.5vw,24px)}
-.td-pill-logo small{font-family:var(--td-mincho);font-size:9px;letter-spacing:.3em;color:var(--td-sub);margin-left:8px}
-.td-pill-search{margin-left:auto}
-.td-pill-search input{width:clamp(120px,13vw,190px);border:1px solid var(--td-line);background:rgba(255,255,255,.55);border-radius:999px;padding:8px 16px;font-size:12px}
-.td-pill-cart{display:flex;align-items:center;gap:10px;background:var(--td-dark);color:#fff!important;border-radius:999px;padding:8px 10px 8px 18px;font-family:var(--td-latin);font-size:15px;letter-spacing:.04em}
-.td-pill-cart b{display:grid;place-content:center;width:22px;height:22px;border-radius:50%;background:#b0823e;font-size:11px;font-family:var(--td-latin)}
 .td-mosaic-copy{position:absolute;left:29%;top:41%;width:min(440px,44%);z-index:2;padding:30px 36px 28px;border-radius:16px;background:linear-gradient(120deg,rgba(250,246,240,.9),rgba(243,228,226,.82) 60%,rgba(236,222,226,.8));backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.75);box-shadow:0 24px 50px rgba(60,40,20,.18);opacity:0;animation:td-in 1s .7s cubic-bezier(.2,.7,.2,1) forwards}
 .td-mosaic-kicker{font-family:var(--td-mincho);font-size:11px;letter-spacing:.16em;color:#a5726c;margin:0 0 14px}
 .td-mosaic-title{font-family:var(--td-mincho);font-weight:500;font-size:clamp(22px,2.6vw,32px);line-height:1.75;letter-spacing:.16em;margin:0;color:var(--td-ink)}

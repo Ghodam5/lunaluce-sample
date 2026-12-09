@@ -540,5 +540,27 @@
     "bottomMyActive": "",
     "searchOpen": "<button class=\"tab\" type=\"button\" data-open-menu>",
     "searchClose": "</button>"
+  },
+  "category-design.html": {
+    "campaign": true,
+    "features": true,
+    "headerOpen": "<header class=\"hd\">",
+    "drawerOpen": "<aside class=\"drawer\" aria-label=\"さがすメニュー\">",
+    "homeActive": "",
+    "bottomHomeActive": "",
+    "bottomMyActive": "",
+    "searchOpen": "<button class=\"tab on\" type=\"button\" data-open-menu>",
+    "searchClose": "</button>"
+  },
+  "item-design.html": {
+    "campaign": true,
+    "features": true,
+    "headerOpen": "<header class=\"hd\">",
+    "drawerOpen": "<aside class=\"drawer\" aria-label=\"さがすメニュー\">",
+    "homeActive": "",
+    "bottomHomeActive": "",
+    "bottomMyActive": "",
+    "searchOpen": "<button class=\"tab on\" type=\"button\" data-open-menu>",
+    "searchClose": "</button>"
   }
 }

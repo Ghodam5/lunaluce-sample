@@ -196,6 +196,15 @@
         "images/top-design"
       ],
       "edit": "新トップ案（v84、林さんのInkscapeデザイン）。本文はsite-src/sections/top-design/body.html、見た目はsite-src/styles/pages/top-design.css、動きとTweaks・Rankingはtop-design.js。今のトップ（top.html）とは別ページで、商品の段は{{@ top/ID}}を共用する。"
+    },
+    "design-theme": {
+      "resources": [
+        "site-src/pages/category-design.html",
+        "site-src/pages/item-design.html",
+        "site-src/styles/pages/design-theme.css",
+        "design-theme.js"
+      ],
+      "edit": "茶色デザイン（v87）。新トップ案と同じ色・ヘッダー・フッターを、top-design.html・category-design.html・item-design.html（body.td-theme）にだけ付ける。色は site-src/styles/pages/design-theme.css の .td-theme で共通の色の名前（--teal など）を置きかえる。design-theme.js がリンクを茶色版へつなぎ、PC幅で丸いナビをヘッダーへ移す。category-design.html・item-design.html は category.html・item.html の写しなので、元を直したらこちらも直す。"
     }
   }
 }
