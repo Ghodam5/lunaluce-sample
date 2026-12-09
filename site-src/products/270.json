@@ -1,5 +1,5 @@
 {
-  "active": true,
+  "active": false,
   "product": {
     "id": "270",
     "code": "2024agq-d5",
@@ -329,7 +329,8 @@
     "mergedFrom": [
       "270",
       "1510"
-    ]
+    ],
+    "mergedInto": "42902"
   },
   "commerce": {
     "sourceDate": "2026-11-12",
