@@ -39,6 +39,18 @@ root.querySelectorAll('[data-td-go]').forEach(l=>l.addEventListener('click',()=>
 const pillCnt=root.querySelector('.td-pill-cart b'),hdCnt=document.querySelector('.hd .cnt');
 if(pillCnt&&hdCnt){const sync=()=>{pillCnt.textContent=hdCnt.textContent.trim()||'0';};sync();new MutationObserver(sync).observe(hdCnt,{childList:true,characterData:true,subtree:true});}
 
+// PC幅：丸いナビをヘッダーの検索欄の位置へ移し、「さがす」を画面の左端、ロゴをその右に置く（共通ヘッダーのHTMLは変えない）
+const hdPc=document.querySelector('header.hd .hd-pc'),pill=root.querySelector('.td-pill');
+if(hdPc&&pill){const find=pill.querySelector('.td-pill-find'),logo=pill.querySelector('.td-pill-logo'),sbox=hdPc.querySelector('.sbox');
+ if(find){find.classList.add('td-hd-find');hdPc.prepend(find);}
+ if(logo)logo.remove();
+ pill.classList.add('td-pill-hd');
+ if(sbox)sbox.replaceWith(pill);else hdPc.querySelector('.logo')?.after(pill);
+ document.body.classList.add('td-hd-pill');}
+// ヘッダーは一番上では透明（下の茶色が見える）。スクロールしたら文字が読めるよう薄く色を敷く
+const hdEl=document.querySelector('header.hd');
+if(hdEl){let fr=0;const st=()=>{fr=0;hdEl.classList.toggle('td-hd-scrolled',scrollY>8);};st();addEventListener('scroll',()=>{if(!fr)fr=requestAnimationFrame(st);},{passive:true});}
+
 /* 3 スクロールで現れる */
 const rev=[...root.querySelectorAll('.td-reveal')];
 if('IntersectionObserver' in window){const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}}),{rootMargin:'0px 0px -8% 0px',threshold:.06});rev.forEach(r=>io.observe(r));}
