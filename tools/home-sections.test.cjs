@@ -60,3 +60,36 @@ test('段を並べ替え・表示しない・期間つき・足した段にで�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('並べる数: 書いていない段は10件まで、数を決めた段はその数まで並ぶ', () => {
+  const tmp = sandbox();
+  try {
+    const file = path.join(tmp, 'site-src/home-sections.json');
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const count = (html, id) => { const a = html.indexOf('{{@ top/' + id + '}}'); return a; };
+    run(tmp);
+    let out = region(tmp);
+    for (const id of ['ranking', 'flavor', 'cookie', 'popular-petit']) a.ok(count(out, id) >= 0, id + ' は部品のまま');
+    data.sections.find(s => s.id === 'flavor').max = 4;
+    data.sections.find(s => s.id === 'popular-petit').max = 6;
+    data.sections.unshift({ id: 'many', kind: 'row', active: true, title: '多い段', ids: ['43569', '43374', '43515', '46959', '48852', '57577', '69502', '71406', '43597', '70302', '66935', '43378'] });
+    fs.writeFileSync(file, JSON.stringify(data));
+    run(tmp);
+    out = region(tmp);
+    a.ok(!out.includes('{{@ top/flavor}}'));
+    const flavor = out.slice(out.indexOf('FLAVOR'), out.indexOf('</section>', out.indexOf('FLAVOR')));
+    a.equal((flavor.match(/<a class="prod"/g) || []).length, 4);
+    a.ok(out.includes('id="petit-daily" data-max="6"'));
+    const many = out.slice(out.indexOf('data-home-row="many"'), out.indexOf('</section>', out.indexOf('data-home-row="many"')));
+    a.equal((many.match(/<a class="prod"/g) || []).length, 10);
+    for (const bad of [0, 31, 2.5, '5']) {
+      const d2 = JSON.parse(JSON.stringify(data));
+      d2.sections.find(s => s.id === 'cookie').max = bad;
+      fs.writeFileSync(file, JSON.stringify(d2));
+      run(tmp, false);
+    }
+  } finally {
+    a.ok(path.resolve(tmp).startsWith(path.resolve(os.tmpdir()) + path.sep));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
