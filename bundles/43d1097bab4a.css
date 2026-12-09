@@ -1539,3 +1539,4 @@ textarea[data-example-placeholder]::placeholder{color:#b52632;opacity:1}
 .td-theme footer.ft .copy{font-family:var(--td-latin);letter-spacing:.08em}
 .td-theme .page-share :is(a,button){border-color:rgba(158,120,56,.38)}
 .td-theme .tabs-bottom{background:rgba(248,244,236,.96);border-top-color:var(--td-line)}
+.td-theme #sidecat[hidden]{display:none!important}
