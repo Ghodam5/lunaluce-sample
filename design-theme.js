@@ -1,20 +1,31 @@
-/* v87 茶色デザインの共通の動き。top-design.html・category-design.html・item-design.html だけで読む。今のページには効かない。
+/* v87〜 茶色デザインの共通の動き。top-design.html・category-design.html・item-design.html と、?td=1 で開いたページ（v89〜、共通の頭の部品が読み込む）だけで動く。今のページの普段の表示には効かない。
    1) ページ内のリンクを茶色版へつなぐ（top/category/item → *-design）
    2) PC幅：丸いナビをヘッダーの検索欄の位置へ。「≡ さがす」は画面の左端、ロゴはその右
    3) ヘッダーは一番上では透明、スクロールしたら薄い茶色を敷く */
 (()=>{'use strict';
+function main(){
 const MAP={'top.html':'top-design.html','category.html':'category-design.html','item.html':'item-design.html'};
 const RE=/^(top|category|item)\.html(?=$|[?#])/;
-function fixUrl(v){if(!v)return v;const m=v.match(RE);return m?MAP[m[0]]+v.slice(m[0].length):v;}
+const SKIP=/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|index\.html|oms\/)/i;
+// トップ・商品一覧・商品ページは茶色版へ。そのほかのページは ?td=1 を付けて茶色で開く（design-theme-boot は共通の頭の部品）
+function fixUrl(v){if(!v||SKIP.test(v))return v;const m=v.match(RE);if(m)return MAP[m[0]]+v.slice(m[0].length);
+ const x=v.match(/^([a-z0-9_-]+\.html)(\?[^#]*)?(#.*)?$/i);if(!x||/-design\.html$/i.test(x[1]))return v;
+ const q=x[2]||'';if(/[?&]td=1(?:&|$)/.test(q))return v;return x[1]+(q?q+'&td=1':'?td=1')+(x[3]||'');}
 function fixEl(el){
  if(el.hasAttribute('data-keep'))return;
  if(el.matches('a[href]')){const h=el.getAttribute('href'),n=fixUrl(h);if(n!==h)el.setAttribute('href',n);}
- if(el.matches('form[action]')){const h=el.getAttribute('action'),n=fixUrl(h);if(n!==h)el.setAttribute('action',n);}
+ if(el.matches('form[action]')){const h=el.getAttribute('action'),n=fixUrl(h);if(n===h)return;
+  // GETの送信では action の ?以降が消えるので、td=1 は隠し欄で渡す
+  const t=n.match(/^([^?#]*)/)[1];if((el.method||'get').toLowerCase()==='get'&&/td=1/.test(n)&&!/-design\.html$/.test(t)){el.setAttribute('action',t);if(!el.querySelector('input[name="td"]')){const i=document.createElement('input');i.type='hidden';i.name='td';i.value='1';el.append(i);}}else el.setAttribute('action',n);}
 }
 function fixAll(root){if(root.nodeType!==1)return;fixEl(root);root.querySelectorAll('a[href],form[action]').forEach(fixEl);}
 fixAll(document.body);
 // 商品一覧など、あとから描かれる部分もつなぐ
 new MutationObserver(ms=>ms.forEach(m=>{if(m.type==='attributes')fixEl(m.target);else m.addedNodes.forEach(fixAll);})).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['href','action']});
+
+// 右の欄の「カテゴリ」「ご予算から」「人気の検索ワード」の箱は、茶色のページでは出さない（v88・v89 林さん指示）
+document.querySelectorAll('.side .box2').forEach(b=>{const h=b.querySelector('h3');if(h&&/^(カテゴリ|カテゴリ・特集|ご予算から|人気の検索ワード)$/.test(h.textContent.trim()))b.hidden=true;});
+const sc=document.getElementById('sidecat');if(sc)sc.hidden=true;
 
 // 丸いナビ：トップ案にはモザイクの上に置いてある。ほかのページではここで作る
 const onTop=!!document.querySelector('.td#td-top');
@@ -39,4 +50,6 @@ const pillCnt=pill.querySelector('.td-pill-cart b'),hdCnt=document.querySelector
 if(pillCnt&&hdCnt){const sync=()=>{pillCnt.textContent=hdCnt.textContent.trim()||'0';};sync();new MutationObserver(sync).observe(hdCnt,{childList:true,characterData:true,subtree:true});}
 const hdEl=document.querySelector('header.hd');
 if(hdEl){let fr=0;const st=()=>{fr=0;hdEl.classList.toggle('td-hd-scrolled',scrollY>8);};st();addEventListener('scroll',()=>{if(!fr)fr=requestAnimationFrame(st);},{passive:true});}
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',main);else main();
 })();
