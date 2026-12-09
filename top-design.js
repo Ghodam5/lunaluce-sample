@@ -32,6 +32,9 @@ const tabs=[...root.querySelectorAll('[data-td-tab]')];
 tabs.forEach(b=>b.addEventListener('click',()=>{tabs.forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-selected',String(x===b));});
  root.querySelectorAll('[data-td-panel]').forEach(p=>{const on=p.dataset.tdPanel===b.dataset.tdTab;p.hidden=!on;p.classList.toggle('on',on);});}));
 
+// モザイクの丸いナビの「予算」は予算のタブを開いてから移る
+root.querySelectorAll('[data-td-go]').forEach(l=>l.addEventListener('click',()=>{const t=root.querySelector('[data-td-tab="'+l.dataset.tdGo+'"]');if(t)t.click();}));
+
 /* 3 スクロールで現れる */
 const rev=[...root.querySelectorAll('.td-reveal')];
 if('IntersectionObserver' in window){const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}}),{rootMargin:'0px 0px -8% 0px',threshold:.06});rev.forEach(r=>io.observe(r));}
