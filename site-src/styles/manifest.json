@@ -154,6 +154,12 @@
       "sources": [
         "site-src/styles/components/delivery-notes.css"
       ]
+    },
+    {
+      "output": "top-design.css",
+      "sources": [
+        "site-src/styles/pages/top-design.css"
+      ]
     }
   ]
 }
