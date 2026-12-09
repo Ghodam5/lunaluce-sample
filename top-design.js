@@ -33,23 +33,9 @@ tabs.forEach(b=>b.addEventListener('click',()=>{tabs.forEach(x=>{x.classList.tog
  root.querySelectorAll('[data-td-panel]').forEach(p=>{const on=p.dataset.tdPanel===b.dataset.tdTab;p.hidden=!on;p.classList.toggle('on',on);});}));
 
 // モザイクの丸いナビの「予算」は予算のタブを開いてから移る
-root.querySelectorAll('[data-td-go]').forEach(l=>l.addEventListener('click',()=>{const t=root.querySelector('[data-td-tab="'+l.dataset.tdGo+'"]');if(t)t.click();}));
+document.querySelectorAll('[data-td-go]').forEach(l=>l.addEventListener('click',()=>{const t=root.querySelector('[data-td-tab="'+l.dataset.tdGo+'"]');if(t)t.click();}));
 
-// モザイクの丸いナビのCartの数は、ヘッダーのカートの数（demo-cart.js が書き換える）をそのまま写す
-const pillCnt=root.querySelector('.td-pill-cart b'),hdCnt=document.querySelector('.hd .cnt');
-if(pillCnt&&hdCnt){const sync=()=>{pillCnt.textContent=hdCnt.textContent.trim()||'0';};sync();new MutationObserver(sync).observe(hdCnt,{childList:true,characterData:true,subtree:true});}
-
-// PC幅：丸いナビをヘッダーの検索欄の位置へ移し、「さがす」を画面の左端、ロゴをその右に置く（共通ヘッダーのHTMLは変えない）
-const hdPc=document.querySelector('header.hd .hd-pc'),pill=root.querySelector('.td-pill');
-if(hdPc&&pill){const find=pill.querySelector('.td-pill-find'),logo=pill.querySelector('.td-pill-logo'),sbox=hdPc.querySelector('.sbox');
- if(find){find.classList.add('td-hd-find');hdPc.prepend(find);}
- if(logo)logo.remove();
- pill.classList.add('td-pill-hd');
- if(sbox)sbox.replaceWith(pill);else hdPc.querySelector('.logo')?.after(pill);
- document.body.classList.add('td-hd-pill');}
-// ヘッダーは一番上では透明（下の茶色が見える）。スクロールしたら文字が読めるよう薄く色を敷く
-const hdEl=document.querySelector('header.hd');
-if(hdEl){let fr=0;const st=()=>{fr=0;hdEl.classList.toggle('td-hd-scrolled',scrollY>8);};st();addEventListener('scroll',()=>{if(!fr)fr=requestAnimationFrame(st);},{passive:true});}
+// ヘッダーへの丸いナビの移動・Cartの数・透明なヘッダーは design-theme.js（茶色デザインの共通）
 
 /* 3 スクロールで現れる */
 const rev=[...root.querySelectorAll('.td-reveal')];

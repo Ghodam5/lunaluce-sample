@@ -160,6 +160,12 @@
       "sources": [
         "site-src/styles/pages/top-design.css"
       ]
+    },
+    {
+      "output": "design-theme.css",
+      "sources": [
+        "site-src/styles/pages/design-theme.css"
+      ]
     }
   ]
 }

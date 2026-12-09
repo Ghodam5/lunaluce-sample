@@ -1,0 +1,60 @@
+/* v87 茶色デザイン（新トップ案 top-design.html と同じ色・ヘッダー・フッター）。
+   top-design.html・category-design.html・item-design.html だけで読む（body.td-theme）。今のページ（top.html・category.html・item.html ほか）には効かない。 */
+.td-theme{--td-bg:#f3ede3;--td-paper:#efe8dc;--td-card:#f8f4ec;--td-line:#ddd2bf;--td-gold:#9e7838;--td-gold-d:#7d5e2a;--td-ink:#2b2622;--td-sub:#6e655b;--td-dark:#1f1c19;--td-mincho:"Shippori Mincho","Hiragino Mincho ProN","Yu Mincho","YuMincho",serif;--td-latin:"Cormorant Garamond",serif;
+ /* 共通の色の名前を茶色系に置きかえる（緑→金茶、白い地→生成り） */
+ --teal:#7d5e2a;--teal-d:#634a20;--teal-l:#efe5d2;--ink:#2b2622;--sub:#6e655b;--line:#e2d8c6;--bg:#f3ede3;--white:#fbf8f2;--cream:#f8f4ec;
+ background:var(--td-bg);color:var(--td-ink)}
+/* 見出しは明朝に */
+.td-theme main h1,.td-theme main h2{font-family:var(--td-mincho);font-weight:600;letter-spacing:.06em}
+/* 白い箱（右の欄・カード・入力）は生成りに */
+.td-theme .box2,.td-theme .cal,.td-theme .page-share,.td-theme .ftab:not(.on),.td-theme .chip:not(.on){background-color:var(--td-card)}
+.td-theme .chip.on small{color:#f1e6d2}
+/* 緑がかった細い枠線を、金茶の細い線に */
+.td-theme :is(.chip,.mt,.demo-notice,.demo-notice a,#product-buy select,.rich-product .gal,.detail-gallery-controls button,.detail-thumbs button,.detail-photo-empty a,.detail-back,.detail-jumps a,.detail-zoom-button,.detail-help-links a,.recommended-grid a,#o-name-fields,.feature-menu a,.source-link,.cart-feedback a){border-color:rgba(158,120,56,.38)}
+.td-theme .cats.big a.home{border-color:rgba(158,120,56,.45)}
+.td-theme .detail-zoom-button{background:var(--td-card);color:var(--teal-d)}
+.td-theme #o-name-fields{background:var(--td-card)}
+.td-theme .sb.b{background:linear-gradient(135deg,#efe5d2,#e3d2b3)}
+@media (hover:hover) and (pointer:fine){.td-theme :is(a,button,select,summary,label):hover{outline-color:rgba(158,120,56,.38)}.td-theme :is(input,select,textarea):hover{border-color:rgba(158,120,56,.6)}}
+.td-theme .sbox,.td-theme .sbox input{background-color:#fffdf8}
+/* ヘッダー：下地を透明にして茶色を見せる。スクロール後は薄く敷いて読みやすく */
+.td-theme header.hd{background:transparent;border-bottom-color:transparent;transition:background-color .3s ease,box-shadow .3s ease}
+.td-theme header.hd.td-hd-scrolled{background:rgba(243,237,227,.9);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 6px 18px rgba(60,40,20,.08)}
+.td-theme header.hd .cats{border-top-color:transparent}
+/* ロゴの白い地も消して茶色になじませる（白×茶＝茶） */
+.td-theme header.hd .logo{isolation:auto;background:var(--td-bg);border-radius:0}
+.td-theme header.hd .logo .brand-gif-frame{mix-blend-mode:multiply}
+@media (min-width:1024px){
+ .td-hd-pill header.hd .hd-pc{display:flex!important;align-items:center;gap:clamp(12px,1.6vw,24px);max-width:none;padding:0 clamp(16px,2vw,28px)}
+ .td-hd-pill header.hd .hd-pc .logo{flex-shrink:0;margin-left:clamp(0px,3vw,48px)}
+ .td-hd-pill header.hd .hd-pc .icons{flex-shrink:0;margin-left:0}
+ .td-hd-pill header.hd .hd-pc .icons a[href="sample-cart.html"]{display:none}
+ .td-hd-find{flex-shrink:0;font-family:inherit}
+ .td-pill.td-pill-hd{display:flex;align-items:center;border-radius:999px;background:rgba(248,243,236,.72);backdrop-filter:blur(10px) saturate(1.2);-webkit-backdrop-filter:blur(10px) saturate(1.2);border:1px solid rgba(255,255,255,.7);box-shadow:0 8px 24px rgba(60,40,20,.12);font-size:12.5px;letter-spacing:.12em;color:var(--td-ink);position:static;flex:1;min-width:0;opacity:1;animation:none;padding:6px 8px 6px 20px;gap:clamp(8px,1.4vw,22px)}
+ .td-pill.td-pill-hd .td-pill-search{min-width:0}
+ .td-pill.td-pill-hd .td-pill-search input{width:clamp(110px,14vw,220px)}
+}
+@media (min-width:1024px) and (max-width:1199px){
+ .td-pill.td-pill-hd{font-size:12px;letter-spacing:.06em}
+ .td-pill.td-pill-hd .td-pill-search input{width:110px}
+ .td-hd-pill header.hd .hd-pc .icons a{font-size:11px}
+}
+.td-pill>a{white-space:nowrap}.td-pill>a:hover{color:var(--td-gold)}
+.td-pill-find{display:flex;gap:8px;align-items:center;border:1px solid var(--td-line);background:rgba(255,255,255,.6);border-radius:999px;padding:7px 16px;cursor:pointer;font-size:12.5px;letter-spacing:.12em;color:inherit}
+.td-pill-logo{font-family:var(--td-latin);font-size:20px;letter-spacing:.06em;margin-right:clamp(0px,1.5vw,24px)}
+.td-pill-logo small{font-family:var(--td-mincho);font-size:9px;letter-spacing:.3em;color:var(--td-sub);margin-left:8px}
+.td-pill-search{margin-left:auto}
+.td-pill-search input{width:clamp(120px,13vw,190px);border:1px solid var(--td-line);background:rgba(255,255,255,.55);border-radius:999px;padding:8px 16px;font-size:12px}
+.td-pill-cart{display:flex;align-items:center;gap:10px;background:var(--td-dark);color:#fff!important;border-radius:999px;padding:8px 10px 8px 18px;font-family:var(--td-latin);font-size:15px;letter-spacing:.04em}
+.td-pill-cart b{display:grid;place-content:center;width:22px;height:22px;border-radius:50%;background:#b0823e;font-size:11px;font-family:var(--td-latin)}
+
+/* フッター：生成りより少し濃い紙の色に、金の細い線。ロゴの白地は茶色になじませる */
+.td-theme footer.ft{background:#ebe2d3;border-top:1px solid var(--td-gold);color:var(--td-sub)}
+.td-theme footer.ft h2,.td-theme footer.ft h5{font-family:var(--td-mincho);font-weight:600;letter-spacing:.12em;color:var(--td-gold-d)}
+.td-theme footer.ft a:hover{color:var(--td-gold-d)}
+.td-theme footer.ft .logo{background:#ebe2d3}
+.td-theme footer.ft .logo .brand-gif-frame{mix-blend-mode:multiply}
+.td-theme footer.ft .store-ft{background:var(--td-card);border-color:var(--td-line)}
+.td-theme footer.ft .copy{font-family:var(--td-latin);letter-spacing:.08em}
+.td-theme .page-share :is(a,button){border-color:rgba(158,120,56,.38)}
+.td-theme .tabs-bottom{background:rgba(248,244,236,.96);border-top-color:var(--td-line)}
