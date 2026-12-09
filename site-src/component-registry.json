@@ -186,6 +186,16 @@
         "tools/build-site.cjs"
       ],
       "edit": "最初に共通仕様一覧.mdを参照。CSSはsite-src/styles/manifest.jsonで編集元と順序を固定。公開CSSは生成物。必須部品と読込順を生成時検査。商品データ編集ではCSS・共通部品を触らない。"
+    },
+    "top-design": {
+      "resources": [
+        "site-src/pages/top-design.html",
+        "site-src/sections/top-design/body.html",
+        "site-src/styles/pages/top-design.css",
+        "top-design.js",
+        "images/top-design"
+      ],
+      "edit": "新トップ案（v84、林さんのInkscapeデザイン）。本文はsite-src/sections/top-design/body.html、見た目はsite-src/styles/pages/top-design.css、動きとTweaks・Rankingはtop-design.js。今のトップ（top.html）とは別ページで、商品の段は{{@ top/ID}}を共用する。"
     }
   }
 }
