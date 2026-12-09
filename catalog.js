@@ -6,7 +6,7 @@ var data=window.SAMPLE_CATALOG,products=data.products;
 if(window.LunaStore){LunaStore.applyCatalog(products);LunaStore.applyCatalog(data.featureProducts)}
 // v73 速度対策：IDと品番の索引を先に作る（結果は従来の find と同じ：先に並んでいる商品を優先）
 var byId=Object.create(null),byCode=Object.create(null);products.forEach(function(p){if(!(p.id in byId))byId[p.id]=p;var c=String(p.code).toLowerCase();if(!(c in byCode))byCode[c]=p});
-function get(id){id=String(id);id=data.featureMap[id]||id;var a=byId[id],b=byCode[id.toLowerCase()];if(a&&b)return products.indexOf(a)<=products.indexOf(b)?a:b;return a||b}
+function get(id){id=String(id);id=data.featureMap[id]||id;id=(data.mergedInto||{})[id]||id;var a=byId[id],b=byCode[id.toLowerCase()];if(a&&b)return products.indexOf(a)<=products.indexOf(b)?a:b;return a||b}
 function link(p){return 'item.html?id='+encodeURIComponent(typeof p==='object'?p.id:p)}
 window.ShopCatalog={products:products,get:get,link:link};
 if(window.FEATURE_CATALOG&&data.featureProducts)FEATURE_CATALOG.products=data.featureProducts;
