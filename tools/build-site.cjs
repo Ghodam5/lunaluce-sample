@@ -64,7 +64,7 @@ let stale=[];for(const [file,settings] of Object.entries(pages)){
  // v98 見本（GitHub Pages・VPSの検証先）は検索に出さない。公開用（tools/build-release.cjs）ではこの行を消す
  out=out.replace(/<head>/,'<head><meta name="robots" content="noindex,nofollow" data-sample-only>');
  // v98 商品カードの名前を整え（★・社内の4桁番号を外す）、入数が分かる商品は1個あたりの値段を書く（product-display.js と同じ決まり。商品データは変えない）
- {const D=require('../product-display.js');out=out.replace(/(<a class="prod"(?:(?!<\/a>)[\s\S])*?<h3>)([^<]*)(<\/h3><div class="price">)([\d,]+)(円<small> 税込<\/small>)/g,(_,a,t,b,pr,c)=>a+D.name(t)+b+pr+c+D.perUnitHtml(t,Number(pr.replace(/,/g,''))));}
+ {const D=require('../product-display.js');out=out.replace(/(<a class="prod"(?:(?!<\/a>)[\s\S])*?<h3>)([^<]*)(<\/h3><div class="price">)([\d,]+)(円<small> 税込<\/small>)/g,(_,a,t,b,pr,c)=>a+D.name(t)+b+pr+c+D.perUnitHtml(t,Number(pr.replace(/,/g,''))));out=out.replace(/(<a class="prod"[^>]*><div class="ph"><img [^>]*?alt=")([^"]*)/g,(_,a,t)=>a+D.name(t));}
  out=bundleCss(out);
  pageContract.checkRendered(file,out,contract,root);
  const dest=path.join(root,file);
