@@ -18,7 +18,7 @@ const fine=window.matchMedia('(hover:hover) and (pointer:fine)');
 const D=window.TOP_DESIGN||{type:'mosaic',visitorSwitch:true,layout:{mode:'full',simple:{hide:[],rowsMax:99}}};
 const q=new URLSearchParams(location.search);
 const pick=(key,saved,list,def)=>{const v=q.get(key)||(D.visitorSwitch?store.get(saved):null)||def;return list.includes(v)?v:def;};
-let hero=pick('hero','td-hero',['mosaic','arch'],D.type);
+let hero='arch'; // v98 一番上はアーチ型に決定（モザイク型はページに無い）
 let layout=pick('layout','td-layout',['full','simple'],D.layout.mode);
 let motion=q.get('motion')||(D.visitorSwitch?store.get('td-motion'):null)||'on';if(!['on','off'].includes(motion))motion='on';
 const moving=()=>motion==='on'&&!reduce.matches;

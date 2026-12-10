@@ -117,26 +117,11 @@ function img(ph, attrs = '') {
   const data = r.product ? ' data-td-product="' + esc(r.product) + '"' + (r.fallback ? ' data-td-fallback="' + esc(r.fallback) + '"' : '') : '';
   return '<img src="' + esc(r.src) + '" alt="' + esc(attrs === 'decor' ? '' : r.alt) + '" width="' + w + '" height="' + h + '"' + data + '>';
 }
+// v98 統合指示（2026-12-10）: 一番上はアーチ型に決定。h1 をページに1本だけにするため、モザイク型はページに書かない。
+// （モザイク型の設定は、OMSの「新トップの一番上」の書き出しと形をそろえるため top-design.json に残す）
+// 768px以上は h1 を縦組み、767px以下は写真の下に横組みの h1＋説明＋ボタン（top-design.css）。
 function heroHtml(d = load()) {
-  const m = d.hero.mosaic, a = d.hero.arch;
-  const mosaic = '<section class="td-hero td-hero-mosaic" aria-label="' + esc(m.label) + '">\n' +
-    ' <nav class="td-pill" aria-label="さがす">\n' +
-    '  <button type="button" class="td-pill-find" data-open-menu><span aria-hidden="true">≡</span>さがす</button>\n' +
-    '  <a class="td-pill-logo" href="top-design.html">Luna Luce<small>ルナルーチェ</small></a>\n' +
-    '  <a href="#td-find">シーン</a><a href="#td-rank">ランキング</a><a href="#td-find" data-td-go="budget">予算</a><a href="feature-list.html">特集</a><a href="company.html">工房</a>\n' +
-    '  <form class="td-pill-search" action="category.html" role="search"><input type="hidden" name="g" value="all"><input type="search" name="q" placeholder="さがす" aria-label="商品をさがす"></form>\n' +
-    '  <a class="td-pill-cart" href="sample-cart.html">Cart<b>0</b></a>\n' +
-    ' </nav>\n' +
-    ' <div class="td-mosaic" aria-hidden="true">\n' +
-    m.photos.map((ph, i) => '  <figure class="m' + (i + 1) + '">' + img(ph, 'decor') + '</figure>\n').join('') +
-    ' </div>\n' +
-    ' <div class="td-mosaic-copy">\n' +
-    '  <p class="td-mosaic-kicker">' + esc(m.kicker) + '</p>\n' +
-    '  <h1 class="td-mosaic-title">' + br(m.title) + '</h1>\n' +
-    '  <span class="td-seal td-seal-m" aria-hidden="true"><i>Thank you</i><b>♥</b></span>\n' +
-    '  <a class="td-mosaic-go" href="' + esc(m.button.href) + '">' + esc(m.button.text) + ' <span aria-hidden="true">↓</span></a>\n' +
-    ' </div>\n' +
-    '</section>';
+  const a = d.hero.arch;
   const arch = '<section class="td-hero td-hero-arch" aria-label="' + esc(a.label) + '">\n' +
     ' <h1 class="td-vert">' + a.lines.map(l => '<span>' + esc(l) + '</span>').join('') + '</h1>\n' +
     ' <div class="td-arch-wrap">\n' +
@@ -151,15 +136,15 @@ function heroHtml(d = load()) {
     ' </div>\n' +
     ' <p class="td-scroll" aria-hidden="true"><span></span>SCROLL</p>\n' +
     '</section>';
-  return mosaic + '\n\n' + arch;
+  return arch;
 }
 function build(isCheck = false) {
   const d = load();
-  const data = { type: d.hero.type, visitorSwitch: d.hero.visitorSwitch, layout: d.layout };
+  const data = { type: 'arch', visitorSwitch: d.hero.visitorSwitch, layout: d.layout };
   const out = '/* 編集元 site-src/top-design.json（OMSのサイトビルダー「新トップの一番上」）。tools/top-design.cjs が作る。直接直さない */\nwindow.TOP_DESIGN=' + JSON.stringify(data) + ';\n';
   const cur = fs.existsSync(OUT) ? read(OUT) : '';
   if (cur !== out) { if (isCheck) throw Error('top-design-data.js の生成漏れ（node tools/build-site.cjs）'); fs.writeFileSync(OUT, out); }
-  return d.hero.type;
+  return 'arch';
 }
 module.exports = { load, check, heroHtml, build, resolve, plain, SECTIONS, sampleGuide, campaignLabel, CAMPAIGN_LABEL, withCampaignLabel };
 if (require.main === module) { try { console.log('新トップの一番上: ' + build(process.argv.includes('--check'))); } catch (e) { console.error(e.message); process.exitCode = 1; } }

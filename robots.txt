@@ -1,0 +1,3 @@
+User-agent: *
+Disallow: /
+# 見本（GitHub Pages・VPSの検証先）は検索に出さない。本番用は tools/build-release.cjs が release/robots.txt に書く

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "note": "新トップ案（top-design.html）の一番上の写真と、トップの情報量。OMSのサイトビルダー「新トップの一番上」で直す。写真は product（商品ID：その商品の今の写真を使う）か image（images/ の画像）。product が出せないときは image を使う。",
+  "note": "新トップ案（top-design.html）の一番上の写真と、トップの情報量。OMSのサイトビルダー「新トップの一番上」で直す。写真は product（商品ID：その商品の今の写真を使う）か image（images/ の画像）。product が出せないときは image を使う。 v98: 一番上はアーチ型に決定（統合指示 2026-12-10）。モザイク型の設定はOMSの書き出しとそろえるため残すが、ページには出さない。",
   "hero": {
-    "type": "mosaic",
-    "visitorSwitch": true,
+    "type": "arch",
+    "visitorSwitch": false,
     "sampleGuide": true,
     "campaignLabel": "開催中のキャンペーン",
     "mosaic": {
@@ -59,7 +59,7 @@
         "名前入りのありがとうを。"
       ],
       "en": "Name printing in Ichinomiya",
-      "lead": "結婚式・発表会・部活の記念品に。\n10個から、カートでお名前を入れるだけ。",
+      "lead": "結婚式の名入れプチギフト・引き菓子を、10個から。\nカートでお名前を入れるだけ。",
       "photo": {
         "image": "images/main-flavor.jpg",
         "alt": "名入れの水引を掛けたFLAVOR シフォンケーキ"

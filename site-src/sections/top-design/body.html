@@ -1,12 +1,12 @@
-<main class="td" id="td-top" data-hero="mosaic">
-<!-- v84 新トップ案（林さんのInkscapeデザイン「20261209 LunaLuce renew Brown Ver01.1」）。今のトップ（top.html）は変えない。写真の型は右下「Tweaks」でモザイク／アーチを切り替える。 -->
+<main class="td" id="td-top" data-hero="arch">
+<!-- v84 新トップ案（林さんのInkscapeデザイン「20261209 LunaLuce renew Brown Ver01.1」）。今のトップ（top.html）は変えない。一番上はアーチ型に決定（v98 統合指示）。 -->
 
-<!-- 1 一番上の写真（モザイク型・アーチ型）。写真・文言は site-src/top-design.json（OMSのサイトビルダー「新トップの一番上」）から tools/top-design.cjs が作る。ここは直接直さない -->
+<!-- 1 一番上の写真（アーチ型。h1はここだけ）。写真・文言は site-src/top-design.json（OMSのサイトビルダー「新トップの一番上」）から tools/top-design.cjs が作る。ここは直接直さない -->
 <!--td-hero-->
 
 <!-- 2 4つの約束 -->
 <section class="td-trust td-reveal" data-td-sec="trust" aria-label="ルナルーチェの4つの約束">
- <a href="shipping.html"><small>Free Shipping<i>01</i></small><b>送料無料</b><span>20,000円以上</span><span>カートで残り金額を表示</span></a>
+ <a href="shipping.html"><small>Free Shipping<i>01</i></small><b>送料無料</b><span>{{storeFreeBasis}}{{storeFree}}円以上</span><span>本州・四国・九州</span></a>
  <a href="option.html"><small>Name Printing<i>02</i></small><b>お名入れ</b><span>10個から</span><span>カートで入力・確認</span></a>
  <a href="company.html"><small>Our Studio<i>03</i></small><b>自社工房</b><span>愛知県一宮市</span><span>名入れから発送まで</span></a>
  <a href="wedding-guide.html"><small>Delivery<i>04</i></small><b>納期相談</b><span>挙式日から逆算</span><span>お急ぎもご相談を</span></a>
@@ -23,13 +23,23 @@
   <button type="button" role="tab" aria-selected="false" data-td-tab="item"><i>02</i><span><small>Item</small>アイテムから<em>何を贈る？</em></span></button>
   <button type="button" role="tab" aria-selected="false" data-td-tab="budget"><i>03</i><span><small>Budget</small>予算から<em>おひとついくらで？</em></span></button>
  </div>
- <div class="td-fp on" data-td-panel="scene">
-  <a href="category.html?g=parents"><span class="ph"><img src="images/hf61802.jpg" alt="" loading="lazy" width="650" height="650"></span><b>結婚式</b><small>お見送り・両親贈呈</small></a>
-  <a href="category.html?g=parents&amp;m=doll"><span class="ph"><img src="images/2024agq-d6.jpg" alt="" loading="lazy" width="700" height="700"></span><b>出産・内祝い</b><small>ウェイトドール・名入れ</small></a>
-  <a href="category.html?g=all&amp;n=1"><span class="ph"><img src="images/pb-awairotea.jpg" alt="" loading="lazy" width="700" height="700"></span><b>発表会・部活</b><small>名入れ記念品</small></a>
-  <a href="category.html?g=food&amp;m=chiffon"><span class="ph"><img src="images/fla111fufu.jpg" alt="" loading="lazy" width="700" height="700"></span><b>誕生日・記念日</b><small>FLAVOR シフォン</small></a>
-  <a href="category.html?g=season"><span class="ph"><img src="images/pb-252kairoretro.jpg" alt="" loading="lazy" width="520" height="520"></span><b>季節の行事</b><small>クリスマス・合格祈願</small></a>
-  <a href="category.html?g=all&amp;n=1"><span class="ph"><img src="images/pb-goen.jpg" alt="" loading="lazy" width="700" height="700"></span><b>法人・ノベルティ</b><small>まとめ買い・ロゴ名入れ</small></a>
+ <!-- v98 統合指示：6つのシーンを同じ大きさで並べず、結婚式を大きく1つに。ほかのシーンは下に小さく -->
+ <div class="td-fp td-fp-scene on" data-td-panel="scene">
+  <div class="td-scene-main">
+   <a class="ph" href="wedding-guide.html" tabindex="-1" aria-hidden="true"><img src="images/hf61802.jpg" alt="" loading="lazy" width="650" height="650"></a>
+   <div class="tx">
+    <p class="en">Wedding</p>
+    <h3><a href="wedding-guide.html">結婚式のギフト</a></h3>
+    <p class="ds">お見送りのプチギフト、引き菓子、ご両親への贈呈品まで。10個から、ひとつずつお名前を入れます。</p>
+    <ul class="go">
+     <li><a href="category.html?g=food&amp;m=petit">お見送りのプチギフト</a></li>
+     <li><a href="category.html?g=food&amp;m=chiffon">引き菓子</a></li>
+     <li><a href="category.html?g=parents">両親贈呈</a></li>
+     <li><a href="category.html?g=welcome&amp;m=board">ウェルカムボード</a></li>
+    </ul>
+   </div>
+  </div>
+  <nav class="td-scene-sub" aria-label="結婚式のほかのシーン"><small>結婚式のほかにも</small><a href="category.html?g=parents&amp;m=doll">出産・内祝い</a><a href="category.html?g=all&amp;n=1">発表会・部活</a><a href="category.html?g=food&amp;m=chiffon">誕生日・記念日</a><a href="category.html?g=season">季節の行事</a><a href="bulk-order.html">法人・ノベルティ</a></nav>
  </div>
  <div class="td-fp td-fp-list" data-td-panel="item" hidden>
   <a href="category.html?g=food&amp;m=petit"><img src="images/1824.jpg" alt="" loading="lazy" width="700" height="700"><i>01</i><b>プチギフト</b></a>
@@ -124,8 +134,8 @@
   <div class="td-studio-copy">
    <p class="td-kicker">Our Studio — 愛知県一宮市</p>
    <h2 class="td-studio-h">お客様が選びぬいた品に、<br>ひとつずつ、<br>お名前を。<br><em>名入れは、一宮の<br>自社工房で。</em></h2>
-   <p class="td-sub">お客様が大切に選んでくださった贈りものに、一宮の自社工房でスタッフがひとつずつお名前を入れ、検品・箱詰めまで行います。挙式日に合わせた納期のご相談も、直接うかがいます。</p>
-   <dl class="td-stats"><div><dt>10<small>個〜</small></dt><dd>お名入れ</dd></div><div><dt>20,000<small>円〜</small></dt><dd>送料無料</dd></div><div><dt>逆算</dt><dd>挙式日からの納期相談</dd></div></dl>
+   <p class="td-sub">ご注文いただいた贈りものに、一宮の自社工房でスタッフがひとつずつお名前を入れ、検品・箱詰めまで行います。挙式日に合わせた納期のご相談も承ります。</p>
+   <dl class="td-stats"><div><dt>10<small>個から</small></dt><dd>お名入れ</dd></div><div><dt><small>{{storeFreeBasis}}</small>{{storeFree}}<small>円以上</small></dt><dd>送料無料（本州・四国・九州）</dd></div><div><dt><small>挙式日から</small>逆算</dt><dd>納期のご相談</dd></div></dl>
   </div>
   <figure class="td-studio-ph"><img src="images/top-design/studio.jpg" srcset="images/top-design/studio-560.jpg 560w, images/top-design/studio.jpg 730w" sizes="(min-width:900px) 420px, 80vw" alt="ピンクのリボンをかけたギフト箱と名入れシールが並ぶ一宮の工房の作業台" loading="lazy" width="730" height="1002"><figcaption>Ichinomiya Atelier</figcaption></figure>
  </div>
@@ -133,19 +143,20 @@
 
 <!-- 11 ご利用ガイド・お知らせ・営業カレンダー（今のトップから引き継ぎ） -->
 <section id="home-guides" class="sec td-guides td-reveal" data-td-sec="guides"><div class="sh"><h2>ご利用ガイド・ご相談</h2><a href="shopping-guide.html">すべて見る ›</a></div><div class="banner-grid"><a class="support-banner" href="faq.html"><img src="images/guides/faq.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>よくあるご質問</h3><p>ご注文前の疑問に</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="wedding-guide.html"><img src="images/guides/wedding.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>結婚準備ガイド</h3><p>スケジュールと準備</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="telephone-order.html"><img src="images/guides/phone.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>電話でのご注文</h3><p>平日 10:00–17:00</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="fax-order.html"><img src="images/guides/fax.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>FAXでのご注文</h3><p>5種類の注文用紙</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="overseas-shipping.html"><img src="images/guides/world.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>海外発送のご案内</h3><p>送料と対象地域</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="bulk-order.html"><img src="images/guides/bulk.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>大口注文のご相談</h3><p>数量・納期のご相談</p></div><span class="banner-arrow" aria-hidden="true">›</span></a></div></section>
-<section class="sec td-news td-reveal" data-td-sec="news"><div><div class="sh"><h2>お知らせ</h2></div><ul class="news"><li><time>2026-11-06</time><a href="article.html?id=entry-79">【お知らせ】シフォンケーキの年末年始配送に関しまして</a></li><li><time>2026-07-10</time><a href="article.html?id=entry-88">【お知らせ】夏季長期休業のお知らせ</a></li><li><time>2025-10-29</time><a href="article.html?id=entry-87">【お知らせ】年末年始長期休業のお知らせ</a></li></ul><p><a href="news.html">お知らせをすべて見る ›</a>　<a href="columns.html">ギフトの読みもの ›</a></p></div>
-<div class="cal"><b>営業カレンダー 2026年11月</b><table><tr><th>日</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr><tr><td class="off">1</td><td class="">2</td><td class="off">3</td><td class="">4</td><td class="">5</td><td class="">6</td><td class="off">7</td></tr><tr><td class="off">8</td><td class="">9</td><td class="">10</td><td class="">11</td><td class="">12</td><td class="">13</td><td class="off">14</td></tr><tr><td class="off">15</td><td class="">16</td><td class="">17</td><td class="">18</td><td class="">19</td><td class="">20</td><td class="off">21</td></tr><tr><td class="off">22</td><td class="off">23</td><td class="">24</td><td class="">25</td><td class="">26</td><td class="">27</td><td class="off">28</td></tr><tr><td class="off">29</td><td class="">30</td></tr></table><div class="lg">■ 休業日 ※表示例。実際は管理画面のカレンダーから</div></div></section>
+<section class="sec td-news td-reveal" data-td-sec="news"><div><div class="sh"><h2>お知らせ</h2></div><ul class="news"><li><time>2026-11-06</time><a href="article.html?id=entry-79">【お知らせ】シフォンケーキの年末年始配送に関しまして</a></li><li><time>2026-07-10</time><a href="article.html?id=entry-88">【お知らせ】夏季長期休業のお知らせ</a></li></ul><p><a href="news.html">お知らせをすべて見る ›</a>　<a href="columns.html">ギフトの読みもの ›</a></p></div>
+<div class="cal"><b>営業カレンダー</b><p class="calendar-source">今月の営業日を表示します。休業日はお知らせでもご案内しています。</p></div></section>
 <div class="page-share td-share" data-share-page="top"></div>
 
-<!-- Tweaks（見た目の切り替え。お客様向けではなく、見比べ用） -->
+<!-- Tweaks（見た目の切り替え。お客様向けではなく、見比べ用。公開用の書き出し tools/build-release.cjs では消す） -->
+<!--sample-only-->
 <div class="td-tweaks" data-td-tweaks>
  <button type="button" class="td-tweaks-btn" aria-expanded="false" aria-controls="td-tweaks-panel">Tweaks</button>
  <div class="td-tweaks-panel" id="td-tweaks-panel" hidden>
   <p class="ttl">見た目の切り替え（見比べ用）</p>
-  <fieldset><legend>一番上の写真</legend><label><input type="radio" name="td-hero" value="mosaic"> モザイク</label><label><input type="radio" name="td-hero" value="arch"> アーチ</label></fieldset>
   <fieldset><legend>トップの情報量</legend><label><input type="radio" name="td-layout" value="full"> 今のまま</label><label><input type="radio" name="td-layout" value="simple"> すっきり案</label></fieldset>
   <fieldset><legend>写真の動き</legend><label><input type="radio" name="td-motion" value="on"> 動かす</label><label><input type="radio" name="td-motion" value="off"> 止める</label></fieldset>
-  <p class="note">はじめに出る形はOMSのサイトビルダー「新トップの一番上」で決めます。ここで選んだ形はこのブラウザだけに保存されます（?hero=arch・?layout=simple でも開けます）。</p>
+  <p class="note">はじめに出る形はOMSのサイトビルダー「新トップの一番上」で決めます。ここで選んだ形はこのブラウザだけに保存されます（?layout=simple でも開けます）。</p>
  </div>
 </div>
+<!--/sample-only-->
 </main>
