@@ -50,6 +50,10 @@ document.querySelectorAll('[data-close-menu]').forEach(b=>b.addEventListener('cl
 document.querySelectorAll('.acc>button').forEach(b=>b.addEventListener('click',()=>b.parentElement.classList.toggle('open')));
 document.querySelectorAll('.ftab').forEach(t=>t.addEventListener('click',()=>{const f=t.closest('.finder');
   f.querySelectorAll('.ftab,.fp').forEach(x=>x.classList.remove('on'));t.classList.add('on');f.querySelector('#'+t.dataset.p).classList.add('on');}));
+// フッターの「さがす」（top.html#f1〜#f3）から来たら、そのタブを開いて「3つの方法でさがす」へ
+function openFinderHash(){const m=location.hash.match(/^#f([123])$/);if(!m)return;const t=document.querySelector('.ftab[data-p="f'+m[1]+'"]');if(!t)return;t.click();const f=t.closest('.finder');if(f)goTo(f.closest('section')||f);}
+function goTo(s){const f=()=>{const hd=document.querySelector('header.hd');const off=hd&&getComputedStyle(hd).position!=='static'?Math.max(0,hd.getBoundingClientRect().bottom):0;scrollTo(0,scrollY+s.getBoundingClientRect().top-off-12);};f();setTimeout(f,350);}
+openFinderHash();addEventListener('hashchange',openFinderHash);
 // PC：横の段をマウスのホイール・ドラッグ・左右の矢印で動かす（スマホは指でスワイプ）
 (function(){
 const fine=window.matchMedia('(hover:hover) and (pointer:fine)');

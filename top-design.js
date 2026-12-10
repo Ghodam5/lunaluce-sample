@@ -57,6 +57,11 @@ const tabs=[...root.querySelectorAll('[data-td-tab]')];
 tabs.forEach(b=>b.addEventListener('click',()=>{tabs.forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-selected',String(x===b));});
  root.querySelectorAll('[data-td-panel]').forEach(p=>{const on=p.dataset.tdPanel===b.dataset.tdTab;p.hidden=!on;p.classList.toggle('on',on);});}));
 
+// フッターの「さがす」（top.html#f1〜#f3 → top-design.html#f1〜#f3）から来たら、そのタブを開いて「3つの方法」へ
+function openFindHash(){const m=location.hash.match(/^#f([123])$/);if(!m)return;const t=root.querySelector('[data-td-tab="'+['scene','item','budget'][m[1]-1]+'"]');if(t)t.click();const s=document.getElementById('td-find');if(s)goTo(s);}
+function goTo(s){const f=()=>{const hd=document.querySelector('header.hd');const off=hd&&getComputedStyle(hd).position!=='static'?Math.max(0,hd.getBoundingClientRect().bottom):0;scrollTo(0,scrollY+s.getBoundingClientRect().top-off-12);};f();setTimeout(f,350);}
+openFindHash();addEventListener('hashchange',openFindHash);
+
 // モザイクの丸いナビの「予算」は予算のタブを開いてから移る
 document.querySelectorAll('[data-td-go]').forEach(l=>l.addEventListener('click',()=>{const t=root.querySelector('[data-td-tab="'+l.dataset.tdGo+'"]');if(t)t.click();}));
 
