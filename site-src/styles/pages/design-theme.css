@@ -258,3 +258,17 @@
 .td-theme .prod h4,.td-theme .prod h3:not(.detail-related *){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 /* 5円キャンペーンのボタン：最後の文字にキラキラが重ならないよう少し余白を */
 .td-theme .cats a.cp-fav :is(.lf,.ls){padding-right:8px}
+
+/* v93 横から出るメニュー（さがす）のずれ直し（茶色のページだけ。共通のメニューの部品・今のページは変えない）
+   ・見出しのアイコンを外し、どの見出しも「茶色の線＋文字」でそろえる
+   ・「›」は右端（カテゴリの「＋」と同じ位置）へ。design-theme.js が文字の「›」を .td-arr に置きかえる
+   ・アイコンの無い「すべて見る」は、アイコンと同じ大きさの空きを入れて、となりの行の文字の位置へ
+   ・おすすめ特集は枠の箱をやめ、ほかの行と同じ一覧の形に（アイコン・文字の位置がそろう）
+   ・メニューを開いているあいだは右下の Tweaks を隠す（メニューの上に重なっていた） */
+.td-theme .drawer .dsec h4 .cico{display:none}
+.td-theme .drawer a.td-has-arr{justify-content:flex-start}
+.td-theme .drawer a.td-has-arr .td-arr{margin-left:auto;padding-left:12px;color:var(--teal,#8a6a3a);font-size:18px;line-height:1}
+.td-theme .drawer .acc li a.td-noico .td-ico-space{visibility:hidden}
+.td-theme .drawer .feature-menu>a{border:0;border-bottom:1px solid #e6dccb;border-radius:0;background:none;box-shadow:none;margin:0;padding:12px 0}
+.td-theme .drawer .feature-menu>a .cico{margin-right:8px}
+body.menu-open .td-tweaks{display:none}

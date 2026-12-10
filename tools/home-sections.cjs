@@ -7,6 +7,11 @@ const fs = require('node:fs'), path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const SRC = path.join(root, 'site-src/home-sections.json');
 const TOP = path.join(root, 'site-src/pages/top.html');
+// v93 新トップ案（top-design.html）の「カテゴリから、えらぶ。」にも同じ並びを入れる（ランキング・さがし方の段は新トップ案に専用の形があるので入れない）
+const TD_BODY = path.join(root, 'site-src/sections/top-design/body.html');
+const TD_START = ' <!-- td-rows:start（site-src/home-sections.json から tools/home-sections.cjs が作る。OMSのサイトビルダー「トップの商品の段」と同じ並び。ここは直接直さない） -->';
+const TD_END = ' <!-- td-rows:end -->';
+const TD_SKIP = new Set(['ranking', 'finder']);
 const LAYOUT = path.join(root, 'site-src/home-layout.json');
 const START = '<!-- home-sections:start（site-src/home-sections.json から tools/home-sections.cjs が作る。ここは直接直さない） -->';
 const END = '<!-- home-sections:end -->';
@@ -62,6 +67,16 @@ function render(data) {
     return html;
   }).join('\n');
 }
+// 新トップ案の段。Ranking のカテゴリ別タブはこの段の商品の並びから作るので、段ごとにタブの名前（data-td-rank）を付ける
+function renderDesign(data, labels) {
+  return data.sections.filter(s => s.active && !TD_SKIP.has(s.id)).map(s => {
+    let html = s.kind === 'fixed' ? '{{@ top/' + s.id + '}}' : rowHtml(s);
+    const label = s.kind === 'row' ? s.title : labels[s.id];
+    if (label) html = '<div data-td-rank="' + esc(label) + '">' + html + '</div>';
+    if (s.startsAt || s.endsAt) html = '<div hidden data-placement-id="home-sec-' + s.id + '">' + html + '</div>';
+    return ' ' + html;
+  }).join('\n');
+}
 function build(check = false) {
   const data = load();
   const top = read(TOP);
@@ -79,6 +94,12 @@ function build(check = false) {
   }
   const nextLayout = JSON.stringify(Object.assign({}, layout, { slots }), null, 2) + '\n';
   const outs = [[TOP, nextTop], [LAYOUT, nextLayout]];
+  if (fs.existsSync(TD_BODY)) {
+    const body = read(TD_BODY), c = body.indexOf(TD_START), d = body.indexOf(TD_END);
+    if (c < 0 || d < c) throw Error('top-design/body.html に段の印がありません');
+    const labels = require('./top-design.cjs').load().rankLabels;
+    outs.push([TD_BODY, body.slice(0, c + TD_START.length) + '\n' + renderDesign(data, labels) + '\n' + body.slice(d)]);
+  }
   for (const [p, text] of outs) {
     const cur = read(p);
     if (check) { if (cur !== text) throw Error(path.relative(root, p) + ' がトップの段の設定と合っていません（node tools/home-sections.cjs を実行）'); }
@@ -86,7 +107,7 @@ function build(check = false) {
   }
   return data.sections.length;
 }
-module.exports = { load, render, build, rowHtml };
+module.exports = { load, render, renderDesign, build, rowHtml };
 if (require.main === module) {
   try { console.log('トップの段: ' + build(process.argv.includes('--check')) + '件'); } catch (e) { console.error(e.message); process.exitCode = 1; }
 }

@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "note": "新トップ案（top-design.html）の一番上の写真と、トップの情報量。OMSのサイトビルダー「新トップの一番上」で直す。写真は product（商品ID：その商品の今の写真を使う）か image（images/ の画像）。product が出せないときは image を使う。",
+  "hero": {
+    "type": "mosaic",
+    "visitorSwitch": true,
+    "mosaic": {
+      "label": "ゲストの数だけ、名前入りのありがとうを。",
+      "kicker": "10個からお名入れOK",
+      "title": "ゲストの数だけ、\n名前入りの\nありがとうを。",
+      "button": {
+        "text": "ギフトをさがす",
+        "href": "#td-find"
+      },
+      "photos": [
+        {
+          "image": "images/main-flavor.jpg"
+        },
+        {
+          "product": "48734",
+          "image": "images/kashi-xmas.jpg"
+        },
+        {
+          "product": "270",
+          "image": "images/2024agq-d5.jpg"
+        },
+        {
+          "product": "43515",
+          "image": "images/hf61801.jpg"
+        },
+        {
+          "product": "263",
+          "image": "images/wb-c165n_c165b.jpg"
+        },
+        {
+          "product": "66771",
+          "image": "images/1819.jpg"
+        },
+        {
+          "product": "47484",
+          "image": "images/ecoflavor-104-101.jpg"
+        },
+        {
+          "product": "43524",
+          "image": "images/hf61802.jpg"
+        },
+        {
+          "image": "images/pb-awairotea.jpg"
+        }
+      ]
+    },
+    "arch": {
+      "label": "ゲストの数だけ、名前入りのありがとうを。",
+      "foryou": "for you",
+      "lines": [
+        "ゲストの数だけ、",
+        "名前入りのありがとうを。"
+      ],
+      "en": "Name printing in Ichinomiya",
+      "lead": "結婚式・発表会・部活の記念品に。\n10個から、カートでお名前を入れるだけ。",
+      "photo": {
+        "image": "images/main-flavor.jpg",
+        "alt": "名入れの水引を掛けたFLAVOR シフォンケーキ"
+      },
+      "button": {
+        "text": "ギフトをさがす",
+        "href": "#td-find"
+      }
+    }
+  },
+  "layout": {
+    "mode": "full",
+    "simple": {
+      "hide": [
+        "trust",
+        "words",
+        "marquee",
+        "other"
+      ],
+      "rowsMax": 4
+    }
+  },
+  "rankLabels": {
+    "flavor": "シフォンケーキ",
+    "parents": "ご両親への贈呈品",
+    "cookie": "クッキー",
+    "candy": "金平糖・キャンディ",
+    "dragee": "ドラジェ",
+    "japanese-gifts": "和風プチギフト",
+    "hikigashi": "バームクーヘン・引き菓子",
+    "welcome-board": "ウェルカムボード",
+    "christmas": "クリスマス"
+  }
+}

@@ -2,7 +2,7 @@
   "cart.css": "de142ed54104392d584ae32e31dd7a3a8c4a360fa5566b82e3517aa0c1e6a20d",
   "catico.js": "cefc47c8062099f0c11c3fee860946488333697e3827081ced44b37e0eb87434",
   "delivery-notes.css": "c8383f13e82665bda4da6565a1fe950080fa557136be9ee513093fc470b8340f",
-  "design-theme.css": "71cd28b3f6c0eedd2507e5bfbad6cf020dd92c8991b4c87bd8b333f8f2177c26",
+  "design-theme.css": "f6a4447750eb5fae5dce8e2a64213fd3df788ecd1eea018c9688167b44b2b3bb",
   "features.css": "2065a46f5e1adf0ea058a0e92afed95c0999082d73a7a967da312df677a6b8e0",
   "header-scroll.js": "8a612e0aea9e572a14bacf4c8b0f61a97db69bae84c1be12973670079899816e",
   "home-guides.css": "f3a150bff00249f0c1b863d87e9596bc93fbe45313b2c8a20e7bc80120f87d3b",
@@ -56,7 +56,7 @@
   "site-src/styles/manifest.json": "369175a830ec1b3b38454a302cb9fd9b14641725242b733c97d9ccdb13ffe219",
   "style.css": "f1a503f00ece45dd9bdb97d4954a7398c5b96a96c7651999883d3d88352fa70b",
   "support.css": "7f4af71f2b0acf2e0c50b3a28f22ea09193a31d0e3227fc0212b137a663be25e",
-  "top-design.css": "e6520ac5d0761be3241d4d44c912d77e61c4fb31a4ad8bf42cc0b15534fa5d54",
+  "top-design.css": "1ef02eac58add5f456470a792e87acd19608f0fc4f827de01002c0c76cad2fd5",
   "touch-guard.js": "de6445726ca495907f16a0c745ad083a7bac500800d9df009459426d304f84b2",
   "walking-cat.css": "b2e3ced5ebb507baea7c9cd07b210a3b91502add570c632f78dbb09f2a47c01d"
 }

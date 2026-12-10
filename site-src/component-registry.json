@@ -193,9 +193,15 @@
         "site-src/sections/top-design/body.html",
         "site-src/styles/pages/top-design.css",
         "top-design.js",
-        "images/top-design"
+        "images/top-design",
+        "site-src/top-design.json",
+        "tools/top-design.cjs",
+        "top-design-data.js",
+        "shop-connect.js",
+        "shop-connect-listing.js",
+        "welcart-sales-merge.js"
       ],
-      "edit": "新トップ案（v84、林さんのInkscapeデザイン）。本文はsite-src/sections/top-design/body.html、見た目はsite-src/styles/pages/top-design.css、動きとTweaks・Rankingはtop-design.js。今のトップ（top.html）とは別ページで、商品の段は{{@ top/ID}}を共用する。"
+      "edit": "新トップ案（v84、林さんのInkscapeデザイン）。本文はsite-src/sections/top-design/body.html、見た目はsite-src/styles/pages/top-design.css、動きとTweaks・Rankingはtop-design.js。今のトップ（top.html）とは別ページで、商品の段は{{@ top/ID}}を共用する。 v93〜：一番上の写真（モザイク・アーチ）と文言・はじめに出す型・すっきり案は site-src/top-design.json（OMSのサイトビルダー「新トップの一番上」、書き出しの topDesign）から tools/top-design.cjs が作る（body.html の <!--td-hero--> と top-design-data.js）。商品の段（カテゴリから、えらぶ）は home-sections.json から tools/home-sections.cjs が td-rows の印のあいだに作る（OMSの「トップの商品の段」と同じ並び）。茶色の3ページは shop-connect.js（catalog.js の前）と shop-connect-listing.js（あと）で、Hostinger のときだけ Welcart の販売用データ（welcart-sales-merge.js）と新OMSの出す・出さない（oms-listing.js）を読む。"
     },
     "design-theme": {
       "resources": [
