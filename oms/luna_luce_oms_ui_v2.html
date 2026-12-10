@@ -42,6 +42,7 @@ Luna Luce OMS 2.58
   js/38-builder-fixlist 「直すところ」をカード・商品ごとにまとめ、開いて直す・作りかけのカードを消す
   js/40-builder-texts 表示する文字（見出し・ボタン）。書き出しの texts → サイトの site-src/site-texts.json
   js/41-builder-store お店の案内・送料・税率。書き出しの storeInfo・productTax → サイトの site-src/store-info.json・product-tax.json
+  js/42-builder-topdesign 新トップの一番上（茶色の新トップ案の写真・文字・はじめに出す型・すっきり案）。書き出しの topDesign → サイトの site-src/top-design.json（サイト v93〜）
   js/39-builder-layout 商品ページの段組み（写真の右・写真の下の並び）。書き出しの productLayout と商品の layout
   js/36-carrier-rates 契約送料（ヤマト・ネコポス）の数字を画面で直す。この端末に保存
   js/35-builder-catnames カテゴリーの名前（大・中・小）を変える。書き出しの categoryNames
@@ -195,6 +196,7 @@ setCarrierMode, setCarrierZone, setCarrierSize, pickMiniSeal
   <link rel="stylesheet" href="css/15-voice.css" />
   <link rel="stylesheet" href="css/16-builder-sign.css" />
   <link rel="stylesheet" href="css/17-work.css" />
+  <link rel="stylesheet" href="css/18-builder-topdesign.css" />
 </head>
 <body>
   <div id="app"></div>
@@ -237,6 +239,7 @@ setCarrierMode, setCarrierZone, setCarrierSize, pickMiniSeal
   <script src="js/39-builder-layout.js"></script>
   <script src="js/40-builder-texts.js"></script>
   <script src="js/41-builder-store.js"></script>
+  <script src="js/42-builder-topdesign.js"></script>
   <script src="js/42-header-user.js"></script>
   <script src="js/43-print-preview.js"></script>
   <script src="js/44-option-catalog.js"></script>

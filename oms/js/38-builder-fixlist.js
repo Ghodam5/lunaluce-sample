@@ -52,6 +52,7 @@
       if (/^テーマ /.test(e)) return { type: 'theme', index: 0, label: '色のテーマ' };
       if (/カテゴリーの名前|商品が入っているので消せません|新しいカテゴリー/.test(e)) return { type: 'cats', index: 0, label: 'カテゴリー' };
       if (/表示する文字|見出し・ボタン/.test(e)) return { type: 'texts', index: 0, label: '表示する文字' };
+      if (/新トップの一番上/.test(e)) return { type: 'topdesign', index: 0, label: '新トップの一番上' };
       if (/在庫|builder-products\.json/.test(e)) return { type: 'stock', index: 0, label: '在庫と出店' };
       if (/流れる文言|お知らせ:/.test(e)) return { type: 'ticker', index: 0, label: '流れる文言' };
       return { type: 'reflect', index: 0, label: 'そのほか' };

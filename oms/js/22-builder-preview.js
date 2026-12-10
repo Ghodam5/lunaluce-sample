@@ -56,6 +56,8 @@
           main = builderSectionsPreview();
         } else if (s.type === 'texts') {
           main = builderTextsPreview();
+        } else if (s.type === 'topdesign') {
+          main = builderTopDesignPreview();
         } else if (s.type === 'store') {
           main = builderStorePreview();
         } else if (s.type === 'layout') {
