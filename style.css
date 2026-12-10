@@ -155,7 +155,7 @@ body.menu-open .drawer-bg{opacity:1;pointer-events:auto}
 /* 商品カード・ランキング */
 .prods{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .prod{background:#fff;border-radius:14px;overflow:hidden;position:relative;transition:.2s;display:block}
-.prod:hover{box-shadow:0 10px 26px rgba(38,48,58,.1);transform:translateY(-2px)}
+.prod:hover{box-shadow:0 18px 34px rgba(38,48,58,.22);transform:translateY(-6px)}
 .prod .ph{aspect-ratio:1/1;background:var(--bg)}
 .prod .ph img{width:100%;height:100%;object-fit:cover}
 .rk{position:absolute;top:0;left:10px;z-index:2;width:28px;height:36px;background:var(--gold);color:#fff;font-weight:900;font-size:14px;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,100% 0,100% 100%,50% 80%,0 100%)}
@@ -946,7 +946,9 @@ input[type=checkbox]:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(47,169
  a,button,select,summary,label,.chip,.mt,.prod,.rkc,.tab,.pick button,.cpo,.cp-card,.pg{cursor:pointer}
  a:hover,button:hover,select:hover,summary:hover,label:hover,.tagx:hover,.rkc:hover{outline:2px solid rgba(47,169,163,.38);outline-offset:2px}
  a,button,select,summary,label,.prod,.rkc{transition:outline-color .15s,box-shadow .2s,transform .2s,background-color .15s}
- .prod:hover,.rkc:hover,.mini-feat:hover{box-shadow:0 8px 22px rgba(38,48,58,.12);transform:translateY(-2px)}
+ .prod:hover,.rkc:hover,.mini-feat:hover{box-shadow:0 18px 34px rgba(38,48,58,.22);transform:translateY(-6px)}
+ /* v101 林さん：商品写真に合わせたときの動きと影を強く。写真も少し寄る */
+ .prod img{transition:transform .35s ease}.prod:hover img{transform:scale(1.06)}
  .prod:hover{outline-offset:0}
  .mt:hover{background:var(--teal-l);outline-offset:-3px;border-radius:10px 10px 0 0;color:var(--teal-d)}
  .chip:hover,.morebtn:hover,.fbtn:hover{background:var(--teal-l);outline-offset:1px}
@@ -1016,6 +1018,8 @@ h1,h2,h3,h4,p,li,a,button,label,.chip,.mt{overflow-wrap:anywhere}
 /* ===== 横の帯の中でも、マウスを乗せた時の薄い囲み（二重線）が切れないように余白をとる ===== */
 @media (hover:hover) and (pointer:fine){
  .chips,.season,.rail{padding-top:4px;padding-bottom:6px}
+ /* v101 商品カードが大きく浮いても、上の端と影が帯で切れないように（見た目の位置は変えない） */
+ .rail{padding-top:14px;padding-bottom:44px;margin-top:-10px;margin-bottom:-38px}
  .rankrow{padding:6px 4px 6px}
  .mtabs{padding:4px 4px 6px}
 }
