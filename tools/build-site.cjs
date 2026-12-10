@@ -55,7 +55,7 @@ let stale=[];for(const [file,settings] of Object.entries(pages)){
  if(out.includes('<!--td-hero-->'))out=out.replace('<!--td-hero-->',()=>require('./top-design.cjs').heroHtml());
  // 「説明と見比べ」のリンクは、OMSで出さないにしたら全ページから外す（ページ index.html は残す。v94）
  if(!require('./top-design.cjs').sampleGuide())out=out.replace(/｜<a href="index\.html">説明と見比べ<\/a>/g,'');
- {const cpTag='<a class="cp-fav" href="campaign.html" data-td-label="'+require('./top-design.cjs').campaignLabel()+'">';out=out.replace(/<a class="cp-fav" href="campaign\.html">/g,()=>cpTag);} // 関数で渡す（言葉の $ を置きかえの記号として読ませない）
+ out=require('./top-design.cjs').withCampaignLabel(out);
  out=bundleCss(out);
  pageContract.checkRendered(file,out,contract,root);
  const dest=path.join(root,file);

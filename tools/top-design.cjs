@@ -83,6 +83,8 @@ function load() { return check(JSON.parse(read(SRC))); }
 function sampleGuide() { return load().hero.sampleGuide !== false; }
 // v95 茶色のページのヘッダーのキャンペーンの入口の言葉（OMS「新トップの一番上」）。緑のページは変えない
 const CAMPAIGN_LABEL = '開催中のキャンペーン';
+// ページの入口のリンクに言葉を書く（関数で渡す＝言葉の $' などを置きかえの記号として読ませない）
+function withCampaignLabel(html, label = campaignLabel()) { const tag = '<a class="cp-fav" href="campaign.html" data-td-label="' + label + '">'; return html.replace(/<a class="cp-fav" href="campaign\.html">/g, () => tag); }
 function campaignLabel() { const v = load().hero.campaignLabel; return typeof v === 'string' && v.trim() ? v.trim() : CAMPAIGN_LABEL; }
 
 // 写真1枚 → 実際に出す画像（商品があれば商品の写真、なければ代わりの画像）
@@ -159,5 +161,5 @@ function build(isCheck = false) {
   if (cur !== out) { if (isCheck) throw Error('top-design-data.js の生成漏れ（node tools/build-site.cjs）'); fs.writeFileSync(OUT, out); }
   return d.hero.type;
 }
-module.exports = { load, check, heroHtml, build, resolve, plain, SECTIONS, sampleGuide, campaignLabel, CAMPAIGN_LABEL };
+module.exports = { load, check, heroHtml, build, resolve, plain, SECTIONS, sampleGuide, campaignLabel, CAMPAIGN_LABEL, withCampaignLabel };
 if (require.main === module) { try { console.log('新トップの一番上: ' + build(process.argv.includes('--check'))); } catch (e) { console.error(e.message); process.exitCode = 1; } }

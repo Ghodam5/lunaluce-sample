@@ -134,16 +134,8 @@ test('ヘッダーのキャンペーンの入口の言葉（hero.campaignLabel�
 });
 
 test("キャンペーンの入口の言葉に $' などがあってもページが壊れない", () => {
-  const src = fs.readFileSync(path.join(root, 'site-src/top-design.json'), 'utf8');
-  const d = JSON.parse(src); d.hero.campaignLabel = "5$'円$`$$";
-  try {
-    fs.writeFileSync(path.join(root, 'site-src/top-design.json'), JSON.stringify(d, null, 2) + '\n');
-    cp.execFileSync(process.execPath, [path.join(root, 'tools/build-site.cjs')], { cwd: root, stdio: 'pipe' });
-    const h = fs.readFileSync(path.join(root, 'top-design.html'), 'utf8');
-    a.ok(h.includes('<a class="cp-fav" href="campaign.html" data-td-label="5$\'円$`$$">'));
-    a.ok(h.trimEnd().endsWith('</html>'));
-  } finally {
-    fs.writeFileSync(path.join(root, 'site-src/top-design.json'), src);
-    cp.execFileSync(process.execPath, [path.join(root, 'tools/build-site.cjs')], { cwd: root, stdio: 'pipe' });
-  }
+  const td = require('../tools/top-design.cjs');
+  const page = '<header><a class="cp-fav" href="campaign.html">x</a></header><main>本文</main></html>';
+  const out = td.withCampaignLabel(page, "5$'円$`$$");
+  a.equal(out, '<header><a class="cp-fav" href="campaign.html" data-td-label="5$\'円$`$$">x</a></header><main>本文</main></html>');
 });
