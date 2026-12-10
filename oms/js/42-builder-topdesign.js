@@ -6,6 +6,7 @@
 // 元の形はサイトの site-src/top-design.json（builder-data の topDesign）。無いときは下の標準を使う。直していなければ書き出しに入れない。
     const TD_SECTIONS = [['trust', '4つの約束'], ['find', '3つの方法で、さがす'], ['words', 'よく検索されるワード'], ['special', 'いま、おすすめの特集'], ['marquee', '流れる「ありがとう」の文字'], ['day', '結婚式の一日から、さがす'], ['other', '結婚式のほかにも'], ['rank', 'Ranking（売れ筋）'], ['rows', 'カテゴリから、えらぶ（商品の段）'], ['studio', 'Our Studio（工房）'], ['guides', 'ご利用ガイド・ご相談'], ['news', 'お知らせ・営業カレンダー']];
     // 2026-12-10（サイト v95）: 茶色のページのヘッダーのキャンペーンの入口の言葉（緑のページは変わらない）
+    // 書いていない古い下書きは、サイトも同じ「開催中のキャンペーン」を使うので画面にもそれを出す。空にしたら空のまま見せてエラーにする
     const TD_CAMPAIGN_LABEL = '開催中のキャンペーン';
     const TD_DEFAULT = {
       hero: {
@@ -64,7 +65,7 @@
         '<h3>はじめに出す型</h3><div class="row td-radios">' + radio('hero.type', 'mosaic', h.type, 'モザイク（写真9枚）') + radio('hero.type', 'arch', h.type, 'アーチ（写真1枚）') + '</div>' +
         '<label class="chk"><input type="checkbox" data-td="hero.visitorSwitch"' + (h.visitorSwitch ? ' checked' : '') + '> お客様の画面の右下に「Tweaks」（型を見比べるボタン）を出す</label>' +
         '<label class="chk"><input type="checkbox" data-td="hero.sampleGuide"' + (h.sampleGuide !== false ? ' checked' : '') + '> 全ページの上の黒い帯に「説明と見比べ」（説明ページへのリンク）を出す <small class="muted">外してもページ（index.html）は残ります</small></label>' +
-        '<label class="fld wide"><span>ヘッダーのキャンペーンの入口の言葉（茶色のページだけ・20文字まで）</span><input type="text" maxlength="20" data-td="hero.campaignLabel" value="' + escapeHtml(h.campaignLabel || TD_CAMPAIGN_LABEL) + '" placeholder="' + TD_CAMPAIGN_LABEL + '"></label>' +
+        '<label class="fld wide"><span>ヘッダーのキャンペーンの入口の言葉（茶色のページだけ・20文字まで）</span><input type="text" maxlength="20" data-td="hero.campaignLabel" value="' + escapeHtml(h.campaignLabel === undefined ? TD_CAMPAIGN_LABEL : h.campaignLabel) + '" placeholder="' + TD_CAMPAIGN_LABEL + '"></label>' +
         '<p class="hint">押すとキャンペーンの一覧ページへ行くボタンです。例: 開催中のキャンペーン／キャンペーン・クーポン。5円でご縁・LINEやSNSのクーポン・季節のキャンペーンなどをまとめた言葉にしてください。</p>' +
         '<h3>トップの情報量</h3><div class="row td-radios">' + radio('layout.mode', 'full', L.mode, '今のまま') + radio('layout.mode', 'simple', L.mode, 'すっきり案') + '</div>' +
         '<p class="hint">すっきり案で隠す段（消さずに隠すだけ。いつでも今のままに戻せます）</p><div class="td-hide">' + TD_SECTIONS.map(function (s) { return '<label class="chk"><input type="checkbox" data-td-hide="' + s[0] + '"' + (L.simple.hide.indexOf(s[0]) >= 0 ? ' checked' : '') + '> ' + escapeHtml(s[1]) + '</label>'; }).join('') + '</div>' +
