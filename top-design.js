@@ -20,14 +20,14 @@ const q=new URLSearchParams(location.search);
 const pick=(key,saved,list,def)=>{const v=q.get(key)||(D.visitorSwitch?store.get(saved):null)||def;return list.includes(v)?v:def;};
 let hero=pick('hero','td-hero',['mosaic','arch'],D.type);
 let layout=pick('layout','td-layout',['full','simple'],D.layout.mode);
-let motion=q.get('motion')||store.get('td-motion')||'on';if(!['on','off'].includes(motion))motion='on';
+let motion=q.get('motion')||(D.visitorSwitch?store.get('td-motion'):null)||'on';if(!['on','off'].includes(motion))motion='on';
 const moving=()=>motion==='on'&&!reduce.matches;
 // すっきり案：決めた段を隠し、商品の段は上から決めた数だけにする（消さずに隠すだけ。今のままに戻せる）
 function applyLayout(){const simple=layout==='simple',hide=new Set(simple?D.layout.simple.hide:[]);
  root.classList.toggle('td-simple',simple);
  root.querySelectorAll('[data-td-sec]').forEach(el=>{el.classList.toggle('td-off',hide.has(el.dataset.tdSec));});
  const rows=root.querySelector('[data-td-sec="rows"]');
- if(rows){let n=0;[...rows.children].forEach(el=>{if(!el.matches('.td-rows-head')&&!el.matches('.td-rows-more')){n++;el.classList.toggle('td-off',simple&&n>D.layout.simple.rowsMax);}});
+ if(rows){let n=0;[...rows.children].forEach(el=>{if(!el.matches('.td-rows-head')&&!el.matches('.td-rows-more')&&!el.hidden){n++;el.classList.toggle('td-off',simple&&n>D.layout.simple.rowsMax);}});
   let more=rows.querySelector('.td-rows-more');
   if(simple&&n>D.layout.simple.rowsMax){if(!more){more=document.createElement('p');more.className='td-rows-more';more.innerHTML='<a href="category.html?g=all">ほかのカテゴリも見る <span aria-hidden="true">→</span></a>';rows.appendChild(more);}more.hidden=false;}
   else if(more)more.hidden=true;}}
@@ -45,8 +45,10 @@ if(tw){const btn=tw.querySelector('.td-tweaks-btn'),panel=tw.querySelector('.td-
 
 /* 1b 一番上の写真：商品を選んだ枠は、いまの商品データ（Welcartにつながっていれば、その価格・在庫を重ねたあと）の写真を使う。
    商品が見つからない・写真が無いときは、ページに書いてある写真（OMSで選んだ代わりの画像）のまま */
-if(window.ShopCatalog)root.querySelectorAll('img[data-td-product]').forEach(im=>{const p=ShopCatalog.get(im.dataset.tdProduct);
- if(p&&p.image&&p.active!==false&&im.getAttribute('src')!==p.image){im.src=p.image;if(im.alt)im.alt=p.title||im.alt;}});
+if(window.ShopCatalog)root.querySelectorAll('img[data-td-product]').forEach(im=>{const id=im.dataset.tdProduct,p=ShopCatalog.get(id),fb=im.dataset.tdFallback;
+ // 別の商品にまとめた（IDが変わる）・出さない商品は、その商品の写真にしない（代わりの画像のまま）
+ const ok=p&&String(p.id)===String(id)&&p.active!==false&&p.image;
+ const src=ok?p.image:fb;if(src&&im.getAttribute('src')!==src){im.src=src;if(ok&&im.alt)im.alt=p.title||im.alt;}});
 
 /* 2 3つの方法 */
 const tabs=[...root.querySelectorAll('[data-td-tab]')];
