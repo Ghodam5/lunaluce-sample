@@ -42,20 +42,29 @@ function bundleCss(html){
  if(!args.has('--check')){if(!fs.existsSync(bundleDir))fs.mkdirSync(bundleDir);const dest=path.join(root,name);if(!fs.existsSync(dest)||read(dest)!==text)fs.writeFileSync(dest,text);}
  let first=true;return head.replace(cssLink,()=>first?(first=false,'<link rel="stylesheet" href="'+name+'?v='+version+'" data-bundle="'+files.map(f=>f+'?v='+version).join(' ')+'">'):'')+html.slice(end);
 }
+// v98 送料無料の金額は本文に数字を書かず、OMSの「お店の案内・送料・税率」（store-info.json）の値を差し込む（{{storeFree}}＝20,000 など、{{storeFreeBasis}}＝税別/税込）
+const storeShip=JSON.parse(read(path.join(src,'store-info.json'))).shipping;
+const storeVars={storeFree:Number(storeShip.freeThreshold).toLocaleString('ja-JP'),storeFreeBasis:storeShip.freeBasis==='excl'?'税別':'税込'};
 let stale=[];for(const [file,settings] of Object.entries(pages)){
  if(path.basename(file)!==file||!file.endsWith('.html'))throw Error('Invalid page path');
  const source=read(path.join(src,'pages',file));
  pageContract.checkSource(file,source,contract);
  if(!source.includes('{{> services-head}}')||!source.includes('{{> services-script}}'))throw Error('サイト共通サービスが不足しています: '+file);
  if(!source.includes('{{> share-head}}')||!source.includes('{{> share-script}}'))throw Error('SNS共通パーツが不足しています: '+file);
- let out=render(source,{stripAttributes:'',...settings,version});
+ let out=render(source,{stripAttributes:'',...storeVars,...settings,version});
  // トップのメッセージのカード（site-src/home-promos の kind: message）は最初からページに書く（見出しを検索に読ませるため）
- if(out.includes('<!--home-message-cards-->'))out=out.replace('<!--home-message-cards-->',()=>require('./home-message.cjs').html(require('./promos.cjs').load()));
+ if(out.includes('<!--home-message-cards-->'))out=out.replace('<!--home-message-cards-->',()=>require('./home-message.cjs').html(require('./promos.cjs').load(),{pageHasH1:out.includes('<!--td-hero-->')}));
  // 新トップ案の一番上の写真（site-src/top-design.json、OMSの「新トップの一番上」）も最初からページに書く
  if(out.includes('<!--td-hero-->'))out=out.replace('<!--td-hero-->',()=>require('./top-design.cjs').heroHtml());
  // 「説明と見比べ」のリンクは、OMSで出さないにしたら全ページから外す（ページ index.html は残す。v94）
  if(!require('./top-design.cjs').sampleGuide())out=out.replace(/｜<a href="index\.html">説明と見比べ<\/a>/g,'');
  out=require('./top-design.cjs').withCampaignLabel(out);
+ // v98 茶色のページは、キャンペーンの入口の文字を最初から「開催中のキャンペーン」等（OMSの言葉）にする（JSが動く前・検索で「5円でご縁」だけが説明なしに出ないように）
+ if(/<body class="[^"]*\btd-theme\b/.test(out)){const w=require('./top-design.cjs').campaignLabel();out=out.replace(/(<a class="cp-fav"[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span class="l[fs]">)5円でご縁キャンペーン/g,(_,pre)=>pre+w).replace(/(<span class="l[fs]">)5円でご縁キャンペーン/g,(_,pre)=>pre+w);}
+ // v98 見本（GitHub Pages・VPSの検証先）は検索に出さない。公開用（tools/build-release.cjs）ではこの行を消す
+ out=out.replace(/<head>/,'<head><meta name="robots" content="noindex,nofollow" data-sample-only>');
+ // v98 商品カードの名前を整え（★・社内の4桁番号を外す）、入数が分かる商品は1個あたりの値段を書く（product-display.js と同じ決まり。商品データは変えない）
+ {const D=require('../product-display.js');out=out.replace(/(<a class="prod"(?:(?!<\/a>)[\s\S])*?<h3>)([^<]*)(<\/h3><div class="price">)([\d,]+)(円<small> 税込<\/small>)/g,(_,a,t,b,pr,c)=>a+D.name(t)+b+pr+c+D.perUnitHtml(t,Number(pr.replace(/,/g,''))));}
  out=bundleCss(out);
  pageContract.checkRendered(file,out,contract,root);
  const dest=path.join(root,file);

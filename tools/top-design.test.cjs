@@ -28,14 +28,16 @@ test('いまの設定が正しく、top-design-data.js と合っている', () =
 test('一番上の写真は設定から作り、文言・写真を直書きしない', () => {
   const t = require('./top-design.cjs'), d = t.load();
   const html = t.heroHtml(d);
-  a.equal((html.match(/<figure class="m\d">/g) || []).length, 9);
-  a.ok(html.includes('data-td-product="48734"'), '商品を選んだ枠には商品IDを付ける（Welcartの写真に差し替えるため）');
+  // v98 一番上はアーチ型だけ（統合指示）。モザイク型はページに書かない
+  a.equal((html.match(/<figure class="m\d">/g) || []).length, 0);
+  a.equal((html.match(/<h1[\s>]/g) || []).length, 1, 'h1 は1本');
   a.ok(html.includes(d.hero.arch.en));
   const body = fs.readFileSync(path.join(root, 'site-src/sections/top-design/body.html'), 'utf8');
   a.ok(body.includes('<!--td-hero-->'));
   a.ok(!body.includes('td-mosaic-title'), 'body.html に一番上の写真を直書きしない');
   const page = fs.readFileSync(path.join(root, 'top-design.html'), 'utf8');
-  a.ok(page.includes('class="td-mosaic-title"') && page.includes('top-design-data.js?v='));
+  a.ok(page.includes('class="td-vert"') && !page.includes('td-mosaic-title') && page.includes('top-design-data.js?v='));
+  a.equal((page.match(/<h1[\s>]/g) || []).length, 1, 'ページの h1 は1本（トップのメッセージのカードは h2）');
 });
 
 test('まとめた・出さない商品を選んだ枠は、代わりの画像を出す', () => {

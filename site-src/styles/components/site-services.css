@@ -32,3 +32,6 @@
 .store-bar-overflow .store-bar-track{margin-inline:0}
 .store-bar-track>a{flex:none;flex-wrap:nowrap;white-space:nowrap;max-width:none;margin:0}
 .store-bar-toggle:not([hidden]){display:block;flex:none;align-self:stretch;min-width:44px;padding:0 6px;border:0;border-left:1px solid #e6dccb;background:#f6f1e8;color:#5b4a3a;font:inherit;cursor:pointer}
+
+/* v98 商品カードの1個あたりの値段（product-display.js。入数が分かる商品だけ） */
+.prod .price .per-unit{display:block;font-size:12px;font-weight:500;color:var(--sub);margin-top:2px;letter-spacing:.02em}

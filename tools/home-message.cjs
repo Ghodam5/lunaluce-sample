@@ -74,7 +74,8 @@ function card(row, first) {
     '   <div class="btns">' + btns + '</div></div></div>';
 }
 // 掲載中のメッセージのカードを並び順に。最初の1枚の見出しがページの見出し（h1）になる
-function html(rows) {
-  return rows.filter(r => r.kind === 'message').map((r, i) => card(r, i === 0)).join('\n');
+// v98 ページにほかの h1 がある（新トップ案の一番上）ときは { pageHasH1: true } で全部 h2 にする（h1 はページに1本）
+function html(rows, opts = {}) {
+  return rows.filter(r => r.kind === 'message').map((r, i) => card(r, i === 0 && !opts.pageHasH1)).join('\n');
 }
 module.exports = { check, html, headlineHtml, accentRange, EFFECTS };

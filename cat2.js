@@ -72,7 +72,7 @@ function render(){
  var m=curMid(),base=pool(),list=base.filter(function(it){return match(it)});
  if(S.o==='low')list.sort(function(a,b){return a.p-b.p});else if(S.o==='high')list.sort(function(a,b){return b.p-a.p});else list.sort(function(a,b){return a.o-b.o});
  var sd=m&&S.s?m.subs.filter(function(y){return y[0]===S.s})[0]:null;
- document.title=(sd?sd[1]+'｜':'')+(m?m.name+'｜':'')+G.name+'｜ルナルーチェ（大分類テスト）';
+ document.title=(sd?sd[1]+'｜':'')+(m?m.name+'｜':'')+G.name+'｜ルナルーチェ';
  var cr='<a href="top.html">ホーム</a><span>›</span>';
  if(m||sd){cr+='<a href="category.html?g='+G.k+'">'+esc(G.name)+'</a><span>›</span>';cr+=sd?'<a href="category.html?g='+G.k+'&m='+m.k+'">'+esc(m.name)+'</a><span>›</span>'+esc(sd[1]):esc(m.name)}else cr+=esc(G.name);
  document.getElementById('cr').innerHTML=cr;
