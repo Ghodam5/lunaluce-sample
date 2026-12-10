@@ -99,8 +99,8 @@
       if (el.type === 'number') { if (isChange) { builderTdSet(path, Math.round(Number(el.value)) || 1); builderChanged(true); } return true; }
       if (path === 'hero.arch.lines') builderTdSet(path, el.value.split('\n').map(function (l) { return l.trim(); }).filter(Boolean));
       else builderTdSet(path, /\.(product|image)$/.test(path) ? el.value.trim() : el.value);
-      // 商品ID・画像を変えたら写真を描き直す（文字の入力中は描き直さない）
-      builderChanged(!!isChange && /\.(product|image)$/.test(path));
+      // 入力を終えたら（change）描き直す。「サイトの今の形に戻す」の出し入れもここで合わせる。打っている途中は描き直さない
+      builderChanged(!!isChange);
       return true;
     }
     function builderTopDesignAction(name) {
