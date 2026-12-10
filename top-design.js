@@ -57,10 +57,37 @@ const tabs=[...root.querySelectorAll('[data-td-tab]')];
 tabs.forEach(b=>b.addEventListener('click',()=>{tabs.forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-selected',String(x===b));});
  root.querySelectorAll('[data-td-panel]').forEach(p=>{const on=p.dataset.tdPanel===b.dataset.tdTab;p.hidden=!on;p.classList.toggle('on',on);});}));
 
-// フッターの「さがす」（top.html#f1〜#f3 → top-design.html#f1〜#f3）から来たら、そのタブを開いて「3つの方法」へ
-function openFindHash(){const m=location.hash.match(/^#f([123])$/);if(!m)return;const t=root.querySelector('[data-td-tab="'+['scene','item','budget'][m[1]-1]+'"]');if(t)t.click();const s=document.getElementById('td-find');if(s)goTo(s);}
-function goTo(s){const f=()=>{const hd=document.querySelector('header.hd');const off=hd&&getComputedStyle(hd).position!=='static'?Math.max(0,hd.getBoundingClientRect().bottom):0;scrollTo(0,scrollY+s.getBoundingClientRect().top-off-12);};f();setTimeout(f,350);}
-openFindHash();addEventListener('hashchange',openFindHash);
+// フッターの3つのリンクと、従来の売れ筋へのブックマークを引き継ぐ。
+const tabForHash={'#f1':'scene','#f2':'item','#f3':'budget'};
+const sectionForHash={'#f1':'td-find','#f2':'td-find','#f3':'td-find','#td-find':'td-find','#rank':'td-rank','#td-rank':'td-rank'};
+function openSectionHash(){
+ const hash=location.hash;
+ const section=document.getElementById(sectionForHash[hash]);
+ if(!section||!section.getClientRects().length)return;
+ const tab=tabForHash[hash];
+ if(tab)tabs.find(button=>button.dataset.tdTab===tab)?.click();
+ section.classList.add('in');
+ const header=document.querySelector('header.hd');
+ const align=()=>{
+  const position=header&&getComputedStyle(header).position;
+  const cover=position==='fixed'||position==='sticky'?Math.max(0,header.getBoundingClientRect().bottom):0;
+  const top=scrollY+section.getBoundingClientRect().top-cover-12;
+  if(Math.abs(top-scrollY)>1)scrollTo({top,behavior:'instant'});
+ };
+ align();
+ // スクロールでスマホのヘッダーが固定・縮小した位置を使って合わせ直す。
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{if(location.hash===hash)align();}));
+}
+addEventListener('hashchange',openSectionHash);
+addEventListener('pageshow',openSectionHash);
+document.addEventListener('click',event=>{
+ if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+ const link=event.target.closest('a[href]');
+ // 同じフッターリンクを再度押しても hashchange は起きない。
+ if(!link||link.href!==location.href||!sectionForHash[link.hash]||(link.target&&link.target!=='_self'))return;
+ event.preventDefault();
+ openSectionHash();
+});
 
 // モザイクの丸いナビの「予算」は予算のタブを開いてから移る
 document.querySelectorAll('[data-td-go]').forEach(l=>l.addEventListener('click',()=>{const t=root.querySelector('[data-td-tab="'+l.dataset.tdGo+'"]');if(t)t.click();}));
