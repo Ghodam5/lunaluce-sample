@@ -51,6 +51,7 @@ function check(d) {
   const h = d.hero;
   if (!TYPES.includes(h.type)) throw Error('はじめに出す型は mosaic か arch: ' + h.type);
   if (typeof h.visitorSwitch !== 'boolean') throw Error('見比べボタン（Tweaks）を出すかは真偽値');
+  if (h.sampleGuide !== undefined && typeof h.sampleGuide !== 'boolean') throw Error('説明と見比べのページへのリンクを出すかは真偽値');
   const m = h.mosaic, a = h.arch;
   if (!m || !a) throw Error('モザイク型とアーチ型の両方の設定が要ります');
   text(m.label, 40, 'モザイク型の読み上げ用の題');
@@ -77,6 +78,8 @@ function check(d) {
   return d;
 }
 function load() { return check(JSON.parse(read(SRC))); }
+// v94 全ページ上の黒い帯の「説明と見比べ」リンクを出すか（OMSの「新トップの一番上」。書いていなければ出す）
+function sampleGuide() { return load().hero.sampleGuide !== false; }
 
 // 写真1枚 → 実際に出す画像（商品があれば商品の写真、なければ代わりの画像）
 function resolve(ph) {
@@ -152,5 +155,5 @@ function build(isCheck = false) {
   if (cur !== out) { if (isCheck) throw Error('top-design-data.js の生成漏れ（node tools/build-site.cjs）'); fs.writeFileSync(OUT, out); }
   return d.hero.type;
 }
-module.exports = { load, check, heroHtml, build, resolve, plain, SECTIONS };
+module.exports = { load, check, heroHtml, build, resolve, plain, SECTIONS, sampleGuide };
 if (require.main === module) { try { console.log('新トップの一番上: ' + build(process.argv.includes('--check'))); } catch (e) { console.error(e.message); process.exitCode = 1; } }

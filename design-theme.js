@@ -6,7 +6,7 @@
 function main(){
 const MAP={'top.html':'top-design.html','category.html':'category-design.html','item.html':'item-design.html'};
 const RE=/^(top|category|item)\.html(?=$|[?#])/;
-const SKIP=/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|index\.html|oms\/)/i;
+const SKIP=/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|oms\/)/i;
 // トップ・商品一覧・商品ページは茶色版へ。そのほかのページは ?td=1 を付けて茶色で開く（design-theme-boot は共通の頭の部品）
 function fixUrl(v){if(!v||SKIP.test(v))return v;const m=v.match(RE);if(m)return MAP[m[0]]+v.slice(m[0].length);
  const x=v.match(/^([a-z0-9_-]+\.html)(\?[^#]*)?(#.*)?$/i);if(!x||/-design\.html$/i.test(x[1]))return v;
@@ -14,14 +14,16 @@ function fixUrl(v){if(!v||SKIP.test(v))return v;const m=v.match(RE);if(m)return 
 function fixEl(el){
  if(el.hasAttribute('data-keep'))return;
  if(el.matches('a[href]')){const h=el.getAttribute('href'),n=fixUrl(h);if(n!==h)el.setAttribute('href',n);}
+ // 説明と見比べのページ（index.html）のスマホの見本も茶色のページを映す（v94）
+ if(el.matches('iframe[src]')){const h=el.getAttribute('src'),n=fixUrl(h);if(n!==h)el.setAttribute('src',n);}
  if(el.matches('form[action]')){const h=el.getAttribute('action'),n=fixUrl(h);if(n===h)return;
   // GETの送信では action の ?以降が消えるので、td=1 は隠し欄で渡す
   const t=n.match(/^([^?#]*)/)[1];if((el.method||'get').toLowerCase()==='get'&&/td=1/.test(n)&&!/-design\.html$/.test(t)){el.setAttribute('action',t);if(!el.querySelector('input[name="td"]')){const i=document.createElement('input');i.type='hidden';i.name='td';i.value='1';el.append(i);}}else el.setAttribute('action',n);}
 }
-function fixAll(root){if(root.nodeType!==1)return;fixEl(root);root.querySelectorAll('a[href],form[action]').forEach(fixEl);}
+function fixAll(root){if(root.nodeType!==1)return;fixEl(root);root.querySelectorAll('a[href],form[action],iframe[src]').forEach(fixEl);}
 fixAll(document.body);
 // 商品一覧など、あとから描かれる部分もつなぐ
-new MutationObserver(ms=>ms.forEach(m=>{if(m.type==='attributes')fixEl(m.target);else m.addedNodes.forEach(fixAll);})).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['href','action']});
+new MutationObserver(ms=>ms.forEach(m=>{if(m.type==='attributes')fixEl(m.target);else m.addedNodes.forEach(fixAll);})).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['href','action','src']});
 
 // 右の欄の「カテゴリ」「ご予算から」「人気の検索ワード」の箱は、茶色のページでは出さない（v88・v89 林さん指示）
 document.querySelectorAll('.side .box2').forEach(b=>{const h=b.querySelector('h3');if(h&&/^(カテゴリ|カテゴリ・特集|ご予算から|人気の検索ワード)$/.test(h.textContent.trim()))b.hidden=true;});
