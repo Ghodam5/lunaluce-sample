@@ -27,7 +27,7 @@ function applyLayout(){const simple=layout==='simple',hide=new Set(simple?D.layo
  root.classList.toggle('td-simple',simple);
  root.querySelectorAll('[data-td-sec]').forEach(el=>{el.classList.toggle('td-off',hide.has(el.dataset.tdSec));});
  const rows=root.querySelector('[data-td-sec="rows"]');
- if(rows){let n=0;[...rows.children].forEach(el=>{if(!el.matches('.td-rows-head')&&!el.matches('.td-rows-more')&&!el.hidden){n++;el.classList.toggle('td-off',simple&&n>D.layout.simple.rowsMax);}});
+ if(rows){let n=0;[...rows.children].forEach(el=>{if(el.matches('.td-rows-head')||el.matches('.td-rows-more'))return;if(!el.hidden)n++;el.classList.toggle('td-off',simple&&!el.hidden&&n>D.layout.simple.rowsMax);});
   let more=rows.querySelector('.td-rows-more');
   if(simple&&n>D.layout.simple.rowsMax){if(!more){more=document.createElement('p');more.className='td-rows-more';more.innerHTML='<a href="category.html?g=all">ほかのカテゴリも見る <span aria-hidden="true">→</span></a>';rows.appendChild(more);}more.hidden=false;}
   else if(more)more.hidden=true;}}
@@ -36,6 +36,8 @@ function apply(){root.dataset.hero=hero;root.classList.toggle('no-motion',motion
  document.querySelectorAll('input[name="td-layout"]').forEach(i=>i.checked=i.value===layout);
  document.querySelectorAll('input[name="td-motion"]').forEach(i=>i.checked=i.value===motion);}
 apply();
+// 期間つきの段は placement-visibility.js があとから出す・隠す（hidden を付け外し）ので、そのたびに数え直す
+{const rows=root.querySelector('[data-td-sec="rows"]');if(rows&&'MutationObserver' in window)new MutationObserver(()=>applyLayout()).observe(rows,{attributes:true,attributeFilter:['hidden'],subtree:true});}
 const tw=document.querySelector('[data-td-tweaks]');
 if(tw&&!D.visitorSwitch&&!q.has('tweaks'))tw.hidden=true;
 if(tw){const btn=tw.querySelector('.td-tweaks-btn'),panel=tw.querySelector('.td-tweaks-panel');
