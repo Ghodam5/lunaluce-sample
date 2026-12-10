@@ -67,7 +67,7 @@
         '<div class="td-photos">' + m.photos.map(function (ph, i) { return builderTdPhotoRow(ph, 'hero.mosaic.photos.' + i, '写真' + (i + 1)); }).join('') + '</div>' +
         '<h3>アーチ型</h3>' + field('縦書きの見出し（1行ずつ、3行まで）', 'hero.arch.lines', a.lines.join('\n'), 50, true) + field('英字', 'hero.arch.en', a.en, 40) + field('説明（改行できます）', 'hero.arch.lead', a.lead, 80, true) + field('ボタンの文字', 'hero.arch.button.text', a.button.text, 16) +
         '<div class="td-photos">' + builderTdPhotoRow(a.photo, 'hero.arch.photo', '写真') + '</div>' +
-        (builderTdChanged() ? '<div class="row"><button type="button" data-b="td-reset">サイトの今の形に戻す</button></div>' : '');
+        '<div class="row td-reset-row"' + (builderTdChanged() ? '' : ' hidden') + '><button type="button" data-b="td-reset">サイトの今の形に戻す</button></div>';
     }
     function builderTopDesignPreview() {
       const d = builderTd(), h = d.hero, simple = d.layout.mode === 'simple';
@@ -99,8 +99,11 @@
       if (el.type === 'number') { if (isChange) { builderTdSet(path, Math.round(Number(el.value)) || 1); builderChanged(true); } return true; }
       if (path === 'hero.arch.lines') builderTdSet(path, el.value.split('\n').map(function (l) { return l.trim(); }).filter(Boolean));
       else builderTdSet(path, /\.(product|image)$/.test(path) ? el.value.trim() : el.value);
-      // 入力を終えたら（change）描き直す。「サイトの今の形に戻す」の出し入れもここで合わせる。打っている途中は描き直さない
-      builderChanged(!!isChange);
+      // 商品ID・画像を変えたら写真を描き直す。文字の欄は描き直さない（描き直すと次に押したボタンや欄が消えて効かなくなるため）
+      builderChanged(!!isChange && /\.(product|image)$/.test(path));
+      // 「サイトの今の形に戻す」は欄を描き直さずに出し入れする
+      const row = document.querySelector('.td-reset-row');
+      if (row) row.hidden = !builderTdChanged();
       return true;
     }
     function builderTopDesignAction(name) {
