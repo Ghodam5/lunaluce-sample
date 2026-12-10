@@ -97,7 +97,11 @@
       if (el.type === 'radio') { if (isChange && el.checked) { builderTdSet(path, el.value); builderChanged(true); } return true; }
       if (el.type === 'checkbox') { if (isChange) { builderTdSet(path, el.checked); builderChanged(true); } return true; }
       if (el.type === 'number') { if (isChange) { builderTdSet(path, Math.round(Number(el.value)) || 1); builderChanged(true); } return true; }
-      if (path === 'hero.arch.lines') builderTdSet(path, el.value.split('\n').map(function (l) { return l.trim(); }).filter(Boolean));
+      if (path === 'hero.arch.lines') {
+        const lines = el.value.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+        builderTdSet(path, lines);
+        if (isChange) el.value = lines.join('\n'); // 入力を終えたら、保存した形（空の行・前後の空白なし）に欄もそろえる
+      }
       else builderTdSet(path, /\.(product|image)$/.test(path) ? el.value.trim() : el.value);
       // 商品ID・画像を変えたら写真を描き直す。文字の欄は描き直さない（描き直すと次に押したボタンや欄が消えて効かなくなるため）
       builderChanged(!!isChange && /\.(product|image)$/.test(path));
