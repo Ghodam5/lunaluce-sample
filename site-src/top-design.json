@@ -4,6 +4,7 @@
   "hero": {
     "type": "mosaic",
     "visitorSwitch": true,
+    "sampleGuide": true,
     "mosaic": {
       "label": "ゲストの数だけ、名前入りのありがとうを。",
       "kicker": "10個からお名入れOK",
