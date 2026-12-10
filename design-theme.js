@@ -6,11 +6,15 @@
 function main(){
 /* v95 ヘッダーのキャンペーンの入口は「5円でご縁」だけでなく、LINE・SNSのクーポンや季節のキャンペーンも入るので、まとめた言葉にする（茶色のページだけ）。言葉はOMS「新トップの一番上」→ top-design.json hero.campaignLabel → build-site が data-td-label に書く */
 document.querySelectorAll('.cp-fav').forEach(a=>{const w=a.getAttribute('data-td-label')||'開催中のキャンペーン';a.querySelectorAll('.lf,.ls').forEach(el=>{const t=el.firstChild;if(t&&t.nodeType===3)t.nodeValue=w;});});
+const onTop=!!document.querySelector('.td#td-top');
 const MAP={'top.html':'top-design.html','category.html':'category-design.html','item.html':'item-design.html'};
 const RE=/^(top|category|item)\.html(?=$|[?#])/;
 const SKIP=/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|oms\/)/i;
 // トップ・商品一覧・商品ページは茶色版へ。そのほかのページは ?td=1 を付けて茶色で開く（design-theme-boot は共通の頭の部品）
-function fixUrl(v){if(!v||SKIP.test(v))return v;const m=v.match(RE);if(m)return MAP[m[0]]+v.slice(m[0].length);
+function fixUrl(v){
+ if(onTop&&v==='#rank')return '#td-rank';
+ if(v==='top.html#rank')return 'top-design.html#td-rank';
+ if(!v||SKIP.test(v))return v;const m=v.match(RE);if(m)return MAP[m[0]]+v.slice(m[0].length);
  const x=v.match(/^([a-z0-9_-]+\.html)(\?[^#]*)?(#.*)?$/i);if(!x||/-design\.html$/i.test(x[1]))return v;
  const q=x[2]||'';if(/[?&]td=1(?:&|$)/.test(q))return v;return x[1]+(q?q+'&td=1':'?td=1')+(x[3]||'');}
 function fixEl(el){
@@ -31,8 +35,20 @@ new MutationObserver(ms=>ms.forEach(m=>{if(m.type==='attributes')fixEl(m.target)
 document.querySelectorAll('.side .box2').forEach(b=>{const h=b.querySelector('h3');if(h&&/^(カテゴリ|カテゴリ・特集|ご予算から|人気の検索ワード)$/.test(h.textContent.trim()))b.hidden=true;});
 const sc=document.getElementById('sidecat');if(sc)sc.hidden=true;
 
+// 茶色版のドロワー・スマホヘッダーも、PCと同じキーワード検索へ送る。
+document.querySelectorAll('.drawer form.sbox, .hd-search form.sbox').forEach(form=>{
+ const input=form.querySelector('input:not([type="hidden"])');
+ if(!input)return;
+ form.removeAttribute('onsubmit');
+ form.action='category-design.html';
+ form.method='get';
+ form.setAttribute('role','search');
+ input.name='q';
+ input.setAttribute('aria-label','商品をさがす');
+ form.insertAdjacentHTML('afterbegin','<input type="hidden" name="g" value="all">');
+});
+
 // 丸いナビ：トップ案にはモザイクの上に置いてある。ほかのページではここで作る
-const onTop=!!document.querySelector('.td#td-top');
 let pill=document.querySelector('.td-pill'),made=false;
 if(!pill){
  const t=onTop?'':'top-design.html';made=true;
