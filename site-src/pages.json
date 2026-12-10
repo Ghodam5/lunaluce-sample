@@ -24,26 +24,24 @@
   "campaign-5yen.html": {
     "campaign": true,
     "features": true,
-    "headerOpen": "<header class=\"hd\" data-shared-menu data-mobile-header>",
-    "drawerOpen": "<aside data-mobile-drawer class=\"drawer\" aria-label=\"さがすメニュー\">",
+    "headerOpen": "<header class=\"hd\" data-shared-menu>",
+    "drawerOpen": "<aside class=\"drawer\" aria-label=\"さがすメニュー\">",
     "homeActive": "",
     "bottomHomeActive": "",
     "bottomMyActive": "",
     "searchOpen": "<a class=\"tab\" href=\"category.html?g=all\">",
-    "searchClose": "</a>",
-    "stripAttributes": " data-mobile-strip"
+    "searchClose": "</a>"
   },
   "campaign.html": {
     "campaign": true,
     "features": true,
-    "headerOpen": "<header class=\"hd\" data-shared-menu data-mobile-header>",
-    "drawerOpen": "<aside data-mobile-drawer class=\"drawer\" aria-label=\"さがすメニュー\">",
+    "headerOpen": "<header class=\"hd\" data-shared-menu>",
+    "drawerOpen": "<aside class=\"drawer\" aria-label=\"さがすメニュー\">",
     "homeActive": "",
     "bottomHomeActive": "",
     "bottomMyActive": "",
     "searchOpen": "<a class=\"tab\" href=\"category.html?g=all\">",
-    "searchClose": "</a>",
-    "stripAttributes": " data-mobile-strip"
+    "searchClose": "</a>"
   },
   "category.html": {
     "campaign": true,
@@ -137,14 +135,13 @@
   "mypage.html": {
     "campaign": true,
     "features": true,
-    "headerOpen": "<header class=\"hd\" data-shared-menu data-mobile-header>",
-    "drawerOpen": "<aside data-mobile-drawer class=\"drawer\" aria-label=\"さがすメニュー\">",
+    "headerOpen": "<header class=\"hd\" data-shared-menu>",
+    "drawerOpen": "<aside class=\"drawer\" aria-label=\"さがすメニュー\">",
     "homeActive": "",
     "bottomHomeActive": "",
     "bottomMyActive": " on",
     "searchOpen": "<a class=\"tab\" href=\"category.html?g=all\">",
-    "searchClose": "</a>",
-    "stripAttributes": " data-mobile-strip"
+    "searchClose": "</a>"
   },
   "naire.html": {
     "campaign": true,
@@ -193,14 +190,13 @@
   "option.html": {
     "campaign": true,
     "features": true,
-    "headerOpen": "<header class=\"hd\" data-shared-menu data-mobile-header>",
-    "drawerOpen": "<aside data-mobile-drawer class=\"drawer\" aria-label=\"さがすメニュー\">",
+    "headerOpen": "<header class=\"hd\" data-shared-menu>",
+    "drawerOpen": "<aside class=\"drawer\" aria-label=\"さがすメニュー\">",
     "homeActive": "",
     "bottomHomeActive": "",
     "bottomMyActive": "",
     "searchOpen": "<a class=\"tab\" href=\"category.html?g=all\">",
-    "searchClose": "</a>",
-    "stripAttributes": " data-mobile-strip"
+    "searchClose": "</a>"
   },
   "overseas-shipping.html": {
     "campaign": false,
