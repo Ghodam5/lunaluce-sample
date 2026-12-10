@@ -4,8 +4,8 @@
    3) ヘッダーは一番上では透明、スクロールしたら薄い茶色を敷く */
 (()=>{'use strict';
 function main(){
-/* v95 ヘッダーのキャンペーンの入口は「5円でご縁」だけでなく、LINE・SNSのクーポンや季節のキャンペーンも入るので、まとめた言葉にする（茶色のページだけ） */
-document.querySelectorAll('.cp-fav .lf,.cp-fav .ls').forEach(el=>{const t=el.firstChild;if(t&&t.nodeType===3&&/5円でご縁キャンペーン/.test(t.nodeValue))t.nodeValue='キャンペーン・クーポン';});
+/* v95 ヘッダーのキャンペーンの入口は「5円でご縁」だけでなく、LINE・SNSのクーポンや季節のキャンペーンも入るので、まとめた言葉にする（茶色のページだけ）。言葉はOMS「新トップの一番上」→ top-design.json hero.campaignLabel → build-site が data-td-label に書く */
+document.querySelectorAll('.cp-fav').forEach(a=>{const w=a.getAttribute('data-td-label')||'開催中のキャンペーン';a.querySelectorAll('.lf,.ls').forEach(el=>{const t=el.firstChild;if(t&&t.nodeType===3)t.nodeValue=w;});});
 const MAP={'top.html':'top-design.html','category.html':'category-design.html','item.html':'item-design.html'};
 const RE=/^(top|category|item)\.html(?=$|[?#])/;
 const SKIP=/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|oms\/)/i;

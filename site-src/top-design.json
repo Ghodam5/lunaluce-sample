@@ -5,6 +5,7 @@
     "type": "mosaic",
     "visitorSwitch": true,
     "sampleGuide": true,
+    "campaignLabel": "開催中のキャンペーン",
     "mosaic": {
       "label": "ゲストの数だけ、名前入りのありがとうを。",
       "kicker": "10個からお名入れOK",
