@@ -5,9 +5,12 @@
 // 写真は「商品ID」で選ぶ（サイトはその商品のいまの写真を使う。Welcartにつながっていればその写真）。商品が出せないときのために「代わりの画像」も選べる。
 // 元の形はサイトの site-src/top-design.json（builder-data の topDesign）。無いときは下の標準を使う。直していなければ書き出しに入れない。
     const TD_SECTIONS = [['trust', '4つの約束'], ['find', '3つの方法で、さがす'], ['words', 'よく検索されるワード'], ['special', 'いま、おすすめの特集'], ['marquee', '流れる「ありがとう」の文字'], ['day', '結婚式の一日から、さがす'], ['other', '結婚式のほかにも'], ['rank', 'Ranking（売れ筋）'], ['rows', 'カテゴリから、えらぶ（商品の段）'], ['studio', 'Our Studio（工房）'], ['guides', 'ご利用ガイド・ご相談'], ['news', 'お知らせ・営業カレンダー']];
+    // 2026-12-10（サイト v95）: 茶色のページのヘッダーのキャンペーンの入口の言葉（緑のページは変わらない）
+    // 書いていない古い下書きは、サイトも同じ「開催中のキャンペーン」を使うので画面にもそれを出す。空にしたら空のまま見せてエラーにする
+    const TD_CAMPAIGN_LABEL = '開催中のキャンペーン';
     const TD_DEFAULT = {
       hero: {
-        type: 'mosaic', visitorSwitch: true, sampleGuide: true,
+        type: 'mosaic', visitorSwitch: true, sampleGuide: true, campaignLabel: TD_CAMPAIGN_LABEL,
         mosaic: { label: 'ゲストの数だけ、名前入りのありがとうを。', kicker: '10個からお名入れOK', title: 'ゲストの数だけ、\n名前入りの\nありがとうを。', button: { text: 'ギフトをさがす', href: '#td-find' },
           photos: [{ image: 'images/main-flavor.jpg' }, { product: '48734', image: 'images/kashi-xmas.jpg' }, { product: '270', image: 'images/2024agq-d5.jpg' }, { product: '43515', image: 'images/hf61801.jpg' }, { product: '263', image: 'images/wb-c165n_c165b.jpg' }, { product: '66771', image: 'images/1819.jpg' }, { product: '47484', image: 'images/ecoflavor-104-101.jpg' }, { product: '43524', image: 'images/hf61802.jpg' }, { image: 'images/pb-awairotea.jpg' }] },
         arch: { label: 'ゲストの数だけ、名前入りのありがとうを。', foryou: 'for you', lines: ['ゲストの数だけ、', '名前入りのありがとうを。'], en: 'Name printing in Ichinomiya', lead: '結婚式・発表会・部活の記念品に。\n10個から、カートでお名前を入れるだけ。', photo: { image: 'images/main-flavor.jpg', alt: '名入れの水引を掛けたFLAVOR シフォンケーキ' }, button: { text: 'ギフトをさがす', href: '#td-find' } }
@@ -27,6 +30,7 @@
       if (!builderTdChanged()) return [];
       const d = builderTd(), h = d.hero, m = h.mosaic, a = h.arch, out = [];
       const need = function (ok, msg) { if (!ok) out.push('新トップの一番上: ' + msg); };
+      need(h.campaignLabel === undefined || builderTdLen(h.campaignLabel, 20) && !/["&]/.test(h.campaignLabel), 'ヘッダーのキャンペーンの入口の言葉は1〜20文字（" & は使えません）');
       need(builderTdLen(m.kicker, 20), 'モザイク型の小見出しは1〜20文字');
       need(builderTdLen(m.title, 40), 'モザイク型の見出しは1〜40文字');
       need(builderTdLen(m.button.text, 16), 'モザイク型のボタンの文字は1〜16文字');
@@ -61,6 +65,8 @@
         '<h3>はじめに出す型</h3><div class="row td-radios">' + radio('hero.type', 'mosaic', h.type, 'モザイク（写真9枚）') + radio('hero.type', 'arch', h.type, 'アーチ（写真1枚）') + '</div>' +
         '<label class="chk"><input type="checkbox" data-td="hero.visitorSwitch"' + (h.visitorSwitch ? ' checked' : '') + '> お客様の画面の右下に「Tweaks」（型を見比べるボタン）を出す</label>' +
         '<label class="chk"><input type="checkbox" data-td="hero.sampleGuide"' + (h.sampleGuide !== false ? ' checked' : '') + '> 全ページの上の黒い帯に「説明と見比べ」（説明ページへのリンク）を出す <small class="muted">外してもページ（index.html）は残ります</small></label>' +
+        '<label class="fld wide"><span>ヘッダーのキャンペーンの入口の言葉（茶色のページだけ・20文字まで）</span><input type="text" maxlength="20" data-td="hero.campaignLabel" value="' + escapeHtml(h.campaignLabel === undefined ? TD_CAMPAIGN_LABEL : h.campaignLabel) + '" placeholder="' + TD_CAMPAIGN_LABEL + '"></label>' +
+        '<p class="hint">押すとキャンペーンの一覧ページへ行くボタンです。例: 開催中のキャンペーン／キャンペーン・クーポン。5円でご縁・LINEやSNSのクーポン・季節のキャンペーンなどをまとめた言葉にしてください。</p>' +
         '<h3>トップの情報量</h3><div class="row td-radios">' + radio('layout.mode', 'full', L.mode, '今のまま') + radio('layout.mode', 'simple', L.mode, 'すっきり案') + '</div>' +
         '<p class="hint">すっきり案で隠す段（消さずに隠すだけ。いつでも今のままに戻せます）</p><div class="td-hide">' + TD_SECTIONS.map(function (s) { return '<label class="chk"><input type="checkbox" data-td-hide="' + s[0] + '"' + (L.simple.hide.indexOf(s[0]) >= 0 ? ' checked' : '') + '> ' + escapeHtml(s[1]) + '</label>'; }).join('') + '</div>' +
         '<label class="fld"><span>すっきり案の商品の段の数</span><input type="number" min="1" max="20" data-td="layout.simple.rowsMax" value="' + escapeHtml(L.simple.rowsMax) + '"></label>' +
