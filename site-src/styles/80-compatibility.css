@@ -3,9 +3,11 @@
  a,button,select,summary,label,.chip,.mt,.prod,.rkc,.tab,.pick button,.cpo,.cp-card,.pg{cursor:pointer}
  a:hover,button:hover,select:hover,summary:hover,label:hover,.tagx:hover,.rkc:hover{outline:2px solid rgba(47,169,163,.38);outline-offset:2px}
  a,button,select,summary,label,.prod,.rkc{transition:outline-color .15s,box-shadow .2s,transform .2s,background-color .15s}
- .prod:hover,.rkc:hover,.mini-feat:hover{box-shadow:0 18px 34px rgba(38,48,58,.22);transform:translateY(-6px)}
- /* v101 林さん：商品写真に合わせたときの動きと影を強く。写真も少し寄る */
- .prod img{transition:transform .35s ease}.prod:hover img{transform:scale(1.06)}
+ .prod:hover,.rkc:hover,.mini-feat:hover,.ranking-card:hover,.feature-product:hover{box-shadow:0 26px 44px rgba(38,48,58,.28);transform:translateY(-10px)}
+ .ranking-card,.feature-product{transition:box-shadow .25s,transform .25s}
+ /* v101 林さん：商品写真に合わせたときの動きと影を強く（もう一段）。写真も寄る。トップ・商品一覧・ランキング・特集の商品カード */
+ .prod img,.rkc img,.mini-feat img,.ranking-card img,.feature-photo img{transition:transform .35s ease}
+ .prod:hover img,.rkc:hover img,.mini-feat:hover img,.ranking-card:hover img,.feature-product:hover .feature-photo img{transform:scale(1.1)}
  .prod:hover{outline-offset:0}
  .mt:hover{background:var(--teal-l);outline-offset:-3px;border-radius:10px 10px 0 0;color:var(--teal-d)}
  .chip:hover,.morebtn:hover,.fbtn:hover{background:var(--teal-l);outline-offset:1px}
@@ -76,8 +78,9 @@ h1,h2,h3,h4,p,li,a,button,label,.chip,.mt{overflow-wrap:anywhere}
 @media (hover:hover) and (pointer:fine){
  .chips,.season,.rail{padding-top:4px;padding-bottom:6px}
  /* v101 商品カードが大きく浮いても、上の端と影が帯で切れないように（見た目の位置は変えない） */
- .rail{padding-top:14px;padding-bottom:44px;margin-top:-10px;margin-bottom:-38px}
+ .rail{padding-top:18px;padding-bottom:52px;margin-top:-14px;margin-bottom:-46px}
  .rankrow{padding:6px 4px 6px}
+ .rankrow{padding-top:16px;padding-bottom:44px;margin-top:-10px;margin-bottom:-38px}
  .mtabs{padding:4px 4px 6px}
 }
 
