@@ -16,7 +16,7 @@
 
     function builderSnapshot() {
       const b = state.builder;
-      return JSON.stringify({ themes: b.themes.filter(function (t) { return !t.builtIn; }), cards: b.cards, notices: b.notices, uploads: Object.keys(b.uploads).sort(), stock: b.stock, newProducts: b.newProducts, newCats: b.newCats, catNames: b.catNames, catHidden: b.catHidden, pageLayout: b.pageLayout, texts: b.texts, topDesign: b.topDesign || null, noteTemplates: b.noteTemplates, days: b.days, news: b.news, sections: b.sections, listing: b.listing, plans: b.plans, store: b.store, storeTax: b.storeTax, noteTemplatesKnown: (b.noteTemplatesBase || []).map(function (t) { return t.id; }), cardsKnown: b.cardsBase || b.cards.map(function (c) { return c.id; }) });
+      return JSON.stringify({ themes: b.themes.filter(function (t) { return !t.builtIn; }), cards: b.cards, notices: b.notices, uploads: Object.keys(b.uploads).sort(), stock: b.stock, newProducts: b.newProducts, newCats: b.newCats, catNames: b.catNames, catHidden: b.catHidden, pageLayout: b.pageLayout, texts: b.texts, topDesign: typeof builderTdChanged === 'function' && builderTdChanged() ? b.topDesign : null, /* 元の形に戻したら直していない扱い */ noteTemplates: b.noteTemplates, days: b.days, news: b.news, sections: b.sections, listing: b.listing, plans: b.plans, store: b.store, storeTax: b.storeTax, noteTemplatesKnown: (b.noteTemplatesBase || []).map(function (t) { return t.id; }), cardsKnown: b.cardsBase || b.cards.map(function (c) { return c.id; }) });
     }
     function builderDirty() {
       return state.builder.ready && builderSnapshot() !== state.builder.base;
