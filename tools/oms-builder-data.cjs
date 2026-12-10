@@ -126,6 +126,13 @@ function productLayout() {
 function storeInfo() { return fs.existsSync(path.join(root, 'site-src/store-info.json')) ? read('site-src/store-info.json') : null; }
 function productTax() { return fs.existsSync(path.join(root, 'site-src/product-tax.json')) ? read('site-src/product-tax.json') : null; }
 // 表示する文字。サイトに site-src/site-texts.json があればそれ（無ければOMSの標準を使う）
+// 新トップの一番上（42-builder-topdesign）。サイトに site-src/top-design.json があればその hero・layout（無ければ書かない＝OMSの標準を使う）
+function topDesign() {
+  const f = path.join(root, 'site-src/top-design.json');
+  if (!fs.existsSync(f)) return undefined;
+  const d = read('site-src/top-design.json');
+  return { hero: d.hero, layout: d.layout };
+}
 function siteTexts() {
   const f = path.join(root, 'site-src/site-texts.json');
   if (!fs.existsSync(f)) return undefined;
@@ -173,7 +180,7 @@ function build() {
   const notices = read('site-src/site-notices.json');
   const products = fs.readdirSync(path.join(root, 'site-src/products')).filter((f) => /^\d+\.json$/.test(f)).map((f) => read('site-src/products/' + f)).filter((p) => p.active && p.product).map((p) => Object.assign({ id: String(p.product.id), code: p.product.code, title: p.product.title, price: p.product.price, image: p.product.image || '', lead: !!leadOf(p.product) }, p.stock ? { stock: p.stock } : {})).sort((a, b) => Number(a.id) - Number(b.id));
   const images = Array.from(new Set(cards.flatMap((c) => [c.image].concat((c.tiles || []).map((t) => t.image))).filter(Boolean))).sort();
-  return { schemaVersion: 1, note: 'tools/oms-builder-data.cjs で作る。直接編集しない。', themes: themesFromCss(), cards, notices, products, images, links: linkTargets(), homeSections: homeSections(), noticeTemplates: noticeTemplates(), productLayout: productLayout(), siteTexts: siteTexts(), storeInfo: storeInfo(), productTax: productTax() };
+  return { schemaVersion: 1, note: 'tools/oms-builder-data.cjs で作る。直接編集しない。', themes: themesFromCss(), cards, notices, products, images, links: linkTargets(), homeSections: homeSections(), noticeTemplates: noticeTemplates(), productLayout: productLayout(), siteTexts: siteTexts(), storeInfo: storeInfo(), productTax: productTax(), topDesign: topDesign() };
 }
 
 // 使われている商品コードの台帳（商品コードの重複チェック用）。小文字にそろえ、どこで使っているかを文字で持つ

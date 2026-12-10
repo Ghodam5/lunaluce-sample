@@ -16,7 +16,7 @@
 
     function builderSnapshot() {
       const b = state.builder;
-      return JSON.stringify({ themes: b.themes.filter(function (t) { return !t.builtIn; }), cards: b.cards, notices: b.notices, uploads: Object.keys(b.uploads).sort(), stock: b.stock, newProducts: b.newProducts, newCats: b.newCats, catNames: b.catNames, catHidden: b.catHidden, pageLayout: b.pageLayout, texts: b.texts, noteTemplates: b.noteTemplates, days: b.days, news: b.news, sections: b.sections, listing: b.listing, plans: b.plans, store: b.store, storeTax: b.storeTax, noteTemplatesKnown: (b.noteTemplatesBase || []).map(function (t) { return t.id; }), cardsKnown: b.cardsBase || b.cards.map(function (c) { return c.id; }) });
+      return JSON.stringify({ themes: b.themes.filter(function (t) { return !t.builtIn; }), cards: b.cards, notices: b.notices, uploads: Object.keys(b.uploads).sort(), stock: b.stock, newProducts: b.newProducts, newCats: b.newCats, catNames: b.catNames, catHidden: b.catHidden, pageLayout: b.pageLayout, texts: b.texts, topDesign: b.topDesign || null, noteTemplates: b.noteTemplates, days: b.days, news: b.news, sections: b.sections, listing: b.listing, plans: b.plans, store: b.store, storeTax: b.storeTax, noteTemplatesKnown: (b.noteTemplatesBase || []).map(function (t) { return t.id; }), cardsKnown: b.cardsBase || b.cards.map(function (c) { return c.id; }) });
     }
     function builderDirty() {
       return state.builder.ready && builderSnapshot() !== state.builder.base;
@@ -57,6 +57,8 @@
         b.pageLayout = null;
         b.textsBase = Array.isArray(data.siteTexts) ? data.siteTexts : null; // 40-builder-texts（サイトの site-src/site-texts.json）
         b.texts = {};
+        b.topDesignBase = data.topDesign && data.topDesign.hero ? data.topDesign : null; // 42-builder-topdesign（サイトの site-src/top-design.json）
+        b.topDesign = null;
         b.storeBase = data.storeInfo || null; // 41-builder-store（サイトの site-src/store-info.json）
         b.store = null;
         b.storeTaxBase = data.productTax && data.productTax.products ? data.productTax.products : {}; // site-src/product-tax.json
@@ -93,6 +95,7 @@
             b.catHidden = saved.catHidden && typeof saved.catHidden === 'object' ? saved.catHidden : {};
             if (saved.pageLayout && Array.isArray(saved.pageLayout.side)) b.pageLayout = builderLayoutClean(saved.pageLayout);
             if (saved.texts && typeof saved.texts === 'object') b.texts = saved.texts;
+            if (saved.topDesign && saved.topDesign.hero && saved.topDesign.layout) b.topDesign = saved.topDesign;
             if (saved.store && saved.store.shipping) b.store = saved.store;
             if (saved.storeTax && typeof saved.storeTax === 'object') b.storeTax = saved.storeTax;
             if (Array.isArray(saved.noteTemplates)) {
@@ -360,7 +363,7 @@
       return out;
     }
     function builderAllErrors() {
-      const out = builderTextsErrors().concat(builderNoticeErrors()).concat(builderStockErrors()).concat(builderDaysErrors()).concat(builderNewsErrors()).concat(builderSectionsErrors()).concat(builderListingErrors()).concat(builderPlanErrors()).concat(builderCatNamesErrors()).concat(builderNotesErrors()).concat(builderStoreErrors());
+      const out = builderTextsErrors().concat(builderTopDesignErrors()).concat(builderNoticeErrors()).concat(builderStockErrors()).concat(builderDaysErrors()).concat(builderNewsErrors()).concat(builderSectionsErrors()).concat(builderListingErrors()).concat(builderPlanErrors()).concat(builderCatNamesErrors()).concat(builderNotesErrors()).concat(builderStoreErrors());
       state.builder.newProducts.forEach(function (p) {
         builderProductErrors(p).forEach(function (e) { out.push(builderProductLabel(p) + ': ' + e); });
       });
@@ -431,6 +434,7 @@
         productLayout: builderLayoutExport(),
         // 表示する文字（{ key, text } の並び）。サイトの site-src/site-texts.json
         texts: builderTextsExport(),
+        topDesign: builderTopDesignExport(),
         // お店の案内・送料・税率（site-src/store-info.json）と商品ごとの税の種類（site-src/product-tax.json）
         storeInfo: builderStoreExport().storeInfo,
         productTax: builderStoreExport().productTax,

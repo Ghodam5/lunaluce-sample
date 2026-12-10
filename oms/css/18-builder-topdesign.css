@@ -1,0 +1,24 @@
+/* Luna Luce OMS 部品CSS: 18-builder-topdesign（新トップの一番上、js/42-builder-topdesign） */
+.td-radios{display:flex;gap:18px;flex-wrap:wrap;margin:4px 0 8px}
+.td-radios label,.td-hide label,[data-td="hero.visitorSwitch"]{cursor:pointer}
+.td-radios label>input,.td-hide label>input,label.chk>input{-webkit-appearance:auto!important;appearance:auto!important;width:16px!important;height:16px!important;min-width:0!important;min-height:0!important;padding:0;border:0;box-shadow:none;margin:0 6px 0 0;flex:none;accent-color:#8a6a3a}
+.td-radios>label{width:auto!important;flex:none!important;white-space:nowrap;display:inline-flex;align-items:center;padding:8px 14px;border:1px solid #e2d6c2;border-radius:999px;background:#fffaf2;font-size:14px}
+label.chk{display:flex;align-items:center;gap:4px;font-size:13.5px;margin:6px 0}
+.td-hide{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:2px 12px;margin:4px 0 10px}
+.td-photos{display:grid;gap:10px;margin:8px 0 14px}
+.td-ph-row{display:grid;grid-template-columns:64px 1fr 1.4fr;gap:6px 10px;align-items:end;padding:8px;border:1px solid #eee3d2;border-radius:10px;background:#fffdf8}
+.td-ph-row>img,.td-ph-none{width:64px;height:64px;object-fit:cover;border-radius:8px;grid-row:span 2;background:#f3ece1;display:flex;align-items:center;justify-content:center;font-size:11px;color:#9a8a75}
+.td-ph-row .fld{margin:0}
+.td-ph-name{grid-column:2/4;font-size:12px;color:#7a6a55}
+.td-ph-name .bad{color:#b23b2e}
+.td-pv{border:1px solid #eadfcd;border-radius:12px;padding:8px;margin:0 0 12px;background:#faf5ec;position:relative}
+.td-pv.is-first{border-color:#8a6a3a;box-shadow:0 0 0 2px rgba(138,106,58,.15)}
+.td-pv-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
+.td-pv-grid img,.td-pv-grid i{width:100%;aspect-ratio:1;object-fit:cover;border-radius:4px;display:block;background:#eee3d2}
+.td-pv-archimg{width:62%;margin:0 auto;aspect-ratio:730/1002;border-radius:999px 999px 8px 8px;overflow:hidden;background:#eee3d2}
+.td-pv-archimg img{width:100%;height:100%;object-fit:cover;display:block}
+.td-pv-copy{background:rgba(255,253,248,.92);border-radius:8px;margin-top:6px;padding:8px 10px;font-family:"Shippori Mincho",serif}
+.td-pv-copy small{display:block;font-size:11px;color:#9a7a45}
+.td-pv-copy b{display:block;font-size:15px;font-weight:600;line-height:1.5;color:#3d2f22}
+.td-pv-copy p,.td-pv-copy span{font-size:12px;color:#6c5c48;margin:4px 0 0;display:block}
+@media (max-width:700px){.td-ph-row{grid-template-columns:56px 1fr}.td-ph-row>img,.td-ph-none{width:56px;height:56px}.td-ph-name{grid-column:1/3}}

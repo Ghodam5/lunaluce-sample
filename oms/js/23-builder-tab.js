@@ -78,6 +78,7 @@
       if (builderNotesAction(name, el)) return;
       if (builderFixAction(name, el)) return;
       if (builderTextsAction(name, el)) return;
+      if (builderTopDesignAction(name, el)) return;
       if (builderStoreAction(name, el)) return;
       if (builderLayoutAction(name, el)) return;
       if (name === 'list-filter') { b.listFilter = el.dataset.filter; b.stockPage = 1; emit('oms:builder', { form: true }); return; }
@@ -300,6 +301,7 @@
         if (builderSectionInput(el, false)) return;
         if (builderCatNamesInput(el, false)) return;
         if (builderTextsInput(el, false)) return;
+        if (builderTopDesignInput(el, false)) return;
         if ((el.dataset.store !== undefined && (el.type === 'text' || el.type === 'search')) || el.dataset.storeQuery !== undefined) { builderStoreInput(el, false); return; }
         if (el.type !== 'checkbox' && el.tagName !== 'SELECT' && (builderNotesInput(el, false) || builderDeliveryInput(el, false))) return;
         if (el.dataset.catd !== undefined && el.type !== 'radio' && el.tagName !== 'SELECT') { builderCatInput(el, false); return; }
@@ -347,6 +349,7 @@
         if (builderLayoutNoteInput(el)) return;
         if (el.dataset.layown !== undefined) { const lp = state.builder.sel.type === 'product' ? builderSelected() : null; if (lp) { builderLayoutSwitch(lp, el.checked); builderChanged(true); } return; }
         if (builderTextsInput(el, true)) return;
+        if (builderTopDesignInput(el, true)) return;
         if (builderStoreInput(el, true)) return;
         if (builderNotesInput(el, true) || builderDeliveryInput(el, true)) return;
         if (el.dataset.catd !== undefined) { builderCatInput(el, true); return; }
