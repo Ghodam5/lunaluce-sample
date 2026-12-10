@@ -123,12 +123,27 @@ test('ヘッダーのキャンペーンの入口の言葉（hero.campaignLabel�
   const td = require('../tools/top-design.cjs');
   const d = JSON.parse(fs.readFileSync(path.join(root, 'site-src/top-design.json'), 'utf8'));
   const ok = v => { const x = JSON.parse(JSON.stringify(d)); x.hero.campaignLabel = v; td.check(x); };
-  ok('開催中のキャンペーン'); ok('LINEクーポン');
+  ok('開催中のキャンペーン'); ok('LINEクーポン'); ok("$' $` $$");
   for (const bad of ['', '   ', 'あ'.repeat(21), '<b>', 'A&B', 3]) a.throws(() => ok(bad));
   const x = JSON.parse(JSON.stringify(d)); delete x.hero.campaignLabel; td.check(x);
   const label = td.campaignLabel();
   for (const f of ['top.html', 'top-design.html', 'campaign.html', 'item-design.html']) {
     const h = fs.readFileSync(path.join(root, f), 'utf8');
     if (h.includes('class="cp-fav"')) a.ok(h.includes('<a class="cp-fav" href="campaign.html" data-td-label="' + label + '">'), f);
+  }
+});
+
+test("キャンペーンの入口の言葉に $' などがあってもページが壊れない", () => {
+  const src = fs.readFileSync(path.join(root, 'site-src/top-design.json'), 'utf8');
+  const d = JSON.parse(src); d.hero.campaignLabel = "5$'円$`$$";
+  try {
+    fs.writeFileSync(path.join(root, 'site-src/top-design.json'), JSON.stringify(d, null, 2) + '\n');
+    cp.execFileSync(process.execPath, [path.join(root, 'tools/build-site.cjs')], { cwd: root, stdio: 'pipe' });
+    const h = fs.readFileSync(path.join(root, 'top-design.html'), 'utf8');
+    a.ok(h.includes('<a class="cp-fav" href="campaign.html" data-td-label="5$\'円$`$$">'));
+    a.ok(h.trimEnd().endsWith('</html>'));
+  } finally {
+    fs.writeFileSync(path.join(root, 'site-src/top-design.json'), src);
+    cp.execFileSync(process.execPath, [path.join(root, 'tools/build-site.cjs')], { cwd: root, stdio: 'pipe' });
   }
 });
