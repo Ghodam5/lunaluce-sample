@@ -1,13 +1,13 @@
 // Luna Luce OMS 部品JS: 42-builder-topdesign（新トップの一番上）
 // 新OMS v2（2026-12-10）で追加。茶色の新トップ案（サイトの top-design.html）の一番上の写真と文言、はじめに出す型（モザイク／アーチ）、
-// 見比べボタン（Tweaks）を出すか、トップの情報量（今のまま／すっきり案）を、JSONを触らずに決める。
+// 見比べボタン（Tweaks）を出すか、全ページ上の「説明と見比べ」リンクを出すか（2026-12-10 v94）、トップの情報量（今のまま／すっきり案）を、JSONを触らずに決める。
 // 書き出しの topDesign → サイトの tools/apply-oms-export.cjs が site-src/top-design.json に入れる（サイト v93〜）。
 // 写真は「商品ID」で選ぶ（サイトはその商品のいまの写真を使う。Welcartにつながっていればその写真）。商品が出せないときのために「代わりの画像」も選べる。
 // 元の形はサイトの site-src/top-design.json（builder-data の topDesign）。無いときは下の標準を使う。直していなければ書き出しに入れない。
     const TD_SECTIONS = [['trust', '4つの約束'], ['find', '3つの方法で、さがす'], ['words', 'よく検索されるワード'], ['special', 'いま、おすすめの特集'], ['marquee', '流れる「ありがとう」の文字'], ['day', '結婚式の一日から、さがす'], ['other', '結婚式のほかにも'], ['rank', 'Ranking（売れ筋）'], ['rows', 'カテゴリから、えらぶ（商品の段）'], ['studio', 'Our Studio（工房）'], ['guides', 'ご利用ガイド・ご相談'], ['news', 'お知らせ・営業カレンダー']];
     const TD_DEFAULT = {
       hero: {
-        type: 'mosaic', visitorSwitch: true,
+        type: 'mosaic', visitorSwitch: true, sampleGuide: true,
         mosaic: { label: 'ゲストの数だけ、名前入りのありがとうを。', kicker: '10個からお名入れOK', title: 'ゲストの数だけ、\n名前入りの\nありがとうを。', button: { text: 'ギフトをさがす', href: '#td-find' },
           photos: [{ image: 'images/main-flavor.jpg' }, { product: '48734', image: 'images/kashi-xmas.jpg' }, { product: '270', image: 'images/2024agq-d5.jpg' }, { product: '43515', image: 'images/hf61801.jpg' }, { product: '263', image: 'images/wb-c165n_c165b.jpg' }, { product: '66771', image: 'images/1819.jpg' }, { product: '47484', image: 'images/ecoflavor-104-101.jpg' }, { product: '43524', image: 'images/hf61802.jpg' }, { image: 'images/pb-awairotea.jpg' }] },
         arch: { label: 'ゲストの数だけ、名前入りのありがとうを。', foryou: 'for you', lines: ['ゲストの数だけ、', '名前入りのありがとうを。'], en: 'Name printing in Ichinomiya', lead: '結婚式・発表会・部活の記念品に。\n10個から、カートでお名前を入れるだけ。', photo: { image: 'images/main-flavor.jpg', alt: '名入れの水引を掛けたFLAVOR シフォンケーキ' }, button: { text: 'ギフトをさがす', href: '#td-find' } }
@@ -60,6 +60,7 @@
         '<datalist id="td-images">' + Object.keys(imgs).sort().map(function (s) { return '<option value="' + escapeHtml(s) + '">'; }).join('') + '</datalist>' +
         '<h3>はじめに出す型</h3><div class="row td-radios">' + radio('hero.type', 'mosaic', h.type, 'モザイク（写真9枚）') + radio('hero.type', 'arch', h.type, 'アーチ（写真1枚）') + '</div>' +
         '<label class="chk"><input type="checkbox" data-td="hero.visitorSwitch"' + (h.visitorSwitch ? ' checked' : '') + '> お客様の画面の右下に「Tweaks」（型を見比べるボタン）を出す</label>' +
+        '<label class="chk"><input type="checkbox" data-td="hero.sampleGuide"' + (h.sampleGuide !== false ? ' checked' : '') + '> 全ページの上の黒い帯に「説明と見比べ」（説明ページへのリンク）を出す <small class="muted">外してもページ（index.html）は残ります</small></label>' +
         '<h3>トップの情報量</h3><div class="row td-radios">' + radio('layout.mode', 'full', L.mode, '今のまま') + radio('layout.mode', 'simple', L.mode, 'すっきり案') + '</div>' +
         '<p class="hint">すっきり案で隠す段（消さずに隠すだけ。いつでも今のままに戻せます）</p><div class="td-hide">' + TD_SECTIONS.map(function (s) { return '<label class="chk"><input type="checkbox" data-td-hide="' + s[0] + '"' + (L.simple.hide.indexOf(s[0]) >= 0 ? ' checked' : '') + '> ' + escapeHtml(s[1]) + '</label>'; }).join('') + '</div>' +
         '<label class="fld"><span>すっきり案の商品の段の数</span><input type="number" min="1" max="20" data-td="layout.simple.rowsMax" value="' + escapeHtml(L.simple.rowsMax) + '"></label>' +
@@ -74,7 +75,7 @@
       const img = function (ph) { const s = builderTdPhotoSrc(ph); return s ? '<img src="' + escapeHtml(builderImg(s)) + '" alt="">' : '<i></i>'; };
       const mosaic = '<div class="td-pv td-pv-mosaic' + (h.type === 'mosaic' ? ' is-first' : '') + '"><p class="pv-note">モザイク型' + (h.type === 'mosaic' ? '（はじめに出る）' : '') + '</p><div class="td-pv-grid">' + h.mosaic.photos.map(img).join('') + '</div><div class="td-pv-copy"><small>' + escapeHtml(h.mosaic.kicker) + '</small><b>' + escapeHtml(h.mosaic.title).replace(/\n/g, '<br>') + '</b><span>' + escapeHtml(h.mosaic.button.text) + ' ↓</span></div></div>';
       const arch = '<div class="td-pv td-pv-arch' + (h.type === 'arch' ? ' is-first' : '') + '"><p class="pv-note">アーチ型' + (h.type === 'arch' ? '（はじめに出る）' : '') + '</p><div class="td-pv-archimg">' + img(h.arch.photo) + '</div><div class="td-pv-copy"><small>' + escapeHtml(h.arch.en) + '</small><b>' + h.arch.lines.map(escapeHtml).join('<br>') + '</b><p>' + escapeHtml(h.arch.lead).replace(/\n/g, '<br>') + '</p></div></div>';
-      return mosaic + arch + '<p class="pv-note">トップの情報量: ' + (simple ? 'すっきり案（隠す段 ' + d.layout.simple.hide.length + '・商品の段は' + d.layout.simple.rowsMax + '段まで）' : '今のまま') + (h.visitorSwitch ? '／Tweaksボタンあり' : '') + '</p>';
+      return mosaic + arch + '<p class="pv-note">トップの情報量: ' + (simple ? 'すっきり案（隠す段 ' + d.layout.simple.hide.length + '・商品の段は' + d.layout.simple.rowsMax + '段まで）' : '今のまま') + (h.visitorSwitch ? '／Tweaksボタンあり' : '') + (h.sampleGuide === false ? '／「説明と見比べ」リンクなし' : '') + '</p>';
     }
     function builderTdSet(path, v) {
       const keys = path.split('.');

@@ -4,6 +4,10 @@
 // 段を足すこともできる: 企画（クリスマス・GW・お盆・セールなど）から / カテゴリーから / 商品を選んで。足した段は消せる。
 // 書き出しの homeSections は site-src/home-sections.json と同じ形（サイト側は tools/home-sections.cjs が top.html を作る）。
     const SECTION_MAX = 30;
+    // 2026-12-10（サイト v94）: どの段にも「並べる数」。書いていない段は10件まで（サイトの tools/home-sections.cjs と同じ）
+    const SECTION_DEFAULT_MAX = 10;
+    function builderSectionMax(s) { const n = Math.round(Number(s && s.max)); return n >= 1 && n <= SECTION_MAX ? n : SECTION_DEFAULT_MAX; }
+    function builderSectionMaxOk(s) { if (s.max === undefined || s.max === '' || s.max === null) return true; const n = Number(s.max); return Number.isInteger(n) && n >= 1 && n <= SECTION_MAX; }
     const SECTION_SRC = { plan: '企画から', cat: 'カテゴリーから', pick: '選んだ商品' };
     function builderSections() {
       const b = state.builder;
@@ -36,7 +40,7 @@
         const plan = s.src === 'plan' ? state.builder.plans.find(function (p) { return p.id === s.planId; }) : (s.cat && s.cat.g ? { cats: [s.cat], ids: [], exclude: [] } : null);
         if (plan) ids = builderPlanMembers(plan).filter(function (m) { return m.src === 'site'; }).map(function (m) { return m.id; });
       }
-      return ids.filter(function (id) { return ex.indexOf(id) < 0 && builderProduct(id); }).slice(0, Number(s.max) || 12);
+      return ids.filter(function (id) { return ex.indexOf(id) < 0 && builderProduct(id); }).slice(0, builderSectionMax(s));
     }
     function builderSectionLabel(s) {
       if (s.kind !== 'row') return 'いまある段';
@@ -56,6 +60,9 @@
     function builderSectionDetail(s) {
       const b = state.builder;
       let html = '<div class="sec-detail">';
+      // 並べる数（どの段も）。いま人気のプチギフトは30点から毎日入れ替えるので「一度に出す数」
+      html += '<label class="fld"><span>' + (s.id === 'popular-petit' ? '並べる数（30点から毎日入れ替えて、一度に出す数）' : '並べる数（この段に横に並べる商品の数）') + '</span><input type="number" min="1" max="' + SECTION_MAX + '" data-f="max" value="' + escapeHtml(String(s.max === undefined || s.max === '' ? SECTION_DEFAULT_MAX : s.max)) + '"></label>' +
+        '<p class="muted">1〜' + SECTION_MAX + '。初めは' + SECTION_DEFAULT_MAX + '個です。多すぎると見づらいので、8〜10個くらいがおすすめです。</p>';
       if (s.kind === 'row') {
         const ids = builderSectionIds(s);
         html += '<div class="row">' + builderField('段の題名', 'title', s.title, { max: 40, wide: true }) + '</div>' +
@@ -71,7 +78,6 @@
           html += '<label class="fld wide"><span>商品をさがして足す</span><input type="search" data-secq value="' + escapeHtml(q) + '" placeholder="商品名・商品コード"></label>' +
             (hits.length ? '<div class="sec-hits">' + hits.map(function (p) { return '<button type="button" data-b="sec-pick" data-id="' + escapeHtml(p.id) + '">' + (p.image ? '<img src="' + escapeHtml(builderImg(p.image)) + '" alt="">' : '') + '<span>' + escapeHtml(p.title) + '</span></button>'; }).join('') + '</div>' : q ? '<p class="muted">見つかりません</p>' : '');
         }
-        if (s.src !== 'pick') html += '<label class="fld"><span>並べる数（多いときはここまで）</span><input type="number" min="1" max="' + SECTION_MAX + '" data-f="max" value="' + escapeHtml(String(s.max || 12)) + '"></label>';
         html += '<p class="sec-count">いま並ぶ商品: ' + ids.length + '件' + (s.exclude && s.exclude.length ? '（外した商品 ' + s.exclude.length + '件 <button type="button" data-b="sec-unexclude">外した商品を全部戻す</button>）' : '') + '</p>' +
           '<ol class="sec-prods">' + ids.map(function (id, i) {
             const p = builderProduct(id);
@@ -92,7 +98,7 @@
         const now = builderOnNow(s, nowIso);
         return '<li class="sec-item' + (open ? ' is-open' : '') + (s.active ? '' : ' is-off') + '"><div class="sec-head">' +
           '<span class="mv"><button type="button" data-b="sec-move" data-index="' + i + '" data-dir="-1" aria-label="上へ"' + (i ? '' : ' disabled') + '>↑</button><button type="button" data-b="sec-move" data-index="' + i + '" data-dir="1" aria-label="下へ"' + (i < list.length - 1 ? '' : ' disabled') + '>↓</button></span>' +
-          '<button type="button" class="sec-name" data-b="sec-open" data-id="' + escapeHtml(s.id) + '"><b>' + (i + 1) + '. ' + escapeHtml(s.title || '（題名なし）') + '</b><small>' + escapeHtml(builderSectionLabel(s)) + (s.kind === 'row' ? '・' + builderSectionIds(s).length + '件' : '') + (s.startsAt || s.endsAt ? '・' + escapeHtml(builderPeriodText(builderDateOf(s.startsAt), builderLastDayOf(s.endsAt))) : '') + (s.active && !now ? '・いまは期間外' : '') + '</small></button>' +
+          '<button type="button" class="sec-name" data-b="sec-open" data-id="' + escapeHtml(s.id) + '"><b>' + (i + 1) + '. ' + escapeHtml(s.title || '（題名なし）') + '</b><small>' + escapeHtml(builderSectionLabel(s)) + (s.kind === 'row' ? '・' + builderSectionIds(s).length + '件' : '・' + builderSectionMax(s) + '件まで') + (s.startsAt || s.endsAt ? '・' + escapeHtml(builderPeriodText(builderDateOf(s.startsAt), builderLastDayOf(s.endsAt))) : '') + (s.active && !now ? '・いまは期間外' : '') + '</small></button>' +
           '<label class="switch"><input type="checkbox" data-sec-active="' + i + '"' + (s.active ? ' checked' : '') + '><span>表示する</span></label>' +
           (s.kind === 'row' ? '<button type="button" class="danger" data-b="sec-remove" data-index="' + i + '">削除</button>' : '') + '</div>' +
           (open ? builderSectionDetail(s) : '') + '</li>';
@@ -119,6 +125,7 @@
       builderSections().forEach(function (s) {
         const nm = 'トップの商品の段「' + (s.title || s.id) + '」';
         if (s.startsAt && s.endsAt && s.startsAt >= s.endsAt) out.push(nm + ': 期間が逆です');
+        if (!builderSectionMaxOk(s)) out.push(nm + ': 並べる数は1〜' + SECTION_MAX + 'の数字にしてください');
         if (s.kind !== 'row' || !s.active) return;
         if (!s.title) out.push(nm + ': 題名が空です');
         if (!builderSectionIds(s).length) out.push(nm + ': 並べる商品がありません');
@@ -128,6 +135,8 @@
     function builderSectionsExport() {
       return builderSections().map(function (s) {
         const out = { id: s.id, kind: s.kind, active: !!s.active };
+        // 並べる数: 決めた段だけ書く（足した段は商品をこの数まで並べて書き出す）
+        if ((s.max !== undefined && s.max !== '' && s.max !== null) || s.kind === 'row') out.max = builderSectionMax(s);
         if (s.kind === 'row') {
           out.title = s.title;
           if (s.sub) out.sub = s.sub;
@@ -170,12 +179,12 @@
           const plan = b.plans.find(function (p) { return p.id === pick; });
           if (!plan) { showToast('企画を選んでください'); return true; }
           const c = plan.cats.find(function (x) { return x.g; });
-          row = { id: builderSectionNewId('plan-' + plan.id.replace(/^plan-/, '')), kind: 'row', src: 'plan', planId: plan.id, title: plan.name || '企画の商品', sub: '', href: c ? builderSectionCatHref(c) : '', max: 12, exclude: [], active: true };
+          row = { id: builderSectionNewId('plan-' + plan.id.replace(/^plan-/, '')), kind: 'row', src: 'plan', planId: plan.id, title: plan.name || '企画の商品', sub: '', href: c ? builderSectionCatHref(c) : '', max: SECTION_DEFAULT_MAX, exclude: [], active: true };
           if (plan.from) row.startsAt = builderIsoOf(plan.from);
           if (plan.to) row.endsAt = builderEndIsoOf(plan.to);
           if (row.startsAt || row.endsAt) row.timeZone = 'Asia/Tokyo';
         } else if (src === 'cat') {
-          row = { id: builderSectionNewId('cat'), kind: 'row', src: 'cat', cat: { g: '', m: '', s: '' }, title: '', sub: '', href: '', max: 12, exclude: [], active: true };
+          row = { id: builderSectionNewId('cat'), kind: 'row', src: 'cat', cat: { g: '', m: '', s: '' }, title: '', sub: '', href: '', max: SECTION_DEFAULT_MAX, exclude: [], active: true };
         } else {
           row = { id: builderSectionNewId('pick'), kind: 'row', src: 'pick', ids: [], title: '', sub: '', href: '', exclude: [], active: true };
         }
