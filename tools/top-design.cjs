@@ -129,11 +129,11 @@ function heroHtml(d = load()) {
     ' </div>\n' +
     '</section>';
   const arch = '<section class="td-hero td-hero-arch" aria-label="' + esc(a.label) + '">\n' +
-    ' <p class="td-foryou" aria-hidden="true">' + esc(a.foryou) + '</p>\n' +
     ' <h1 class="td-vert">' + a.lines.map(l => '<span>' + esc(l) + '</span>').join('') + '</h1>\n' +
     ' <div class="td-arch-wrap">\n' +
     '  <div class="td-arch">' + img(a.photo) + '</div>\n' +
     '  <span class="td-seal" aria-hidden="true"><i>Thank you</i><b>♥</b></span>\n' +
+    '  <p class="td-foryou" aria-hidden="true">' + esc(a.foryou) + '</p>\n' +
     ' </div>\n' +
     ' <div class="td-arch-copy">\n' +
     '  <p class="td-en">' + esc(a.en) + '</p>\n' +
