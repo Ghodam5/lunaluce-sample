@@ -59,7 +59,7 @@ function match(it,skip){var m=curMid();
  if(skip!=='pr'&&S.pr&&!inRange(it,S.pr))return false;
  if(S.q&&(it.t+' '+it.g.join(' ')).toLowerCase().indexOf(S.q.toLowerCase())<0)return false;
  if(S.n&&!it.nm)return false;if(S.f&&!it.free)return false;return true}
-function sync(){var a=['g='+G.k];if(S.m)a.push('m='+S.m);if(S.s)a.push('s='+S.s);if(S.pr)a.push('p='+S.pr);if(S.q)a.push('q='+encodeURIComponent(S.q));if(S.n)a.push('n=1');if(S.f)a.push('f=1');if(S.o!=='rec')a.push('o='+S.o);try{history.replaceState(null,'','category.html?'+a.join('&'))}catch(e){}}
+function sync(){var a=['g='+G.k];if(S.m)a.push('m='+S.m);if(S.s)a.push('s='+S.s);if(S.pr)a.push('p='+S.pr);if(S.q)a.push('q='+encodeURIComponent(S.q));if(S.n)a.push('n=1');if(S.f)a.push('f=1');if(S.o!=='rec')a.push('o='+S.o);if(/(?:^|&)td=1(?:&|$)/.test(location.search.slice(1)))a.push('td=1');var pg=(location.pathname.split('/').pop()||'category.html');if(!/^category(-design)?\.html$/.test(pg))pg='category.html';try{history.replaceState(null,'',pg+'?'+a.join('&'))}catch(e){}}
 function card(it){var tags=it.g.map(function(g){return '<span'+(g==='名入れ'?' class="n"':'')+'>'+esc(g)+'</span>'}).join('');
  var ph=it.i?'<img src="'+it.i+'" alt="'+esc(it.t)+'" loading="lazy" width="520" height="520">':'<span class="noimg">写真は準備中</span>';
  return '<a class="prod" href="'+esc(it.url||'item.html')+'"><div class="ph">'+ph+'</div><div class="b">'+(tags?'<div class="tags">'+tags+'</div>':'')+'<h3>'+esc(it.t)+'</h3><div class="price">'+it.pt+'<small> 税込</small></div></div></a>'}
