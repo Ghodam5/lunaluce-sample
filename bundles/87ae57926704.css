@@ -156,7 +156,7 @@ body.menu-open .drawer-bg{opacity:1;pointer-events:auto}
 /* 商品カード・ランキング */
 .prods{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .prod{background:#fff;border-radius:14px;overflow:hidden;position:relative;transition:.2s;display:block}
-.prod:hover{box-shadow:0 10px 26px rgba(38,48,58,.1);transform:translateY(-2px)}
+.prod:hover{box-shadow:0 18px 34px rgba(38,48,58,.22);transform:translateY(-6px)}
 .prod .ph{aspect-ratio:1/1;background:var(--bg)}
 .prod .ph img{width:100%;height:100%;object-fit:cover}
 .rk{position:absolute;top:0;left:10px;z-index:2;width:28px;height:36px;background:var(--gold);color:#fff;font-weight:900;font-size:14px;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,100% 0,100% 100%,50% 80%,0 100%)}
@@ -947,7 +947,11 @@ input[type=checkbox]:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(47,169
  a,button,select,summary,label,.chip,.mt,.prod,.rkc,.tab,.pick button,.cpo,.cp-card,.pg{cursor:pointer}
  a:hover,button:hover,select:hover,summary:hover,label:hover,.tagx:hover,.rkc:hover{outline:2px solid rgba(47,169,163,.38);outline-offset:2px}
  a,button,select,summary,label,.prod,.rkc{transition:outline-color .15s,box-shadow .2s,transform .2s,background-color .15s}
- .prod:hover,.rkc:hover,.mini-feat:hover{box-shadow:0 8px 22px rgba(38,48,58,.12);transform:translateY(-2px)}
+ .prod:hover,.rkc:hover,.mini-feat:hover,.ranking-card:hover,.feature-product:hover{box-shadow:0 26px 44px rgba(38,48,58,.28);transform:translateY(-10px)}
+ .ranking-card,.feature-product{transition:box-shadow .25s,transform .25s}
+ /* v101 林さん：商品写真に合わせたときの動きと影を強く（もう一段）。写真も寄る。トップ・商品一覧・ランキング・特集の商品カード */
+ .prod img,.rkc img,.mini-feat img,.ranking-card img,.feature-photo img{transition:transform .35s ease}
+ .prod:hover img,.rkc:hover img,.mini-feat:hover img,.ranking-card:hover img,.feature-product:hover .feature-photo img{transform:scale(1.1)}
  .prod:hover{outline-offset:0}
  .mt:hover{background:var(--teal-l);outline-offset:-3px;border-radius:10px 10px 0 0;color:var(--teal-d)}
  .chip:hover,.morebtn:hover,.fbtn:hover{background:var(--teal-l);outline-offset:1px}
@@ -1017,7 +1021,10 @@ h1,h2,h3,h4,p,li,a,button,label,.chip,.mt{overflow-wrap:anywhere}
 /* ===== 横の帯の中でも、マウスを乗せた時の薄い囲み（二重線）が切れないように余白をとる ===== */
 @media (hover:hover) and (pointer:fine){
  .chips,.season,.rail{padding-top:4px;padding-bottom:6px}
+ /* v101 商品カードが大きく浮いても、上の端と影が帯で切れないように（見た目の位置は変えない） */
+ .rail{padding-top:18px;padding-bottom:52px;margin-top:-14px;margin-bottom:-46px}
  .rankrow{padding:6px 4px 6px}
+ .rankrow{padding-top:16px;padding-bottom:44px;margin-top:-10px;margin-bottom:-38px}
  .mtabs{padding:4px 4px 6px}
 }
 
@@ -1245,26 +1252,6 @@ html{touch-action:manipulation}
 @media (min-width:1024px) and (hover:none),(min-width:1024px) and (pointer:coarse){
  .hd .hd-pc{height:auto;min-height:64px;padding-top:6px;padding-bottom:6px}
 }
-
-/* naire-1.css */
-
-.wlist .wst,.wlist .wrow .wdel,.wtop .wno{display:none}
-.wlist .wrow{cursor:default}
-.wlbl{font-weight:700;font-size:13px;margin-right:4px}
-.orow{transition:background-color .35s ease,box-shadow .35s ease}
-.orow>button{transition:background-color .35s ease}
-.orow:hover>button,.orow:focus-within>button{background:var(--teal-l)}
-.orow:focus-within{box-shadow:inset 4px 0 0 var(--teal)}
-.orow .ob{transition:background-color .35s ease}
-.orow:focus-within .ob{background:#f3fbfa}
-input,select,textarea{transition:border-color .3s ease,box-shadow .3s ease,background-color .3s ease}
-input:focus,select:focus,textarea:focus{outline:none;border-color:var(--teal)!important;box-shadow:0 0 0 3px rgba(47,169,163,.22);background-color:#f3fbfa}
-.biko{transition:background-color .35s ease,box-shadow .35s ease}
-.biko:focus-within{background:#f3fbfa;box-shadow:0 0 0 3px rgba(47,169,163,.18)}
-.biko{margin-top:12px;background:#fff;border:2px solid var(--teal);border-radius:12px;padding:10px 12px}
-.biko label{display:block;font-weight:900;font-size:14px;color:var(--teal-d)}
-.biko p{font-size:14px;color:var(--ink);line-height:1.7;margin:4px 0 8px}
-.biko textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit;font-size:13.5px;background:#fff;color:var(--ink);resize:vertical}
 
 /* features.css */
 /* v16：既存の大分類・配色を引き継ぐ特集とダミーカート */
