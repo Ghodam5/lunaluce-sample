@@ -1,52 +1,11 @@
 <main class="td" id="td-top" data-hero="mosaic">
 <!-- v84 新トップ案（林さんのInkscapeデザイン「20261209 LunaLuce renew Brown Ver01.1」）。今のトップ（top.html）は変えない。写真の型は右下「Tweaks」でモザイク／アーチを切り替える。 -->
 
-<!-- 1 一番上の写真：モザイク型（林さんの見本 2026-12-09：写真を敷き詰め、中央にすりガラスの文字パネルとThank youシール） -->
-<section class="td-hero td-hero-mosaic" aria-label="ゲストの数だけ、名前入りのありがとうを。">
- <nav class="td-pill" aria-label="さがす">
-  <button type="button" class="td-pill-find" data-open-menu><span aria-hidden="true">≡</span>さがす</button>
-  <a class="td-pill-logo" href="top-design.html">Luna Luce<small>ルナルーチェ</small></a>
-  <a href="#td-find">シーン</a><a href="#td-rank">ランキング</a><a href="#td-find" data-td-go="budget">予算</a><a href="feature-list.html">特集</a><a href="company.html">工房</a>
-  <form class="td-pill-search" action="category.html" role="search"><input type="hidden" name="g" value="all"><input type="search" name="q" placeholder="さがす" aria-label="商品をさがす"></form>
-  <a class="td-pill-cart" href="sample-cart.html">Cart<b>0</b></a>
- </nav>
- <div class="td-mosaic" aria-hidden="true">
-  <figure class="m1"><img src="images/main-flavor.jpg" alt="" width="1487" height="565"></figure>
-  <figure class="m2"><img src="images/kashi-xmas.jpg" alt="" width="700" height="700"></figure>
-  <figure class="m3"><img src="images/2024agq-d5.jpg" alt="" width="700" height="700"></figure>
-  <figure class="m4"><img src="images/hf61801.jpg" alt="" width="650" height="650"></figure>
-  <figure class="m5"><img src="images/wb-c165n_c165b.jpg" alt="" width="650" height="650"></figure>
-  <figure class="m6"><img src="images/1819.jpg" alt="" width="520" height="520"></figure>
-  <figure class="m7"><img src="images/ecoflavor-104-101.jpg" alt="" width="700" height="700"></figure>
-  <figure class="m8"><img src="images/hf61802.jpg" alt="" width="650" height="650"></figure>
-  <figure class="m9"><img src="images/pb-awairotea.jpg" alt="" width="700" height="700"></figure>
- </div>
- <div class="td-mosaic-copy">
-  <p class="td-mosaic-kicker">10個からお名入れOK</p>
-  <h1 class="td-mosaic-title">ゲストの数だけ、<br>名前入りの<br>ありがとうを。</h1>
-  <span class="td-seal td-seal-m" aria-hidden="true"><i>Thank you</i><b>♥</b></span>
-  <a class="td-mosaic-go" href="#td-find">ギフトをさがす <span aria-hidden="true">↓</span></a>
- </div>
-</section>
-
-<!-- 1 一番上の写真：アーチ型（Genspark案） -->
-<section class="td-hero td-hero-arch" aria-label="ゲストの数だけ、名前入りのありがとうを。">
- <p class="td-foryou" aria-hidden="true">for you</p>
- <h1 class="td-vert"><span>ゲストの数だけ、</span><span>名前入りのありがとうを。</span></h1>
- <div class="td-arch-wrap">
-  <div class="td-arch"><img src="images/main-flavor.jpg" alt="名入れの水引を掛けたFLAVOR シフォンケーキ" width="1487" height="565"></div>
-  <span class="td-seal" aria-hidden="true"><i>Thank you</i><b>♥</b></span>
- </div>
- <div class="td-arch-copy">
-  <p class="td-en">Name printing in Ichinomiya</p>
-  <p class="td-lead">結婚式・発表会・部活の記念品に。<br>10個から、カートでお名前を入れるだけ。</p>
-  <a class="td-btn" href="#td-find">ギフトをさがす <span aria-hidden="true">↓</span></a>
- </div>
- <p class="td-scroll" aria-hidden="true"><span></span>SCROLL</p>
-</section>
+<!-- 1 一番上の写真（モザイク型・アーチ型）。写真・文言は site-src/top-design.json（OMSのサイトビルダー「新トップの一番上」）から tools/top-design.cjs が作る。ここは直接直さない -->
+<!--td-hero-->
 
 <!-- 2 4つの約束 -->
-<section class="td-trust td-reveal" aria-label="ルナルーチェの4つの約束">
+<section class="td-trust td-reveal" data-td-sec="trust" aria-label="ルナルーチェの4つの約束">
  <a href="shipping.html"><small>Free Shipping<i>01</i></small><b>送料無料</b><span>20,000円以上</span><span>カートで残り金額を表示</span></a>
  <a href="option.html"><small>Name Printing<i>02</i></small><b>お名入れ</b><span>10個から</span><span>カートで入力・確認</span></a>
  <a href="company.html"><small>Our Studio<i>03</i></small><b>自社工房</b><span>愛知県一宮市</span><span>名入れから発送まで</span></a>
@@ -54,7 +13,7 @@
 </section>
 
 <!-- 3 3つの方法で、さがす -->
-<section class="td-sec td-find td-reveal" id="td-find">
+<section class="td-sec td-find td-reveal" id="td-find" data-td-sec="find">
  <i class="td-moon a" aria-hidden="true"></i><i class="td-spark s1" aria-hidden="true">✦</i><i class="td-spark s2" aria-hidden="true">✦</i>
  <p class="td-kicker">How to find</p>
  <h2 class="td-h">3つの方法で、さがす。</h2>
@@ -91,20 +50,21 @@
   <a href="category.html?g=all&amp;p=0-10000"><b>〜10,000<small>円</small></b><span>記念日の贈り物</span></a>
   <a href="category.html?g=parents"><b>10,000<small>円〜</small></b><span>ご両親への贈呈品</span></a>
  </div>
+ <div class="td-words" data-td-sec="words"><p>よく検索されるワード</p><div class="chips"><a class="chip" href="category.html?g=food&amp;m=chiffon">シフォンケーキ</a><a class="chip" href="category.html?g=food&amp;m=chiffon">FLAVOR</a><a class="chip" href="category.html?g=food&amp;m=petit">プチギフト</a><a class="chip" href="category.html?g=goods&amp;m=disney">ディズニー</a><a class="chip" href="category.html?g=paper">招待状</a><a class="chip" href="category.html?g=parents&amp;m=doll">ウェイトドール</a><a class="chip" href="category.html?g=parents&amp;m=kosodate">子育て卒業証書</a><a class="chip" href="category.html?g=all&amp;n=1">名入れ</a></div></div>
 </section>
 
 <!-- 4 Special Selection（今のトップの特集カードをそのまま使う） -->
-<section class="td-sec td-special td-reveal">
+<section class="td-sec td-special td-reveal" data-td-sec="special">
  <p class="td-kicker">Special Selection</p>
  <h2 class="td-h td-h-sm">いま、おすすめの特集</h2>
  <div class="td-special-frame"><section class="hero"><div class="home-promos" aria-label="おすすめの贈り物"><button type="button" class="promo-side-arrow prev" data-promo-prev aria-label="前の特集">‹</button><button type="button" class="promo-side-arrow next" data-promo-next aria-label="次の特集">›</button><div class="home-promo-rail rail" tabindex="0" aria-label="左右に切り替える特集カード"><!--home-message-cards--><div class="home-promo-mount" hidden></div></div><span class="promo-count" data-promo-count aria-live="polite">特集</span></div></section></div>
 </section>
 
 <!-- 5 ありがとうの帯（流れる文字） -->
-<div class="td-marquee" aria-hidden="true"><div class="td-marquee-in"><span>感謝をこめて</span><span class="it">Grazie</span><span class="lt">Thank you</span><span>ありがとう</span><span class="it">Merci</span><span>感謝をこめて</span><span class="it">Grazie</span><span class="lt">Thank you</span><span>ありがとう</span><span class="it">Merci</span></div></div>
+<div class="td-marquee" aria-hidden="true" data-td-sec="marquee"><div class="td-marquee-in"><span>感謝をこめて</span><span class="it">Grazie</span><span class="lt">Thank you</span><span>ありがとう</span><span class="it">Merci</span><span>感謝をこめて</span><span class="it">Grazie</span><span class="lt">Thank you</span><span>ありがとう</span><span class="it">Merci</span></div></div>
 
 <!-- 6 結婚式の一日から、さがす（黒の段・横に流れる） -->
-<section class="td-day" aria-labelledby="td-day-h">
+<section class="td-day" aria-labelledby="td-day-h" data-td-sec="day">
  <div class="td-day-head td-reveal"><p class="td-kicker">A Wedding Day</p><h2 class="td-h" id="td-day-h">結婚式の一日から、さがす。</h2></div>
  <div class="td-day-body">
   <div class="td-day-rail" tabindex="0" aria-label="結婚式の時間ごとの贈り物（横に動きます）"><div class="td-day-track">
@@ -119,7 +79,7 @@
 </section>
 
 <!-- 7 結婚式のほかにも -->
-<section class="td-sec td-other td-reveal">
+<section class="td-sec td-other td-reveal" data-td-sec="other">
  <div class="td-other-in">
   <div class="td-other-head"><div><p class="td-kicker">Not only weddings</p><h2 class="td-h">結婚式のほかにも、<br>名入れのありがとうを。</h2></div><p class="td-sub">出産の内祝い、発表会や部活の記念品、会社のノベルティまで。10個から、ひとつずつお名前を入れてお届けします。</p></div>
   <div class="td-other-cards">
@@ -133,7 +93,7 @@
 </section>
 
 <!-- 8 Ranking（カテゴリ別の売れ筋。行にマウスを乗せると写真が浮かぶ） -->
-<section class="td-sec td-rank td-reveal" id="td-rank">
+<section class="td-sec td-rank td-reveal" id="td-rank" data-td-sec="rank">
  <i class="td-moon b" aria-hidden="true"></i>
  <div class="td-rank-head"><p class="td-rank-title" aria-hidden="true">Ranking</p><div><h2>カテゴリ別 売れ筋</h2><small>自社サイト・直近90日の売上順／毎日更新</small></div></div>
  <div class="td-rank-tabs" role="tablist" aria-label="売れ筋のカテゴリ"></div>
@@ -143,10 +103,11 @@
 </section>
 
 <!-- 9 今のトップにある商品の段（Inkscapeデザインには無いので付け足し） -->
-<section class="td-rows">
+<section class="td-rows" data-td-sec="rows">
  <div class="td-rows-head td-reveal"><p class="td-kicker">Collection</p><h2 class="td-h td-h-sm">カテゴリから、えらぶ。</h2></div>
- <div data-td-rank="シフォンケーキ">{{@ top/flavor}}</div>
+ <!-- td-rows:start（site-src/home-sections.json から tools/home-sections.cjs が作る。OMSのサイトビルダー「トップの商品の段」と同じ並び。ここは直接直さない） -->
  {{@ top/popular-petit}}
+ <div data-td-rank="シフォンケーキ">{{@ top/flavor}}</div>
  <div data-td-rank="ご両親への贈呈品">{{@ top/parents}}</div>
  <div data-td-rank="クッキー">{{@ top/cookie}}</div>
  <div data-td-rank="金平糖・キャンディ">{{@ top/candy}}</div>
@@ -154,10 +115,11 @@
  <div data-td-rank="和風プチギフト">{{@ top/japanese-gifts}}</div>
  <div data-td-rank="バームクーヘン・引き菓子">{{@ top/hikigashi}}</div>
  <div data-td-rank="ウェルカムボード">{{@ top/welcome-board}}</div>
+ <!-- td-rows:end -->
 </section>
 
 <!-- 10 Our Studio -->
-<section class="td-sec td-studio td-reveal">
+<section class="td-sec td-studio td-reveal" data-td-sec="studio">
  <div class="td-studio-in">
   <div class="td-studio-copy">
    <p class="td-kicker">Our Studio — 愛知県一宮市</p>
@@ -170,8 +132,8 @@
 </section>
 
 <!-- 11 ご利用ガイド・お知らせ・営業カレンダー（今のトップから引き継ぎ） -->
-<section id="home-guides" class="sec td-guides td-reveal"><div class="sh"><h2>ご利用ガイド・ご相談</h2><a href="shopping-guide.html">すべて見る ›</a></div><div class="banner-grid"><a class="support-banner" href="faq.html"><img src="images/guides/faq.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>よくあるご質問</h3><p>ご注文前の疑問に</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="wedding-guide.html"><img src="images/guides/wedding.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>結婚準備ガイド</h3><p>スケジュールと準備</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="telephone-order.html"><img src="images/guides/phone.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>電話でのご注文</h3><p>平日 10:00–17:00</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="fax-order.html"><img src="images/guides/fax.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>FAXでのご注文</h3><p>5種類の注文用紙</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="overseas-shipping.html"><img src="images/guides/world.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>海外発送のご案内</h3><p>送料と対象地域</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="bulk-order.html"><img src="images/guides/bulk.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>大口注文のご相談</h3><p>数量・納期のご相談</p></div><span class="banner-arrow" aria-hidden="true">›</span></a></div></section>
-<section class="sec td-news td-reveal"><div><div class="sh"><h2>お知らせ</h2></div><ul class="news"><li><time>2026-11-06</time><a href="article.html?id=entry-79">【お知らせ】シフォンケーキの年末年始配送に関しまして</a></li><li><time>2026-07-10</time><a href="article.html?id=entry-88">【お知らせ】夏季長期休業のお知らせ</a></li><li><time>2025-10-29</time><a href="article.html?id=entry-87">【お知らせ】年末年始長期休業のお知らせ</a></li></ul><p><a href="news.html">お知らせをすべて見る ›</a>　<a href="columns.html">ギフトの読みもの ›</a></p></div>
+<section id="home-guides" class="sec td-guides td-reveal" data-td-sec="guides"><div class="sh"><h2>ご利用ガイド・ご相談</h2><a href="shopping-guide.html">すべて見る ›</a></div><div class="banner-grid"><a class="support-banner" href="faq.html"><img src="images/guides/faq.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>よくあるご質問</h3><p>ご注文前の疑問に</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="wedding-guide.html"><img src="images/guides/wedding.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>結婚準備ガイド</h3><p>スケジュールと準備</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="telephone-order.html"><img src="images/guides/phone.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>電話でのご注文</h3><p>平日 10:00–17:00</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="fax-order.html"><img src="images/guides/fax.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>FAXでのご注文</h3><p>5種類の注文用紙</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="overseas-shipping.html"><img src="images/guides/world.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>海外発送のご案内</h3><p>送料と対象地域</p></div><span class="banner-arrow" aria-hidden="true">›</span></a><a class="support-banner" href="bulk-order.html"><img src="images/guides/bulk.svg" alt="" width="32" height="32"><div class="banner-copy"><h3>大口注文のご相談</h3><p>数量・納期のご相談</p></div><span class="banner-arrow" aria-hidden="true">›</span></a></div></section>
+<section class="sec td-news td-reveal" data-td-sec="news"><div><div class="sh"><h2>お知らせ</h2></div><ul class="news"><li><time>2026-11-06</time><a href="article.html?id=entry-79">【お知らせ】シフォンケーキの年末年始配送に関しまして</a></li><li><time>2026-07-10</time><a href="article.html?id=entry-88">【お知らせ】夏季長期休業のお知らせ</a></li><li><time>2025-10-29</time><a href="article.html?id=entry-87">【お知らせ】年末年始長期休業のお知らせ</a></li></ul><p><a href="news.html">お知らせをすべて見る ›</a>　<a href="columns.html">ギフトの読みもの ›</a></p></div>
 <div class="cal"><b>営業カレンダー 2026年11月</b><table><tr><th>日</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr><tr><td class="off">1</td><td class="">2</td><td class="off">3</td><td class="">4</td><td class="">5</td><td class="">6</td><td class="off">7</td></tr><tr><td class="off">8</td><td class="">9</td><td class="">10</td><td class="">11</td><td class="">12</td><td class="">13</td><td class="off">14</td></tr><tr><td class="off">15</td><td class="">16</td><td class="">17</td><td class="">18</td><td class="">19</td><td class="">20</td><td class="off">21</td></tr><tr><td class="off">22</td><td class="off">23</td><td class="">24</td><td class="">25</td><td class="">26</td><td class="">27</td><td class="off">28</td></tr><tr><td class="off">29</td><td class="">30</td></tr></table><div class="lg">■ 休業日 ※表示例。実際は管理画面のカレンダーから</div></div></section>
 <div class="page-share td-share" data-share-page="top"></div>
 
@@ -181,8 +143,9 @@
  <div class="td-tweaks-panel" id="td-tweaks-panel" hidden>
   <p class="ttl">見た目の切り替え（見比べ用）</p>
   <fieldset><legend>一番上の写真</legend><label><input type="radio" name="td-hero" value="mosaic"> モザイク</label><label><input type="radio" name="td-hero" value="arch"> アーチ</label></fieldset>
+  <fieldset><legend>トップの情報量</legend><label><input type="radio" name="td-layout" value="full"> 今のまま</label><label><input type="radio" name="td-layout" value="simple"> すっきり案</label></fieldset>
   <fieldset><legend>写真の動き</legend><label><input type="radio" name="td-motion" value="on"> 動かす</label><label><input type="radio" name="td-motion" value="off"> 止める</label></fieldset>
-  <p class="note">選んだ形はこのブラウザに保存されます。<br>URLの末尾に ?hero=arch でも開けます。</p>
+  <p class="note">はじめに出る形はOMSのサイトビルダー「新トップの一番上」で決めます。ここで選んだ形はこのブラウザだけに保存されます（?hero=arch・?layout=simple でも開けます）。</p>
  </div>
 </div>
 </main>

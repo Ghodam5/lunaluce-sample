@@ -3,7 +3,7 @@
 // 使い方: node tools/apply-oms-export.cjs 書き出し.json   → 結果をJSONで出す（入れたもの・まだ入れないもの・入れられなかったもの）
 // このあと node tools/build-site.cjs でページを作り直す。OMSの「反映」画面からはサーバーがこの2つを続けて動かし、プルリクエストにする。
 // 部品ごとに入れて確かめ、だめな部品は元に戻して他は続ける（1つの間違いで全部止めない）。
-// いま入れる部品: トップの商品の段（home-sections.json）・流れる文言（site-notices.json）・トップのカード（home-promos/）とその画像・商品ページの段組み・注意事項の定型文・営業日（site-settings.json の calendar.oms）・表示する文字（site-texts.json）・お店の案内・送料・税率（store-info.json・product-tax.json）。
+// いま入れる部品: トップの商品の段（home-sections.json）・流れる文言（site-notices.json）・トップのカード（home-promos/）とその画像・商品ページの段組み・注意事項の定型文・営業日（site-settings.json の calendar.oms）・表示する文字（site-texts.json）・お店の案内・送料・税率（store-info.json・product-tax.json）・新トップの一番上（top-design.json、v93）。
 // それ以外（お知らせ本文・商品・在庫・企画など）はサイト側の受け口ができたらここに足す。
 const fs = require('node:fs'), path = require('node:path');
 const root = path.resolve(__dirname, '..');
@@ -177,6 +177,18 @@ function storeInfo(draft, touch) {
   return [ip, tp];
 }
 
+// 新トップ案の一番上（OMSの「新トップの一番上」）。はじめに出す型・見比べボタン・写真と文言・すっきり案を丸ごと入れる。Ranking のタブの名前はサイト側のものを残す
+function topDesign(draft, touch) {
+  const p = path.join(root, 'site-src/top-design.json');
+  touch(p);
+  const cur = readJson(p), t = draft.topDesign;
+  const next = { schemaVersion: 1, note: cur.note, hero: t.hero || cur.hero, layout: t.layout || cur.layout, rankLabels: cur.rankLabels };
+  delete require.cache[require.resolve('./top-design.cjs')];
+  require('./top-design.cjs').check(next);
+  writeJson(p, next);
+  return [p];
+}
+
 const LATER = [
   ['news', 'お知らせ本文', d => (d.news || []).length],
   ['themes', '追加した色のテーマ', d => (d.themes || []).length],
@@ -202,6 +214,7 @@ function apply(draft) {
   if (draft.businessDays && Array.isArray(draft.businessDays.holidays)) part(report, 'businessDays', '営業日', t => businessDays(draft, t));
   if (Array.isArray(draft.texts) && draft.texts.length) part(report, 'texts', '表示する文字', t => texts(draft, t));
   if (draft.storeInfo || draft.productTax) part(report, 'storeInfo', 'お店の案内・送料・税率', t => storeInfo(draft, t));
+  if (draft.topDesign && typeof draft.topDesign === 'object') part(report, 'topDesign', '新トップの一番上', t => topDesign(draft, t));
   for (const [key, label, count] of LATER) { const n = count(draft); if (n) report.later.push({ part: key, label, count: n, reason: 'サイト側の受け口はこれから作ります' }); }
   return report;
 }

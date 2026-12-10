@@ -1,5 +1,5 @@
 /* v84 新トップ案（top-design.html だけで読む）。今のトップ（top.html）では読まない。
-   1 Tweaks：一番上の写真（モザイク／アーチ）と動きの有無を切り替える（このブラウザに保存、?hero=arch でも開ける）
+   1 Tweaks：一番上の写真（モザイク／アーチ）・情報量（今のまま／すっきり案）・動きの有無。はじめの形はOMS（top-design-data.js）
    2 3つの方法でさがす：タブ切り替え
    3 スクロールで段が現れる
    4 アーチ写真がマウスに合わせて少し動く・工房の写真がスクロールに合わせて動く
@@ -12,20 +12,41 @@ const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},s
 const reduce=window.matchMedia('(prefers-reduced-motion: reduce)');
 const fine=window.matchMedia('(hover:hover) and (pointer:fine)');
 
-/* 1 Tweaks */
+/* 1 Tweaks
+   はじめに出す型・情報量は OMS のサイトビルダー「新トップの一番上」で決める（top-design-data.js = window.TOP_DESIGN）。
+   右下の Tweaks（見比べ用）で選んだものは、このブラウザだけに保存する。OMSで「見比べボタンを出さない」にしたら、ブラウザの保存は使わない。 */
+const D=window.TOP_DESIGN||{type:'mosaic',visitorSwitch:true,layout:{mode:'full',simple:{hide:[],rowsMax:99}}};
 const q=new URLSearchParams(location.search);
-let hero=q.get('hero')||store.get('td-hero')||'mosaic';if(!['mosaic','arch'].includes(hero))hero='mosaic';
+const pick=(key,saved,list,def)=>{const v=q.get(key)||(D.visitorSwitch?store.get(saved):null)||def;return list.includes(v)?v:def;};
+let hero=pick('hero','td-hero',['mosaic','arch'],D.type);
+let layout=pick('layout','td-layout',['full','simple'],D.layout.mode);
 let motion=q.get('motion')||store.get('td-motion')||'on';if(!['on','off'].includes(motion))motion='on';
 const moving=()=>motion==='on'&&!reduce.matches;
-function apply(){root.dataset.hero=hero;root.classList.toggle('no-motion',motion==='off');
+// すっきり案：決めた段を隠し、商品の段は上から決めた数だけにする（消さずに隠すだけ。今のままに戻せる）
+function applyLayout(){const simple=layout==='simple',hide=new Set(simple?D.layout.simple.hide:[]);
+ root.classList.toggle('td-simple',simple);
+ root.querySelectorAll('[data-td-sec]').forEach(el=>{el.classList.toggle('td-off',hide.has(el.dataset.tdSec));});
+ const rows=root.querySelector('[data-td-sec="rows"]');
+ if(rows){let n=0;[...rows.children].forEach(el=>{if(!el.matches('.td-rows-head')&&!el.matches('.td-rows-more')){n++;el.classList.toggle('td-off',simple&&n>D.layout.simple.rowsMax);}});
+  let more=rows.querySelector('.td-rows-more');
+  if(simple&&n>D.layout.simple.rowsMax){if(!more){more=document.createElement('p');more.className='td-rows-more';more.innerHTML='<a href="category.html?g=all">ほかのカテゴリも見る <span aria-hidden="true">→</span></a>';rows.appendChild(more);}more.hidden=false;}
+  else if(more)more.hidden=true;}}
+function apply(){root.dataset.hero=hero;root.classList.toggle('no-motion',motion==='off');applyLayout();
  document.querySelectorAll('input[name="td-hero"]').forEach(i=>i.checked=i.value===hero);
+ document.querySelectorAll('input[name="td-layout"]').forEach(i=>i.checked=i.value===layout);
  document.querySelectorAll('input[name="td-motion"]').forEach(i=>i.checked=i.value===motion);}
 apply();
 const tw=document.querySelector('[data-td-tweaks]');
+if(tw&&!D.visitorSwitch&&!q.has('tweaks'))tw.hidden=true;
 if(tw){const btn=tw.querySelector('.td-tweaks-btn'),panel=tw.querySelector('.td-tweaks-panel');
  btn.addEventListener('click',()=>{const open=panel.hidden;panel.hidden=!open;btn.setAttribute('aria-expanded',String(open));});
  document.addEventListener('click',e=>{if(!panel.hidden&&!tw.contains(e.target)){panel.hidden=true;btn.setAttribute('aria-expanded','false');}});
- tw.addEventListener('change',e=>{const t=e.target;if(t.name==='td-hero'){hero=t.value;store.set('td-hero',hero);}if(t.name==='td-motion'){motion=t.value;store.set('td-motion',motion);}apply();});}
+ tw.addEventListener('change',e=>{const t=e.target;if(t.name==='td-hero'){hero=t.value;store.set('td-hero',hero);}if(t.name==='td-layout'){layout=t.value;store.set('td-layout',layout);}if(t.name==='td-motion'){motion=t.value;store.set('td-motion',motion);}apply();});}
+
+/* 1b 一番上の写真：商品を選んだ枠は、いまの商品データ（Welcartにつながっていれば、その価格・在庫を重ねたあと）の写真を使う。
+   商品が見つからない・写真が無いときは、ページに書いてある写真（OMSで選んだ代わりの画像）のまま */
+if(window.ShopCatalog)root.querySelectorAll('img[data-td-product]').forEach(im=>{const p=ShopCatalog.get(im.dataset.tdProduct);
+ if(p&&p.image&&p.active!==false&&im.getAttribute('src')!==p.image){im.src=p.image;if(im.alt)im.alt=p.title||im.alt;}});
 
 /* 2 3つの方法 */
 const tabs=[...root.querySelectorAll('[data-td-tab]')];

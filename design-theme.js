@@ -50,6 +50,17 @@ const pillCnt=pill.querySelector('.td-pill-cart b'),hdCnt=document.querySelector
 if(pillCnt&&hdCnt){const sync=()=>{pillCnt.textContent=hdCnt.textContent.trim()||'0';};sync();new MutationObserver(sync).observe(hdCnt,{childList:true,characterData:true,subtree:true});}
 const hdEl=document.querySelector('header.hd');
 if(hdEl){let fr=0;const st=()=>{fr=0;hdEl.classList.toggle('td-hd-scrolled',scrollY>8);};st();addEventListener('scroll',()=>{if(!fr)fr=requestAnimationFrame(st);},{passive:true});}
+// v93 横から出るメニュー（さがす）のアイコンと矢印の位置をそろえる（茶色のページだけ。共通のメニューの部品は変えない）
+//  1) 行の終わりの「›」を、カテゴリの「＋」と同じ右端へ　2) アイコンの無い「すべて見る」を、となりの行の文字の位置にそろえる
+//  3) アイコンの無い「名入れ」の検索ワードに、メニュー内の「お名入れについて」と同じアイコンを付ける
+function tidyDrawer(){const d=document.querySelector('.drawer');if(!d||d.dataset.tdTidy)return;
+ if(!d.querySelector('.cico'))return; // アイコン（catico.js）がまだのときは、あとでもう一度
+ d.dataset.tdTidy='1';
+ d.querySelectorAll('a').forEach(a=>{const t=a.lastChild;if(t&&t.nodeType===3&&/\s*›\s*$/.test(t.nodeValue)){t.nodeValue=t.nodeValue.replace(/\s*›\s*$/,'');const s=document.createElement('span');s.className='td-arr';s.setAttribute('aria-hidden','true');s.textContent='›';a.appendChild(s);a.classList.add('td-has-arr');}});
+ d.querySelectorAll('.acc ul').forEach(ul=>{if(!ul.querySelector('a.has-cico'))return;ul.querySelectorAll('a:not(.has-cico)').forEach(a=>{const k=document.createElement('span');k.className='cico td-ico-space';k.setAttribute('aria-hidden','true');a.prepend(k);a.classList.add('has-cico','td-noico');});});
+ const pen=d.querySelector('.cico[data-icon="personalize"]');
+ d.querySelectorAll('.chip:not(.has-cico)').forEach(c=>{if(pen&&/名入れ/.test(c.textContent)){const k=pen.cloneNode(true);c.prepend(k);c.classList.add('has-cico');}});}
+tidyDrawer();if(!document.querySelector('.drawer[data-td-tidy]')){addEventListener('load',tidyDrawer);document.addEventListener('click',e=>{if(e.target.closest('[data-open-menu]'))tidyDrawer();},true);}
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',main);else main();
 })();

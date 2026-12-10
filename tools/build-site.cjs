@@ -6,7 +6,7 @@ const args=new Set(process.argv.slice(2));
 const styleFiles=require('./styles.cjs').build(args.has('--check'));
 const pageContract=require('./page-contract.cjs'),contract=pageContract.load(root);
 require('./components.cjs').check();
-require('./notice-templates.cjs').build(args.has('--check'));require('./product-layout.cjs').build(args.has('--check'));require('./site-texts.cjs').build(args.has('--check'));require('./store-info.cjs').build(args.has('--check'));
+require('./notice-templates.cjs').build(args.has('--check'));require('./product-layout.cjs').build(args.has('--check'));require('./site-texts.cjs').build(args.has('--check'));require('./store-info.cjs').build(args.has('--check'));require('./top-design.cjs').build(args.has('--check'));
 require('./products.cjs').build(args.has('--check'));
 require('./home-sections.cjs').build(args.has('--check'));
 require('./site-content.cjs').build(args.has('--check'));
@@ -51,6 +51,8 @@ let stale=[];for(const [file,settings] of Object.entries(pages)){
  let out=render(source,{stripAttributes:'',...settings,version});
  // トップのメッセージのカード（site-src/home-promos の kind: message）は最初からページに書く（見出しを検索に読ませるため）
  if(out.includes('<!--home-message-cards-->'))out=out.replace('<!--home-message-cards-->',()=>require('./home-message.cjs').html(require('./promos.cjs').load()));
+ // 新トップ案の一番上の写真（site-src/top-design.json、OMSの「新トップの一番上」）も最初からページに書く
+ if(out.includes('<!--td-hero-->'))out=out.replace('<!--td-hero-->',()=>require('./top-design.cjs').heroHtml());
  out=bundleCss(out);
  pageContract.checkRendered(file,out,contract,root);
  const dest=path.join(root,file);
