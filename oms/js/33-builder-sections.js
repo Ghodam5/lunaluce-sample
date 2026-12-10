@@ -78,7 +78,8 @@
           html += '<label class="fld wide"><span>商品をさがして足す</span><input type="search" data-secq value="' + escapeHtml(q) + '" placeholder="商品名・商品コード"></label>' +
             (hits.length ? '<div class="sec-hits">' + hits.map(function (p) { return '<button type="button" data-b="sec-pick" data-id="' + escapeHtml(p.id) + '">' + (p.image ? '<img src="' + escapeHtml(builderImg(p.image)) + '" alt="">' : '') + '<span>' + escapeHtml(p.title) + '</span></button>'; }).join('') + '</div>' : q ? '<p class="muted">見つかりません</p>' : '');
         }
-        html += '<p class="sec-count">いま並ぶ商品: ' + ids.length + '件' + (s.exclude && s.exclude.length ? '（外した商品 ' + s.exclude.length + '件 <button type="button" data-b="sec-unexclude">外した商品を全部戻す</button>）' : '') + '</p>' +
+        const over = s.src === 'pick' ? (s.ids || []).filter(function (id) { return builderProduct(id); }).length - ids.length : 0;
+        html += '<p class="sec-count">いま並ぶ商品: ' + ids.length + '件' + (over > 0 ? '（ほかに選んだ ' + over + '件は、並べる数を超えるので出ません。数を増やすと出ます）' : '') + (s.exclude && s.exclude.length ? '（外した商品 ' + s.exclude.length + '件 <button type="button" data-b="sec-unexclude">外した商品を全部戻す</button>）' : '') + '</p>' +
           '<ol class="sec-prods">' + ids.map(function (id, i) {
             const p = builderProduct(id);
             return '<li>' + (p.image ? '<img src="' + escapeHtml(builderImg(p.image)) + '" alt="">' : '<span class="noimg"></span>') + '<span>' + escapeHtml(p.title) + '</span>' +
@@ -199,8 +200,15 @@
       if (!s) return true;
       if (name === 'sec-pick') { s.ids = (s.ids || []).concat([el.dataset.id]).slice(0, SECTION_MAX); builderChanged(true); return true; }
       if (name === 'sec-prod-move') {
-        const ids = builderSectionIds(s);
-        if (s.src === 'pick') { s.ids = ids; builderMove(s.ids, Number(el.dataset.i), Number(el.dataset.dir)); builderChanged(true); }
+        // 選んだ商品は「並べる数」を超えた分も消さずに持っておく（並べ替えは見えている分の中だけ）
+        if (s.src === 'pick') {
+          const all = (s.ids || []).filter(function (id) { return builderProduct(id); });
+          const shown = builderSectionIds(s).length, i = Number(el.dataset.i), j = i + Number(el.dataset.dir);
+          if (j < 0 || j >= shown) return true;
+          s.ids = all;
+          builderMove(s.ids, i, Number(el.dataset.dir));
+          builderChanged(true);
+        }
         return true;
       }
       if (name === 'sec-prod-remove') {
