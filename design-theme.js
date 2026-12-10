@@ -4,6 +4,8 @@
    3) ヘッダーは一番上では透明、スクロールしたら薄い茶色を敷く */
 (()=>{'use strict';
 function main(){
+/* v95 ヘッダーのキャンペーンの入口は「5円でご縁」だけでなく、LINE・SNSのクーポンや季節のキャンペーンも入るので、まとめた言葉にする（茶色のページだけ）。言葉はOMS「新トップの一番上」→ top-design.json hero.campaignLabel → build-site が data-td-label に書く */
+document.querySelectorAll('.cp-fav').forEach(a=>{const w=a.getAttribute('data-td-label')||'開催中のキャンペーン';a.querySelectorAll('.lf,.ls').forEach(el=>{const t=el.firstChild;if(t&&t.nodeType===3)t.nodeValue=w;});});
 const MAP={'top.html':'top-design.html','category.html':'category-design.html','item.html':'item-design.html'};
 const RE=/^(top|category|item)\.html(?=$|[?#])/;
 const SKIP=/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|oms\/)/i;
@@ -65,4 +67,20 @@ function tidyDrawer(){const d=document.querySelector('.drawer');if(!d||d.dataset
 tidyDrawer();if(!document.querySelector('.drawer[data-td-tidy]')){addEventListener('load',tidyDrawer);document.addEventListener('click',e=>{if(e.target.closest('[data-open-menu]'))tidyDrawer();},true);}
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',main);else main();
+})();
+/* v95 名入れができる商品の帯：リンクにマウスを合わせると、その商品の代表の写真をカーソルの横に出す（茶色のページだけ・マウスのある画面だけ。「一覧へ」は帯の商品の写真を並べる） */
+(()=>{
+if(!window.matchMedia||!matchMedia('(hover:hover) and (pointer:fine)').matches)return;
+const SEL='.sample-trial-links a';
+const idOf=a=>{const m=(a.getAttribute('href')||'').match(/[?&]id=([^&#]+)/);return m?decodeURIComponent(m[1]):'';};
+const imgOf=id=>{const C=window.ShopCatalog,p=C&&id&&C.get(id);return p&&p.image?p.image:'';};
+const imgsOf=a=>{const one=imgOf(idOf(a));if(one)return[one];const box=a.closest('.sample-trial-links');return box?[...box.querySelectorAll('a')].filter(x=>x!==a).map(x=>imgOf(idOf(x))).filter(Boolean).slice(0,3):[];};
+let tip=null,cur=null;
+const make=()=>{if(tip)return tip;const s=document.createElement('style');s.textContent='.td-trial-tip{position:fixed;left:0;top:0;z-index:9999;pointer-events:none;display:flex;gap:6px;padding:6px;background:#fff;border:1px solid rgba(145,118,71,.35);border-radius:12px;box-shadow:0 10px 28px rgba(60,40,20,.22);opacity:0;transform:translateY(4px);transition:opacity .15s,transform .15s}.td-trial-tip.on{opacity:1;transform:none}.td-trial-tip img{display:block;width:200px;height:200px;object-fit:cover;border-radius:8px;background:#f3ece2}.td-trial-tip.many img{width:120px;height:120px}';document.head.appendChild(s);tip=document.createElement('div');tip.className='td-trial-tip';tip.setAttribute('aria-hidden','true');document.body.appendChild(tip);return tip;};
+const place=e=>{if(!tip)return;const r=tip.getBoundingClientRect(),g=18;let x=e.clientX+g,y=e.clientY+g;if(x+r.width>innerWidth-8)x=e.clientX-g-r.width;if(y+r.height>innerHeight-8)y=e.clientY-g-r.height;tip.style.left=Math.max(8,x)+'px';tip.style.top=Math.max(8,y)+'px';};
+const hide=()=>{cur=null;if(tip)tip.classList.remove('on');};
+document.addEventListener('mouseover',e=>{const a=e.target.closest&&e.target.closest(SEL);if(!a||a===cur||!document.body.classList.contains('td-theme'))return;const list=imgsOf(a);if(!list.length){hide();return;}cur=a;const t=make();t.classList.toggle('many',list.length>1);t.innerHTML=list.map(u=>'<img alt="" src="'+u.replace(/"/g,'&quot;')+'">').join('');place(e);t.classList.add('on');});
+document.addEventListener('mousemove',e=>{if(cur)place(e);});
+document.addEventListener('mouseout',e=>{if(cur&&!(e.relatedTarget&&cur.contains(e.relatedTarget))&&e.target.closest&&e.target.closest(SEL)===cur)hide();});
+addEventListener('scroll',hide,{passive:true});
 })();

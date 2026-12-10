@@ -118,3 +118,24 @@ test('Hostingerのときだけ Welcart・OMS のデータを読み、GitHub Page
   }
   for (const f of ['top.html', 'category.html', 'item.html']) a.ok(!fs.readFileSync(path.join(root, f), 'utf8').includes('shop-connect'), '今のページには入れない: ' + f);
 });
+
+test('ヘッダーのキャンペーンの入口の言葉（hero.campaignLabel）は1〜20文字、全ページに data-td-label で入る', () => {
+  const td = require('../tools/top-design.cjs');
+  const d = JSON.parse(fs.readFileSync(path.join(root, 'site-src/top-design.json'), 'utf8'));
+  const ok = v => { const x = JSON.parse(JSON.stringify(d)); x.hero.campaignLabel = v; td.check(x); };
+  ok('開催中のキャンペーン'); ok('LINEクーポン'); ok("$' $` $$");
+  for (const bad of ['', '   ', 'あ'.repeat(21), '<b>', 'A&B', 3]) a.throws(() => ok(bad));
+  const x = JSON.parse(JSON.stringify(d)); delete x.hero.campaignLabel; td.check(x);
+  const label = td.campaignLabel();
+  for (const f of ['top.html', 'top-design.html', 'campaign.html', 'item-design.html']) {
+    const h = fs.readFileSync(path.join(root, f), 'utf8');
+    if (h.includes('class="cp-fav"')) a.ok(h.includes('<a class="cp-fav" href="campaign.html" data-td-label="' + label + '">'), f);
+  }
+});
+
+test("キャンペーンの入口の言葉に $' などがあってもページが壊れない", () => {
+  const td = require('../tools/top-design.cjs');
+  const page = '<header><a class="cp-fav" href="campaign.html">x</a></header><main>本文</main></html>';
+  const out = td.withCampaignLabel(page, "5$'円$`$$");
+  a.equal(out, '<header><a class="cp-fav" href="campaign.html" data-td-label="5$\'円$`$$">x</a></header><main>本文</main></html>');
+});

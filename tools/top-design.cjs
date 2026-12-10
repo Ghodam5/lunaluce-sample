@@ -52,6 +52,7 @@ function check(d) {
   if (!TYPES.includes(h.type)) throw Error('はじめに出す型は mosaic か arch: ' + h.type);
   if (typeof h.visitorSwitch !== 'boolean') throw Error('見比べボタン（Tweaks）を出すかは真偽値');
   if (h.sampleGuide !== undefined && typeof h.sampleGuide !== 'boolean') throw Error('説明と見比べのページへのリンクを出すかは真偽値');
+  if (h.campaignLabel !== undefined && (typeof h.campaignLabel !== 'string' || !h.campaignLabel.trim() || h.campaignLabel.length > 20 || /[<>"&]/.test(h.campaignLabel))) throw Error('ヘッダーのキャンペーンの入口の言葉は1〜20文字（< > " & は使えません）');
   const m = h.mosaic, a = h.arch;
   if (!m || !a) throw Error('モザイク型とアーチ型の両方の設定が要ります');
   text(m.label, 40, 'モザイク型の読み上げ用の題');
@@ -80,6 +81,11 @@ function check(d) {
 function load() { return check(JSON.parse(read(SRC))); }
 // v94 全ページ上の黒い帯の「説明と見比べ」リンクを出すか（OMSの「新トップの一番上」。書いていなければ出す）
 function sampleGuide() { return load().hero.sampleGuide !== false; }
+// v95 茶色のページのヘッダーのキャンペーンの入口の言葉（OMS「新トップの一番上」）。緑のページは変えない
+const CAMPAIGN_LABEL = '開催中のキャンペーン';
+// ページの入口のリンクに言葉を書く（関数で渡す＝言葉の $' などを置きかえの記号として読ませない）
+function withCampaignLabel(html, label = campaignLabel()) { const tag = '<a class="cp-fav" href="campaign.html" data-td-label="' + label + '">'; return html.replace(/<a class="cp-fav" href="campaign\.html">/g, () => tag); }
+function campaignLabel() { const v = load().hero.campaignLabel; return typeof v === 'string' && v.trim() ? v.trim() : CAMPAIGN_LABEL; }
 
 // 写真1枚 → 実際に出す画像（商品があれば商品の写真、なければ代わりの画像）
 function resolve(ph) {
@@ -155,5 +161,5 @@ function build(isCheck = false) {
   if (cur !== out) { if (isCheck) throw Error('top-design-data.js の生成漏れ（node tools/build-site.cjs）'); fs.writeFileSync(OUT, out); }
   return d.hero.type;
 }
-module.exports = { load, check, heroHtml, build, resolve, plain, SECTIONS, sampleGuide };
+module.exports = { load, check, heroHtml, build, resolve, plain, SECTIONS, sampleGuide, campaignLabel, CAMPAIGN_LABEL, withCampaignLabel };
 if (require.main === module) { try { console.log('新トップの一番上: ' + build(process.argv.includes('--check'))); } catch (e) { console.error(e.message); process.exitCode = 1; } }
