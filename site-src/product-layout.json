@@ -24,7 +24,7 @@
     },
     {
       "id": "source",
-      "label": "本店の商品情報へのリンク"
+      "label": "（表示しない）本店の商品情報へのリンク"
     },
     {
       "id": "recommend",
@@ -45,7 +45,6 @@
     "spec",
     "notes",
     "note:cancel-if-late",
-    "source",
     "recommend"
   ],
   "below": [
