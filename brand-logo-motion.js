@@ -73,7 +73,7 @@ function frame(ctx,t){
   var S=ctx.canvas.width/300,Y0=(300-300*ctx.canvas.height/ctx.canvas.width)/2;Y0g=Y0;Sg=S;ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#ffffff';ctx.fillRect(0,0,ctx.canvas.width,ctx.canvas.height);ctx.setTransform(S,0,0,S,0,-Y0*S);
   if(!ready)return;
   // 1 ロゴの真ん中のひし形が鼓動する（ひし形⇄ハート、だんだん大きく）→ ハートになりきらずに爆発
-  if(t<T.hit1+.05){ctx.drawImage(logo,0,0);
+  if(t<T.hit1+.05){
     // 鼓動ごとにハートが大きくなる。4回目はロゴより大きくなって、耐えきれずに弾ける
     var B=[T.pulse,T.pulse+.75,T.pulse+1.45,T.pulse+2.1],PK=[2,3.6,6.2,PEAK],m=0,sz=1,shx=0,shy=0;
     B.forEach(function(b0,i){if(t<b0)return;if(i<3){var p=prog(t,b0,b0+.62);if(p<1){var u=Math.sin(p*Math.PI);u=p<.35?eo(p/.35):Math.sin(p*Math.PI);m=u;sz=lerp(1,PK[i],u);}}
@@ -82,7 +82,9 @@ function frame(ctx,t){
     for(var i=0;i<=90;i++){var th=i/90*Math.PI*2,h=heartXY(th,.36,0,0),ang=Math.atan2(h.y,h.x),dd=5/(Math.abs(Math.cos(ang))+Math.abs(Math.sin(ang)));
       ctx.lineTo(lerp(Math.cos(ang)*dd,h.x,m),lerp(Math.sin(ang)*dd,h.y+1.5,m));}
     ctx.closePath();ctx.fillStyle='rgb(226,'+Math.round(lerp(181,87,m))+','+Math.round(lerp(166,122,m))+')';
-    if(m>.05){ctx.shadowColor='rgba(226,87,122,'+(.5*m)+')';ctx.shadowBlur=6*m;}ctx.globalAlpha=lerp(1,.9,clamp((sz-3)/15,0,1));ctx.fill();ctx.restore();ctx.globalAlpha=1;}
+    if(m>.05){ctx.shadowColor='rgba(226,87,122,'+(.5*m)+')';ctx.shadowBlur=6*m;}ctx.globalAlpha=lerp(1,.9,clamp((sz-3)/15,0,1));ctx.fill();ctx.restore();ctx.globalAlpha=1;
+    // v106 ハートが大きくなっても、ロゴの文字はハートの手前に描く（文字が隠れない）
+    ctx.drawImage(logo,0,0);}
   // 2 当たってバーンと散る → ふわーっと戻ってハート
   if(t>=T.hit1&&t<T.solid+.4){
     var fl=1-prog(t,T.hit1,T.hit1+.4);if(fl>0){ctx.globalAlpha=fl*.9;var gr=ctx.createRadialGradient(150,150,0,150,150,110);gr.addColorStop(0,'rgba(255,214,226,1)');gr.addColorStop(1,'rgba(255,214,226,0)');ctx.fillStyle=gr;ctx.fillRect(0,0,300,300);ctx.globalAlpha=1;}

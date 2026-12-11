@@ -1,9 +1,10 @@
 /* v84 新トップ案（top-design.html だけで読む）。今のトップ（top.html）では読まない。
-   1 Tweaks：一番上の写真（モザイク／アーチ）・情報量（今のまま／すっきり案）・動きの有無。はじめの形はOMS（top-design-data.js）
+   1 一番上の写真・情報量（今のまま／すっきり案）・動きの有無。決め方はOMS（top-design-data.js）。見比べ用のTweaksボタンはv106でページから外した（?layout=simple などで開く形は残す）
    2 3つの方法でさがす：タブ切り替え
    3 スクロールで段が現れる
    4 アーチ写真がマウスに合わせて少し動く・工房の写真がスクロールに合わせて動く
    5 結婚式の一日：ゆっくり横に流れる（マウスを乗せる・触ると止まる、ドラッグ・ホイールで動かせる）
+   5b お客様の声：表計算シートのような行が下から上へ自動で流れる（データが空なら欄ごと出ない）
    6 Ranking：カテゴリのタブ、行にマウスを乗せると写真が浮かんでついてくる */
 (()=>{'use strict';
 const root=document.getElementById('td-top');if(!root)return;
@@ -12,7 +13,7 @@ const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},s
 const reduce=window.matchMedia('(prefers-reduced-motion: reduce)');
 const fine=window.matchMedia('(hover:hover) and (pointer:fine)');
 
-/* 1 Tweaks
+/* 1 はじめの形
    はじめに出す型・情報量は OMS のサイトビルダー「新トップの一番上」で決める（top-design-data.js = window.TOP_DESIGN）。
    右下の Tweaks（見比べ用）で選んだものは、このブラウザだけに保存する。OMSで「見比べボタンを出さない」にしたら、ブラウザの保存は使わない。 */
 const D=window.TOP_DESIGN||{type:'mosaic',visitorSwitch:true,layout:{mode:'full',simple:{hide:[],rowsMax:99}}};
@@ -38,13 +39,6 @@ function apply(){root.dataset.hero=hero;root.classList.toggle('no-motion',motion
 apply();
 // 期間つきの段は placement-visibility.js があとから出す・隠す（hidden を付け外し）ので、そのたびに数え直す
 {const rows=root.querySelector('[data-td-sec="rows"]');if(rows&&'MutationObserver' in window)new MutationObserver(()=>applyLayout()).observe(rows,{attributes:true,attributeFilter:['hidden'],subtree:true});}
-const tw=document.querySelector('[data-td-tweaks]');
-if(tw&&!D.visitorSwitch&&!q.has('tweaks'))tw.hidden=true;
-if(tw){const btn=tw.querySelector('.td-tweaks-btn'),panel=tw.querySelector('.td-tweaks-panel');
- btn.addEventListener('click',()=>{const open=panel.hidden;panel.hidden=!open;btn.setAttribute('aria-expanded',String(open));});
- document.addEventListener('click',e=>{if(!panel.hidden&&!tw.contains(e.target)){panel.hidden=true;btn.setAttribute('aria-expanded','false');}});
- tw.addEventListener('change',e=>{const t=e.target;if(t.name==='td-hero'){hero=t.value;store.set('td-hero',hero);}if(t.name==='td-layout'){layout=t.value;store.set('td-layout',layout);}if(t.name==='td-motion'){motion=t.value;store.set('td-motion',motion);}apply();});}
-
 /* 1b 一番上の写真：商品を選んだ枠は、いまの商品データ（Welcartにつながっていれば、その価格・在庫を重ねたあと）の写真を使う。
    商品が見つからない・写真が無いときは、ページに書いてある写真（OMSで選んだ代わりの画像）のまま */
 if(window.ShopCatalog)root.querySelectorAll('img[data-td-product]').forEach(im=>{const id=im.dataset.tdProduct,p=ShopCatalog.get(id),fb=im.dataset.tdFallback;
@@ -111,10 +105,17 @@ if(studio){let ticking=false;const par=()=>{ticking=false;if(!moving())return st
 /* 5 結婚式の一日：ゆっくり横に流れる */
 const rail=root.querySelector('.td-day-rail');
 if(rail){const track=rail.querySelector('.td-day-track');
- // 端まで流れたら最初に戻れるよう、同じカードを後ろにもう1組つなげる（読み上げ・タブ移動はしない）
- [...track.children].forEach(c=>{const d=c.cloneNode(true);d.setAttribute('aria-hidden','true');d.tabIndex=-1;d.querySelectorAll('img').forEach(i=>i.loading='lazy');track.appendChild(d);});
+ // 端まで流れたら最初に戻れるよう、同じカードを後ろにつなげる（読み上げ・タブ移動はしない）。
+ // 画面が広いときも止まらないよう、「画面の幅＋1周ぶん」になるまで何組でもつなげる（v106）
+ const orig=[...track.children];let loop=0,wid=0;
+ function fill(){track.querySelectorAll('[data-clone]').forEach(n=>n.remove());
+  const add=()=>orig.forEach(c=>{const d=c.cloneNode(true);d.dataset.clone='1';d.setAttribute('aria-hidden','true');d.tabIndex=-1;d.querySelectorAll('img').forEach(i=>i.loading='lazy');track.appendChild(d);});
+  add();const first=track.querySelector('[data-clone]');loop=first.offsetLeft-orig[0].offsetLeft;wid=rail.clientWidth;
+  for(let n=0;n<8&&track.scrollWidth<wid+loop*1.2;n++)add();}
+ fill();
  let hold=false,down=false,moved=false,sx=0,sl=0,last=0,acc=0;
- const half=()=>track.scrollWidth/2;
+ const half=()=>loop||track.scrollWidth/2;
+ addEventListener('resize',()=>{clearTimeout(fill._t);fill._t=setTimeout(()=>{if(rail.clientWidth!==wid)fill();},200);});
  function step(t){const dt=last?Math.min(t-last,60):16;last=t;
   if(moving()&&!hold&&!down&&rail.scrollWidth>rail.clientWidth+4){acc+=dt*.03;const n=Math.floor(acc);if(n){acc-=n;rail.scrollLeft+=n;}}
   if(rail.scrollLeft>=half())rail.scrollLeft-=half();requestAnimationFrame(step);}
@@ -132,6 +133,50 @@ if(rail){const track=rail.querySelector('.td-day-track');
  rail.addEventListener('click',e=>{if(moved){e.preventDefault();e.stopPropagation();}},true);
  // 縦のホイールはページのスクロールに使う（ここでは横に変えない）。横のホイール・トラックパッドはそのまま横に動く
 }
+
+/* 5b お客様の声：表計算シートのような行（1人2行：アカウント名・星・買った商品／コメント）。下から上へ自動で流れる（触れる・キーボードで選ぶと止まる）。
+   星の数（1〜5）・商品の種類で絞り込み、並べ替えもできる。データは body.html の JSON（td-voices-data）。空なら欄ごと出さない */
+{const sec=root.querySelector('[data-td-sec="voices"]'),box=sec&&sec.querySelector('.td-voices-track'),jd=sec&&sec.querySelector('#td-voices-data');
+ let all=[];try{all=JSON.parse(jd.textContent);}catch(e){}
+ all=Array.isArray(all)?all.filter(v=>v&&typeof v.text==='string'&&v.text.trim()):[];
+ if(sec&&box&&all.length){
+  const rail=sec.querySelector('.td-voices-rail'),fbox=sec.querySelector('.td-voices-filter'),note=sec.querySelector('.td-voices-note');
+  const rt=v=>Math.max(0,Math.min(5,Math.round(+v.rating||0)));
+  const stars=n=>n?'<span class="st" role="img" aria-label="5点中'+n+'点">'+'★'.repeat(n)+'<i>'+'★'.repeat(5-n)+'</i></span>':'<span class="st"></span>';
+  const row=v=>'<div class="td-vrow" role="row"><b class="who">'+esc(v.who||'お客様')+(v.sample?'<em>表示サンプル</em>':'')+'</b>'+stars(rt(v))+'<span class="it">'+esc(v.item||'')+'</span><p class="tx">'+esc(v.text)+'</p></div>';
+  const cats=[...new Set(all.map(v=>v.cat).filter(Boolean))];
+  const hasStar=all.some(v=>rt(v));
+  const st={star:0,cat:'',sort:'data'};
+  if(note)note.hidden=!all.some(v=>v.sample);
+  function filtered(){let l=all.filter(v=>(!st.star||rt(v)===st.star)&&(!st.cat||v.cat===st.cat));
+   if(st.sort==='high')l=l.slice().sort((a,b)=>rt(b)-rt(a));else if(st.sort==='low')l=l.slice().sort((a,b)=>rt(a)-rt(b));return l;}
+  function ui(){const cnt=n=>all.filter(v=>(!st.cat||v.cat===st.cat)&&rt(v)===n).length;
+   const chip=(k,val,label,on,extra)=>'<button type="button" class="td-vchip'+(on?' on':'')+'" data-k="'+k+'" data-v="'+esc(val)+'" aria-pressed="'+on+'">'+label+(extra||'')+'</button>';
+   let h='';
+   if(hasStar)h+='<div class="g"><span class="l">星の数</span>'+chip('star','0','すべて',!st.star)+[5,4,3,2,1].map(n=>chip('star',String(n),'★'+n,st.star===n,'<small>'+cnt(n)+'</small>')).join('')+'</div>';
+   if(cats.length>1)h+='<div class="g"><span class="l">商品の種類</span>'+chip('cat','','すべて',!st.cat)+cats.map(c=>chip('cat',c,esc(c),st.cat===c)).join('')+'</div>';
+   h+='<div class="g"><label class="l" for="td-vsort">並べ方</label><select id="td-vsort"><option value="data"'+(st.sort==='data'?' selected':'')+'>おすすめ順</option><option value="high"'+(st.sort==='high'?' selected':'')+'>星の高い順</option><option value="low"'+(st.sort==='low'?' selected':'')+'>星の低い順</option></select></div>';
+   fbox.innerHTML=h;}
+  function build(){const list=filtered(),html=list.map(row).join('');
+   box.classList.remove('still');rail.classList.remove('is-still');box.style.animation='none';box.style.transform='';
+   if(!list.length){box.innerHTML='<p class="td-vempty">この条件のお客様の声はまだありません。</p>';box.classList.add('still');rail.classList.add('is-still');return;}
+   box.innerHTML=html;const one=box.scrollHeight||1;
+   // 窓（5行ぶん）に収まるときは流さずに止めて見せる。収まらないときは、同じ内容を2組つなげて切れ目なく流す
+   if(one<=rail.clientHeight+2){box.classList.add('still');rail.classList.add('is-still');return;}
+   const reps=Math.max(1,Math.ceil((rail.clientHeight*1.1)/one));
+   box.innerHTML=html.repeat(reps*2);
+   box.querySelectorAll('.td-vrow').forEach((r,i)=>{if(i>=list.length)r.setAttribute('aria-hidden','true');});
+   box.style.setProperty('--dur',Math.max(24,Math.round(one*reps/18))+'s');box.style.animation='';}
+  fbox.addEventListener('click',e=>{const b=e.target.closest('.td-vchip');if(!b)return;const k=b.dataset.k,v=b.dataset.v;
+   if(k==='star')st.star=+v||0;else st.cat=v;ui();build();});
+  fbox.addEventListener('change',e=>{if(e.target.id==='td-vsort'){st.sort=e.target.value;build();}});
+  sec.hidden=false;ui();build();
+  const stop=()=>box.classList.add('hold'),go=()=>box.classList.remove('hold');
+  rail.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')stop();});rail.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')go();});
+  rail.addEventListener('touchstart',()=>{stop();clearTimeout(rail._t);},{passive:true});
+  rail.addEventListener('touchend',()=>{clearTimeout(rail._t);rail._t=setTimeout(go,2500);},{passive:true});
+  rail.addEventListener('focusin',stop);rail.addEventListener('focusout',go);
+ }}
 
 /* 6 Ranking */
 const C=window.ShopCatalog,rk=root.querySelector('#td-rank');

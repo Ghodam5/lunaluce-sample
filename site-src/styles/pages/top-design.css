@@ -74,10 +74,10 @@
 .td-trust span{font-size:11.5px;color:var(--td-sub);line-height:1.7}
 
 /* ---- 飾り：月と星 ---- */
-.td-moon{position:absolute;width:150px;height:150px;border-radius:50%;box-shadow:-14px 10px 0 -1px #e3d6bd;opacity:.8;pointer-events:none;animation:td-float 9s ease-in-out infinite}
+.td-moon{--s:150;position:absolute;width:calc(var(--s)*1px);height:calc(var(--s)*1px);border-radius:50%;box-shadow:calc(var(--s)*-.0933px) calc(var(--s)*.0667px) 0 calc(var(--s)*-.0067px) #d6c293;opacity:.85;pointer-events:none;z-index:-1;animation:td-float 9s ease-in-out infinite}
 .td-moon.a{right:4%;top:20px;transform:rotate(-20deg)}
-.td-moon.b{left:-20px;top:-30px;width:110px;height:110px}
-.td-spark{position:absolute;color:#d8c39a;font-style:normal;pointer-events:none;animation:td-twinkle 3.6s ease-in-out infinite}
+.td-sec,.td-voices{isolation:isolate}
+.td-spark{position:absolute;z-index:-1;color:#cfb77f;font-style:normal;pointer-events:none;animation:td-twinkle 3.6s ease-in-out infinite}
 .td-spark.s1{left:6%;top:70px;font-size:20px}.td-spark.s2{left:9%;top:110px;font-size:12px;animation-delay:1.2s}
 
 /* ---- 3 3つの方法 ---- */
@@ -226,27 +226,87 @@
 .td-studio-ph img{width:100%;height:100%;object-fit:cover;transform:translateY(var(--par,0px)) scale(1.12);transition:transform .1s linear}
 .td-studio-ph figcaption{position:absolute;left:16px;right:16px;bottom:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff;font-family:var(--td-latin);font-style:italic;font-size:13px;text-shadow:0 1px 6px rgba(0,0,0,.4)}
 
+/* ---- 10b お客様の声（表計算シートのような行。1人2行。下から上へ自動で流れる） ---- */
+.td-voices{position:relative;padding:56px 20px 44px;overflow:hidden}
+.td-voices[hidden]{display:none}
+.td-voices-head{max-width:1180px;margin:0 auto 22px;text-align:center}
+.td-voices-head .td-sub{margin-top:6px}
+.td-voices-sheet{max-width:980px;margin:0 auto;background:#fffdf9;border:1px solid #d9ccb2;border-radius:10px;box-shadow:0 10px 26px rgba(80,60,30,.08);overflow:hidden}
+.td-voices-filter{display:flex;flex-wrap:wrap;gap:8px 22px;padding:12px 16px;background:#fbf6ea;border-bottom:1px solid #d9ccb2}
+.td-voices-filter .g{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.td-voices-filter .l{font-size:11.5px;letter-spacing:.1em;color:#7a6a50;margin-right:2px}
+.td-vchip{border:1px solid #d9ccb2;background:#fff;border-radius:999px;padding:5px 12px;font-size:12px;color:var(--td-sub);cursor:pointer;font-family:inherit;display:inline-flex;gap:5px;align-items:baseline;transition:background .2s,color .2s}
+.td-vchip small{font-size:10px;color:#a99d86}
+.td-vchip:hover{background:#faf3e3}
+.td-vchip.on{background:var(--td-dark);border-color:var(--td-dark);color:#fff}
+.td-vchip.on small{color:#d8cdb6}
+.td-voices-filter select#td-vsort{border:1px solid #d9ccb2;background:#fff;border-radius:8px;padding:5px 8px;font-size:12px;width:auto;min-height:0;height:auto;color:var(--td-ink);font-family:inherit}
+.td-vchip:focus-visible,.td-voices-filter select:focus-visible{outline:2px solid var(--td-gold);outline-offset:2px}
+.td-voices-cols,.td-vrow{display:grid;grid-template-columns:190px 110px 1fr;column-gap:14px;padding-left:16px;padding-right:16px}
+.td-voices-cols{background:#efe5d0;border-bottom:1px solid #d9ccb2;font-size:11.5px;letter-spacing:.14em;color:#7a6a50;padding-top:8px;padding-bottom:8px}
+.td-voices-rail{height:calc(5*84px);overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent,#000 10%,#000 90%,transparent);mask-image:linear-gradient(180deg,transparent,#000 10%,#000 90%,transparent)}
+.td-voices-track{animation:td-voices-up var(--dur,60s) linear infinite}
+.td-voices-track.hold{animation-play-state:paused}
+.td-voices-track.still{animation:none!important}
+.td-voices-rail.is-still{height:auto;-webkit-mask-image:none;mask-image:none}
+.td-vempty{margin:0;padding:34px 16px;text-align:center;font-size:13px;color:var(--td-sub)}
+@keyframes td-voices-up{to{transform:translateY(-50%)}}
+.td-vrow{height:84px;align-content:center;row-gap:3px;border-bottom:1px solid #eadfc9;font-size:13px}
+.td-vrow:nth-child(even){background:#faf5ea}
+.td-vrow .who{font-family:var(--td-mincho);font-weight:500;letter-spacing:.04em;color:var(--td-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:8px;min-width:0}
+.td-vrow .who em{flex:none;font-style:normal;font-family:var(--td-sans,inherit);font-size:9.5px;letter-spacing:.04em;color:#fff;background:#b9a684;border-radius:999px;padding:0 7px}
+.td-vrow .st{color:#c9a565;letter-spacing:.1em;font-size:13px;white-space:nowrap}
+.td-vrow .st i{font-style:normal;color:#e6dccb}
+.td-vrow .it{color:var(--td-sub);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.td-vrow .tx{grid-column:1/-1;margin:0;font-size:12.5px;line-height:1.55;color:var(--td-ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.td-voices-note{text-align:center;font-size:11px;color:#9a8f82;margin:10px 20px 0}
+@media (max-width:640px){
+ .td-voices{padding:44px 12px 36px}
+ .td-voices-cols{display:none}
+ .td-voices-filter{padding:8px 10px;gap:6px}
+ .td-voices-filter .g{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none;padding:2px 2px 3px;gap:5px}
+ .td-voices-filter .g::-webkit-scrollbar{display:none}
+ .td-voices-filter .l{flex:none;font-size:10.5px;letter-spacing:.04em}
+ .td-vchip{flex:none;padding:3px 9px;font-size:11px;line-height:1.5;min-height:0}
+ .td-vchip small{font-size:9.5px}
+ .td-voices-filter select#td-vsort{padding:2px 6px;height:28px;font-size:16px;transform-origin:left center}
+ .td-vrow{grid-template-columns:auto minmax(0,1fr) auto;column-gap:8px;padding-left:12px;padding-right:12px;height:98px;row-gap:1px}
+ .td-vrow .who{grid-column:1/3}
+ .td-vrow .st{grid-column:3}
+ .td-vrow .it{grid-column:1/-1;grid-row:2;font-size:11px;color:var(--td-gold-d)}
+ .td-vrow .tx{grid-column:1/-1;grid-row:3;font-size:12px}
+ .td-voices-rail{height:calc(4.5*98px)}
+ .td-voices-rail.is-still{height:auto}
+}
+@media (prefers-reduced-motion:reduce){.td-voices-track{animation:none}.td-voices-rail{overflow-y:auto;-webkit-mask-image:none;mask-image:none}}
+.td.no-motion .td-voices-track{animation:none}
+
 /* ---- 11 ガイド・お知らせ ---- */
 .td-guides,.td-news{max-width:1180px;margin:0 auto;padding-left:20px;padding-right:20px}
 .td-guides .sh h2,.td-news .sh h2{font-family:var(--td-mincho);font-weight:500;letter-spacing:.12em}
-.td-news{display:grid;grid-template-columns:1fr 300px;gap:24px;align-items:start}
+.td-news{position:relative;display:block}
+.td-news .sh{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;margin-bottom:12px}
+.td-news .sh a.td-all{font-size:15px;font-weight:700;letter-spacing:.06em;color:var(--td-gold-d);padding-bottom:3px;border-bottom:2px solid #c9a565;white-space:nowrap;transition:color .2s,border-color .2s}
+.td-news .sh a.td-all span{display:inline-block;transition:transform .3s}
+.td-news .sh a.td-all:hover{color:var(--td-ink);border-color:var(--td-gold-d)}
+.td-news .sh a.td-all:hover span{transform:translateX(4px)}
+.td-guides{position:relative}
+/* 営業カレンダーはフッターの1つだけ。フッターのものはスマホ幅でしか出ないので、このページではPC幅でも出す */
+.td-page .ft .sp-only{display:block!important}
+@media (min-width:1024px){.td-page .ft .sp-only .cal{max-width:420px}}
+#home-guides .support-banner:last-child{grid-column:auto}
+#home-guides .support-banner.feature{grid-column:1/-1;min-height:96px;background:linear-gradient(100deg,#fbf4e4,#f3e7cd);border-color:#d9c29a;padding-left:20px}
+#home-guides .support-banner.feature:hover{background:linear-gradient(100deg,#fdf7ea,#f6ebd3);border-color:var(--td-gold);box-shadow:0 0 0 1px var(--td-gold)}
+#home-guides .support-banner.feature img{width:40px;height:40px}
+#home-guides .support-banner.feature h3{font-family:var(--td-mincho);font-size:18px;letter-spacing:.12em;color:var(--td-ink)}
+#home-guides .support-banner.feature p{color:#7a6a50;font-size:12.5px}
+#home-guides .support-banner.feature .banner-arrow{color:var(--td-gold-d)}
 .td-share{max-width:1180px;margin:10px auto 30px;padding:0 20px}
 
 /* ---- スクロールで現れる ---- */
 .td-reveal{opacity:0;transform:translateY(28px);transition:opacity .9s cubic-bezier(.2,.7,.2,1),transform .9s cubic-bezier(.2,.7,.2,1)}
 .td-reveal.in{opacity:1;transform:none}
 
-/* ---- Tweaks ---- */
-.td-tweaks{position:fixed;right:14px;bottom:calc(var(--tabh,0px) + 14px);z-index:70;font-size:12.5px}
-.td-tweaks-btn{background:var(--td-dark);color:#fff;border:0;border-radius:999px;padding:10px 18px;font-family:var(--td-latin);font-size:15px;letter-spacing:.06em;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.25)}
-.td-tweaks-panel{position:absolute;right:0;bottom:calc(100% + 10px);width:250px;background:#fffdf8;border:1px solid var(--td-line);border-radius:14px;padding:14px 16px;box-shadow:0 18px 40px rgba(0,0,0,.18)}
-.td-tweaks-panel .ttl{font-weight:700;margin:0 0 8px}
-.td-tweaks-panel fieldset{border:0;margin:0 0 10px;padding:0;display:flex;flex-wrap:wrap;gap:6px}
-.td-tweaks-panel legend{font-size:11.5px;color:var(--td-sub);margin-bottom:4px;width:100%}
-.td-tweaks-panel label{flex:1;display:flex;align-items:center;justify-content:center;gap:4px;border:1px solid var(--td-line);border-radius:999px;padding:7px 8px;cursor:pointer;background:#fff}
-.td-tweaks-panel label:has(input:checked){background:var(--td-gold);border-color:var(--td-gold);color:#fff}
-.td-tweaks-panel input{accent-color:var(--td-gold);margin:0}
-.td-tweaks-panel .note{font-size:10.5px;color:#9a8f82;margin:4px 0 0;line-height:1.6}
 
 /* ---- 動き ---- */
 @keyframes td-in{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
@@ -278,7 +338,7 @@
  .td-other-head{grid-template-columns:1fr;gap:10px}
  .td-other-cards{grid-template-columns:repeat(3,1fr)}
  .td-studio-in{grid-template-columns:1fr 1fr;gap:24px}
- .td-news{grid-template-columns:1fr}
+
  .td-pill{display:none}
  .td-mosaic{grid-template-rows:repeat(4,clamp(110px,19vw,170px))}
  .td-mosaic-copy{left:22%;top:38%;width:56%}
@@ -345,7 +405,6 @@
  .td-studio-in{grid-template-columns:1fr;padding:30px 18px}
  .td-studio-ph{max-width:340px;margin:0 auto}
  .td-stats dt{font-size:22px}
- .td-tweaks-btn{padding:8px 14px;font-size:13px}
  .td-h{letter-spacing:.08em}
  .td-rows .row-h h2,.td-rows .sh h2{letter-spacing:.04em}
 }
