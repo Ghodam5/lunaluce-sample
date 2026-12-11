@@ -1,9 +1,10 @@
 /* v84 新トップ案（top-design.html だけで読む）。今のトップ（top.html）では読まない。
-   1 Tweaks：一番上の写真（モザイク／アーチ）・情報量（今のまま／すっきり案）・動きの有無。はじめの形はOMS（top-design-data.js）
+   1 一番上の写真・情報量（今のまま／すっきり案）・動きの有無。決め方はOMS（top-design-data.js）。見比べ用のTweaksボタンはv106でページから外した（?layout=simple などで開く形は残す）
    2 3つの方法でさがす：タブ切り替え
    3 スクロールで段が現れる
    4 アーチ写真がマウスに合わせて少し動く・工房の写真がスクロールに合わせて動く
    5 結婚式の一日：ゆっくり横に流れる（マウスを乗せる・触ると止まる、ドラッグ・ホイールで動かせる）
+   5b お客様の声：横に自動で流れる（データが空なら欄ごと出ない）
    6 Ranking：カテゴリのタブ、行にマウスを乗せると写真が浮かんでついてくる */
 (()=>{'use strict';
 const root=document.getElementById('td-top');if(!root)return;
@@ -12,7 +13,7 @@ const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},s
 const reduce=window.matchMedia('(prefers-reduced-motion: reduce)');
 const fine=window.matchMedia('(hover:hover) and (pointer:fine)');
 
-/* 1 Tweaks
+/* 1 はじめの形
    はじめに出す型・情報量は OMS のサイトビルダー「新トップの一番上」で決める（top-design-data.js = window.TOP_DESIGN）。
    右下の Tweaks（見比べ用）で選んだものは、このブラウザだけに保存する。OMSで「見比べボタンを出さない」にしたら、ブラウザの保存は使わない。 */
 const D=window.TOP_DESIGN||{type:'mosaic',visitorSwitch:true,layout:{mode:'full',simple:{hide:[],rowsMax:99}}};
@@ -38,13 +39,6 @@ function apply(){root.dataset.hero=hero;root.classList.toggle('no-motion',motion
 apply();
 // 期間つきの段は placement-visibility.js があとから出す・隠す（hidden を付け外し）ので、そのたびに数え直す
 {const rows=root.querySelector('[data-td-sec="rows"]');if(rows&&'MutationObserver' in window)new MutationObserver(()=>applyLayout()).observe(rows,{attributes:true,attributeFilter:['hidden'],subtree:true});}
-const tw=document.querySelector('[data-td-tweaks]');
-if(tw&&!D.visitorSwitch&&!q.has('tweaks'))tw.hidden=true;
-if(tw){const btn=tw.querySelector('.td-tweaks-btn'),panel=tw.querySelector('.td-tweaks-panel');
- btn.addEventListener('click',()=>{const open=panel.hidden;panel.hidden=!open;btn.setAttribute('aria-expanded',String(open));});
- document.addEventListener('click',e=>{if(!panel.hidden&&!tw.contains(e.target)){panel.hidden=true;btn.setAttribute('aria-expanded','false');}});
- tw.addEventListener('change',e=>{const t=e.target;if(t.name==='td-hero'){hero=t.value;store.set('td-hero',hero);}if(t.name==='td-layout'){layout=t.value;store.set('td-layout',layout);}if(t.name==='td-motion'){motion=t.value;store.set('td-motion',motion);}apply();});}
-
 /* 1b 一番上の写真：商品を選んだ枠は、いまの商品データ（Welcartにつながっていれば、その価格・在庫を重ねたあと）の写真を使う。
    商品が見つからない・写真が無いときは、ページに書いてある写真（OMSで選んだ代わりの画像）のまま */
 if(window.ShopCatalog)root.querySelectorAll('img[data-td-product]').forEach(im=>{const id=im.dataset.tdProduct,p=ShopCatalog.get(id),fb=im.dataset.tdFallback;
@@ -111,10 +105,17 @@ if(studio){let ticking=false;const par=()=>{ticking=false;if(!moving())return st
 /* 5 結婚式の一日：ゆっくり横に流れる */
 const rail=root.querySelector('.td-day-rail');
 if(rail){const track=rail.querySelector('.td-day-track');
- // 端まで流れたら最初に戻れるよう、同じカードを後ろにもう1組つなげる（読み上げ・タブ移動はしない）
- [...track.children].forEach(c=>{const d=c.cloneNode(true);d.setAttribute('aria-hidden','true');d.tabIndex=-1;d.querySelectorAll('img').forEach(i=>i.loading='lazy');track.appendChild(d);});
+ // 端まで流れたら最初に戻れるよう、同じカードを後ろにつなげる（読み上げ・タブ移動はしない）。
+ // 画面が広いときも止まらないよう、「画面の幅＋1周ぶん」になるまで何組でもつなげる（v106）
+ const orig=[...track.children];let loop=0,wid=0;
+ function fill(){track.querySelectorAll('[data-clone]').forEach(n=>n.remove());
+  const add=()=>orig.forEach(c=>{const d=c.cloneNode(true);d.dataset.clone='1';d.setAttribute('aria-hidden','true');d.tabIndex=-1;d.querySelectorAll('img').forEach(i=>i.loading='lazy');track.appendChild(d);});
+  add();const first=track.querySelector('[data-clone]');loop=first.offsetLeft-orig[0].offsetLeft;wid=rail.clientWidth;
+  for(let n=0;n<8&&track.scrollWidth<wid+loop*1.2;n++)add();}
+ fill();
  let hold=false,down=false,moved=false,sx=0,sl=0,last=0,acc=0;
- const half=()=>track.scrollWidth/2;
+ const half=()=>loop||track.scrollWidth/2;
+ addEventListener('resize',()=>{clearTimeout(fill._t);fill._t=setTimeout(()=>{if(rail.clientWidth!==wid)fill();},200);});
  function step(t){const dt=last?Math.min(t-last,60):16;last=t;
   if(moving()&&!hold&&!down&&rail.scrollWidth>rail.clientWidth+4){acc+=dt*.03;const n=Math.floor(acc);if(n){acc-=n;rail.scrollLeft+=n;}}
   if(rail.scrollLeft>=half())rail.scrollLeft-=half();requestAnimationFrame(step);}
@@ -132,6 +133,31 @@ if(rail){const track=rail.querySelector('.td-day-track');
  rail.addEventListener('click',e=>{if(moved){e.preventDefault();e.stopPropagation();}},true);
  // 縦のホイールはページのスクロールに使う（ここでは横に変えない）。横のホイール・トラックパッドはそのまま横に動く
 }
+
+/* 5b お客様の声：横に自動で流れる（触れる・キーボードで選ぶと止まる）。データは body.html の JSON（td-voices-data）。空なら欄ごと出さない */
+{const sec=root.querySelector('[data-td-sec="voices"]'),box=sec&&sec.querySelector('.td-voices-track'),jd=sec&&sec.querySelector('#td-voices-data');
+ let list=[];try{list=JSON.parse(jd.textContent);}catch(e){}
+ list=Array.isArray(list)?list.filter(v=>v&&typeof v.text==='string'&&v.text.trim()):[];
+ if(sec&&box&&list.length){
+  const stars=n=>{n=Math.max(0,Math.min(5,Math.round(+n||0)));return n?'<span class="st" role="img" aria-label="5点中'+n+'点">'+'★'.repeat(n)+'<i>'+'★'.repeat(5-n)+'</i></span>':'';};
+  const card=v=>'<figure class="td-voice"><blockquote>'+esc(v.text)+'</blockquote><figcaption>'+stars(v.rating)+'<b>'+esc(v.who||'お客様')+'</b>'+(v.scene?'<small>'+esc(v.scene)+'</small>':'')+(v.sample?'<em>表示サンプル</em>':'')+'</figcaption></figure>';
+  const html=list.map(card).join('');
+  const note=sec.querySelector('.td-voices-note');if(note)note.hidden=!list.some(v=>v.sample);
+  const rail=sec.querySelector('.td-voices-rail');
+  function build(){ // 1組が画面の幅より長くなるまで繰り返し、それを2組つなげる（-50%動かすと切れ目なく続く）
+   box.innerHTML=html;const one=box.scrollWidth;const reps=Math.max(1,Math.ceil((rail.clientWidth*1.1)/Math.max(one,1)));
+   box.innerHTML=html.repeat(reps);const half=box.scrollWidth;box.innerHTML=html.repeat(reps*2);
+   box.querySelectorAll('figure').forEach((f,i)=>{if(i>=list.length)f.setAttribute('aria-hidden','true');});
+   box.style.setProperty('--dur',Math.max(30,Math.round(half/38))+'s');}
+  sec.hidden=false;build();
+  let w=rail.clientWidth;addEventListener('resize',()=>{clearTimeout(build._t);build._t=setTimeout(()=>{if(rail.clientWidth!==w){w=rail.clientWidth;build();}},200);});
+  // 触れている間・選んでいる間は止める（スマホは触れて2.5秒たつと再開）
+  const stop=()=>box.classList.add('hold'),go=()=>box.classList.remove('hold');
+  rail.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')stop();});rail.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')go();});
+  rail.addEventListener('touchstart',()=>{stop();clearTimeout(rail._t);},{passive:true});
+  rail.addEventListener('touchend',()=>{clearTimeout(rail._t);rail._t=setTimeout(go,2500);},{passive:true});
+  rail.addEventListener('focusin',stop);rail.addEventListener('focusout',go);
+ }}
 
 /* 6 Ranking */
 const C=window.ShopCatalog,rk=root.querySelector('#td-rank');
