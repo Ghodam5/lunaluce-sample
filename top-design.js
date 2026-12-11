@@ -134,22 +134,43 @@ if(rail){const track=rail.querySelector('.td-day-track');
  // 縦のホイールはページのスクロールに使う（ここでは横に変えない）。横のホイール・トラックパッドはそのまま横に動く
 }
 
-/* 5b お客様の声：表計算シートのような行（1人2行：アカウント名・星・買った商品／コメント）。下から上へ自動で流れる（触れる・キーボードで選ぶと止まる）。データは body.html の JSON（td-voices-data）。空なら欄ごと出さない */
+/* 5b お客様の声：表計算シートのような行（1人2行：アカウント名・星・買った商品／コメント）。下から上へ自動で流れる（触れる・キーボードで選ぶと止まる）。
+   星の数（1〜5）・商品の種類で絞り込み、並べ替えもできる。データは body.html の JSON（td-voices-data）。空なら欄ごと出さない */
 {const sec=root.querySelector('[data-td-sec="voices"]'),box=sec&&sec.querySelector('.td-voices-track'),jd=sec&&sec.querySelector('#td-voices-data');
- let list=[];try{list=JSON.parse(jd.textContent);}catch(e){}
- list=Array.isArray(list)?list.filter(v=>v&&typeof v.text==='string'&&v.text.trim()):[];
- if(sec&&box&&list.length){
-  const stars=n=>{n=Math.max(0,Math.min(5,Math.round(+n||0)));return n?'<span class="st" role="img" aria-label="5点中'+n+'点">'+'★'.repeat(n)+'<i>'+'★'.repeat(5-n)+'</i></span>':'<span class="st"></span>';};
-  const row=v=>'<div class="td-vrow" role="row"><b class="who">'+esc(v.who||'お客様')+(v.sample?'<em>表示サンプル</em>':'')+'</b>'+stars(v.rating)+'<span class="it">'+esc(v.item||'')+'</span><p class="tx">'+esc(v.text)+'</p></div>';
-  const html=list.map(row).join('');
-  const note=sec.querySelector('.td-voices-note');if(note)note.hidden=!list.some(v=>v.sample);
-  const rail=sec.querySelector('.td-voices-rail');
-  // 窓（5行ぶん）より行が少ないときは、同じ内容を繰り返してから、それを2組つなげる（-50%動かすと切れ目なく続く）
-  box.innerHTML=html;const one=box.scrollHeight||1;const reps=Math.max(1,Math.ceil((rail.clientHeight*1.1)/one));
-  box.innerHTML=html.repeat(reps*2);
-  box.querySelectorAll('.td-vrow').forEach((r,i)=>{if(i>=list.length)r.setAttribute('aria-hidden','true');});
-  box.style.setProperty('--dur',Math.max(24,Math.round(one*reps/18))+'s');
-  sec.hidden=false;
+ let all=[];try{all=JSON.parse(jd.textContent);}catch(e){}
+ all=Array.isArray(all)?all.filter(v=>v&&typeof v.text==='string'&&v.text.trim()):[];
+ if(sec&&box&&all.length){
+  const rail=sec.querySelector('.td-voices-rail'),fbox=sec.querySelector('.td-voices-filter'),note=sec.querySelector('.td-voices-note');
+  const rt=v=>Math.max(0,Math.min(5,Math.round(+v.rating||0)));
+  const stars=n=>n?'<span class="st" role="img" aria-label="5点中'+n+'点">'+'★'.repeat(n)+'<i>'+'★'.repeat(5-n)+'</i></span>':'<span class="st"></span>';
+  const row=v=>'<div class="td-vrow" role="row"><b class="who">'+esc(v.who||'お客様')+(v.sample?'<em>表示サンプル</em>':'')+'</b>'+stars(rt(v))+'<span class="it">'+esc(v.item||'')+'</span><p class="tx">'+esc(v.text)+'</p></div>';
+  const cats=[...new Set(all.map(v=>v.cat).filter(Boolean))];
+  const hasStar=all.some(v=>rt(v));
+  const st={star:0,cat:'',sort:'data'};
+  if(note)note.hidden=!all.some(v=>v.sample);
+  function filtered(){let l=all.filter(v=>(!st.star||rt(v)===st.star)&&(!st.cat||v.cat===st.cat));
+   if(st.sort==='high')l=l.slice().sort((a,b)=>rt(b)-rt(a));else if(st.sort==='low')l=l.slice().sort((a,b)=>rt(a)-rt(b));return l;}
+  function ui(){const cnt=n=>all.filter(v=>(!st.cat||v.cat===st.cat)&&rt(v)===n).length;
+   const chip=(k,val,label,on,extra)=>'<button type="button" class="td-vchip'+(on?' on':'')+'" data-k="'+k+'" data-v="'+esc(val)+'" aria-pressed="'+on+'">'+label+(extra||'')+'</button>';
+   let h='';
+   if(hasStar)h+='<div class="g"><span class="l">星の数</span>'+chip('star','0','すべて',!st.star)+[5,4,3,2,1].map(n=>chip('star',String(n),'★'+n,st.star===n,'<small>'+cnt(n)+'</small>')).join('')+'</div>';
+   if(cats.length>1)h+='<div class="g"><span class="l">商品の種類</span>'+chip('cat','','すべて',!st.cat)+cats.map(c=>chip('cat',c,esc(c),st.cat===c)).join('')+'</div>';
+   h+='<div class="g"><label class="l" for="td-vsort">並べ方</label><select id="td-vsort"><option value="data"'+(st.sort==='data'?' selected':'')+'>おすすめ順</option><option value="high"'+(st.sort==='high'?' selected':'')+'>星の高い順</option><option value="low"'+(st.sort==='low'?' selected':'')+'>星の低い順</option></select></div>';
+   fbox.innerHTML=h;}
+  function build(){const list=filtered(),html=list.map(row).join('');
+   box.classList.remove('still');rail.classList.remove('is-still');box.style.animation='none';box.style.transform='';
+   if(!list.length){box.innerHTML='<p class="td-vempty">この条件のお客様の声はまだありません。</p>';box.classList.add('still');rail.classList.add('is-still');return;}
+   box.innerHTML=html;const one=box.scrollHeight||1;
+   // 窓（5行ぶん）に収まるときは流さずに止めて見せる。収まらないときは、同じ内容を2組つなげて切れ目なく流す
+   if(one<=rail.clientHeight+2){box.classList.add('still');rail.classList.add('is-still');return;}
+   const reps=Math.max(1,Math.ceil((rail.clientHeight*1.1)/one));
+   box.innerHTML=html.repeat(reps*2);
+   box.querySelectorAll('.td-vrow').forEach((r,i)=>{if(i>=list.length)r.setAttribute('aria-hidden','true');});
+   box.style.setProperty('--dur',Math.max(24,Math.round(one*reps/18))+'s');box.style.animation='';}
+  fbox.addEventListener('click',e=>{const b=e.target.closest('.td-vchip');if(!b)return;const k=b.dataset.k,v=b.dataset.v;
+   if(k==='star')st.star=+v||0;else st.cat=v;ui();build();});
+  fbox.addEventListener('change',e=>{if(e.target.id==='td-vsort'){st.sort=e.target.value;build();}});
+  sec.hidden=false;ui();build();
   const stop=()=>box.classList.add('hold'),go=()=>box.classList.remove('hold');
   rail.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')stop();});rail.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')go();});
   rail.addEventListener('touchstart',()=>{stop();clearTimeout(rail._t);},{passive:true});
