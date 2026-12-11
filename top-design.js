@@ -4,7 +4,7 @@
    3 スクロールで段が現れる
    4 アーチ写真がマウスに合わせて少し動く・工房の写真がスクロールに合わせて動く
    5 結婚式の一日：ゆっくり横に流れる（マウスを乗せる・触ると止まる、ドラッグ・ホイールで動かせる）
-   5b お客様の声：横に自動で流れる（データが空なら欄ごと出ない）
+   5b お客様の声：表計算シートのような行が下から上へ自動で流れる（データが空なら欄ごと出ない）
    6 Ranking：カテゴリのタブ、行にマウスを乗せると写真が浮かんでついてくる */
 (()=>{'use strict';
 const root=document.getElementById('td-top');if(!root)return;
@@ -134,24 +134,22 @@ if(rail){const track=rail.querySelector('.td-day-track');
  // 縦のホイールはページのスクロールに使う（ここでは横に変えない）。横のホイール・トラックパッドはそのまま横に動く
 }
 
-/* 5b お客様の声：横に自動で流れる（触れる・キーボードで選ぶと止まる）。データは body.html の JSON（td-voices-data）。空なら欄ごと出さない */
+/* 5b お客様の声：表計算シートのような行（1人2行：アカウント名・星・買った商品／コメント）。下から上へ自動で流れる（触れる・キーボードで選ぶと止まる）。データは body.html の JSON（td-voices-data）。空なら欄ごと出さない */
 {const sec=root.querySelector('[data-td-sec="voices"]'),box=sec&&sec.querySelector('.td-voices-track'),jd=sec&&sec.querySelector('#td-voices-data');
  let list=[];try{list=JSON.parse(jd.textContent);}catch(e){}
  list=Array.isArray(list)?list.filter(v=>v&&typeof v.text==='string'&&v.text.trim()):[];
  if(sec&&box&&list.length){
-  const stars=n=>{n=Math.max(0,Math.min(5,Math.round(+n||0)));return n?'<span class="st" role="img" aria-label="5点中'+n+'点">'+'★'.repeat(n)+'<i>'+'★'.repeat(5-n)+'</i></span>':'';};
-  const card=v=>'<figure class="td-voice"><blockquote>'+esc(v.text)+'</blockquote><figcaption>'+stars(v.rating)+'<b>'+esc(v.who||'お客様')+'</b>'+(v.scene?'<small>'+esc(v.scene)+'</small>':'')+(v.sample?'<em>表示サンプル</em>':'')+'</figcaption></figure>';
-  const html=list.map(card).join('');
+  const stars=n=>{n=Math.max(0,Math.min(5,Math.round(+n||0)));return n?'<span class="st" role="img" aria-label="5点中'+n+'点">'+'★'.repeat(n)+'<i>'+'★'.repeat(5-n)+'</i></span>':'<span class="st"></span>';};
+  const row=v=>'<div class="td-vrow" role="row"><b class="who">'+esc(v.who||'お客様')+(v.sample?'<em>表示サンプル</em>':'')+'</b>'+stars(v.rating)+'<span class="it">'+esc(v.item||'')+'</span><p class="tx">'+esc(v.text)+'</p></div>';
+  const html=list.map(row).join('');
   const note=sec.querySelector('.td-voices-note');if(note)note.hidden=!list.some(v=>v.sample);
   const rail=sec.querySelector('.td-voices-rail');
-  function build(){ // 1組が画面の幅より長くなるまで繰り返し、それを2組つなげる（-50%動かすと切れ目なく続く）
-   box.innerHTML=html;const one=box.scrollWidth;const reps=Math.max(1,Math.ceil((rail.clientWidth*1.1)/Math.max(one,1)));
-   box.innerHTML=html.repeat(reps);const half=box.scrollWidth;box.innerHTML=html.repeat(reps*2);
-   box.querySelectorAll('figure').forEach((f,i)=>{if(i>=list.length)f.setAttribute('aria-hidden','true');});
-   box.style.setProperty('--dur',Math.max(30,Math.round(half/38))+'s');}
-  sec.hidden=false;build();
-  let w=rail.clientWidth;addEventListener('resize',()=>{clearTimeout(build._t);build._t=setTimeout(()=>{if(rail.clientWidth!==w){w=rail.clientWidth;build();}},200);});
-  // 触れている間・選んでいる間は止める（スマホは触れて2.5秒たつと再開）
+  // 窓（5行ぶん）より行が少ないときは、同じ内容を繰り返してから、それを2組つなげる（-50%動かすと切れ目なく続く）
+  box.innerHTML=html;const one=box.scrollHeight||1;const reps=Math.max(1,Math.ceil((rail.clientHeight*1.1)/one));
+  box.innerHTML=html.repeat(reps*2);
+  box.querySelectorAll('.td-vrow').forEach((r,i)=>{if(i>=list.length)r.setAttribute('aria-hidden','true');});
+  box.style.setProperty('--dur',Math.max(24,Math.round(one*reps/18))+'s');
+  sec.hidden=false;
   const stop=()=>box.classList.add('hold'),go=()=>box.classList.remove('hold');
   rail.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')stop();});rail.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')go();});
   rail.addEventListener('touchstart',()=>{stop();clearTimeout(rail._t);},{passive:true});

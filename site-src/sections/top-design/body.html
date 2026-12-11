@@ -141,18 +141,23 @@
  </div>
 </section>
 
-<!-- 10b お客様の声（自動で流れる）。文章は下の JSON（td-voices-data）から作る。空 [] のときは欄ごと出ない。"sample":true の間は「表示サンプル」の札が付く。実際の声が入ったら sample を外す -->
+<!-- 10b お客様の声（表計算シートのような行で、下から上へ自動で流れる。1人2行まで）。文章は下の JSON（td-voices-data）から作る。空 [] のときは欄ごと出ない。"sample":true の間は「表示サンプル」の札が付く。実際の声が入ったら sample を外す -->
 <section class="td-voices td-reveal" data-td-sec="voices" aria-labelledby="td-voices-h" hidden>
  <i class="td-moon" style="--s:46;left:6%;top:30px;transform:rotate(20deg)" aria-hidden="true"></i><i class="td-spark" style="font-size:16px;right:8%;top:50px" aria-hidden="true">✦</i>
  <div class="td-voices-head"><p class="td-kicker">Voices</p><h2 class="td-h" id="td-voices-h">お客様の声</h2><p class="td-sub">ご利用いただいたお客様からの、ご感想です。</p></div>
- <div class="td-voices-rail" tabindex="0" aria-label="お客様の声（自動で横に流れます。触れると止まります）"><div class="td-voices-track"></div></div>
+ <div class="td-voices-sheet">
+  <div class="td-voices-cols" aria-hidden="true"><span>お客様</span><span>評価</span><span>ご購入の商品</span></div>
+  <div class="td-voices-rail" tabindex="0" role="region" aria-label="お客様の声（自動で上へ流れます。触れると止まります）"><div class="td-voices-track"></div></div>
+ </div>
  <p class="td-voices-note" hidden>※ 表示サンプルです。実際のお客様の声はまだ入っていません。</p>
  <script type="application/json" id="td-voices-data">[
-  {"text":"お客様の声の文章が、ここに入ります。2〜3行ほどの短いご感想を、自動で横に流して見せます。","who":"お名前（頭文字）様","scene":"結婚式のプチギフト","rating":5,"sample":true},
-  {"text":"長めのご感想の場合は、このように4行ほどまで表示します。それ以上は「…」で省きます。お名入れの仕上がりや、お届けまでの対応などの声を想定しています。","who":"お名前（頭文字）様","scene":"両親贈呈品","rating":5,"sample":true},
-  {"text":"短い一言のご感想。","who":"お名前（頭文字）様","scene":"出産内祝い","rating":5,"sample":true},
-  {"text":"お客様の声の文章が、ここに入ります。ご利用のシーンと、商品名も一緒に出せます。","who":"お名前（頭文字）様","scene":"FLAVOR シフォンケーキ","rating":4,"sample":true},
-  {"text":"口コミのデータが入ると、この欄に自動で並びます。星の数は入れても入れなくても構いません。","who":"お名前（頭文字）様","scene":"発表会の記念品","sample":true}
+  {"who":"アカウント名A","rating":5,"item":"ご購入の商品名がここに入ります","text":"お客様のコメントがここに入ります。1行に収まらない長さは「…」で省いて、全文は出しません。","sample":true},
+  {"who":"アカウント名B","rating":4,"item":"名入れプチギフト 50個セット","text":"短いコメント。","sample":true},
+  {"who":"アカウント名C","rating":5,"item":"FLAVOR メープルシフォンケーキ","text":"口コミのデータが入ると、この欄に1人2行で並び、下から上へゆっくり流れます。","sample":true},
+  {"who":"アカウント名D","rating":5,"item":"ウェイトドール","text":"星の数は入れても入れなくても構いません。商品名も同じです。","sample":true},
+  {"who":"アカウント名E","rating":4,"item":"ウェルカムボード","text":"マウスを乗せる・指で触れると止まり、離すとまた流れます。","sample":true},
+  {"who":"アカウント名F","rating":5,"item":"子育て卒業証書","text":"件数が少ないときは、同じ内容を繰り返して流します。","sample":true},
+  {"who":"アカウント名G","rating":5,"item":"名入れコースター","text":"お客様の声は、ご本人の承諾を得て掲載します。","sample":true}
  ]</script>
 </section>
 
