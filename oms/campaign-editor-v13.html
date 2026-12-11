@@ -58,7 +58,7 @@ main input[type=checkbox]{accent-color:#674439}
 @media(max-width:650px){.edit-current{position:static}.edit-group{scroll-margin-top:50vh}.edit-group[data-active="true"]{box-shadow:0 0 0 1px var(--accent)}}
 @media(forced-colors:active){.edit-group[data-active="true"],.edit-jumps a[aria-current="location"]{outline:2px solid Highlight}}
 </style>
-<main><header><small>LUNA LUCE / CAMPAIGN · v13</small><h1>キャンペーン管理</h1><p class="note">最初の8枚から始めて、新しいキャンペーンを追加できます。質感と動きは、変えなければ元のまま。ここでは公開されません。</p></header>
+<main><nav class="omsBack" aria-label="OMSへ戻る"><a id="omsBack" href="/oms/#builder">← サイトビルダーに戻る</a><small>戻るときに、この画面の下書きをこのブラウザーへ保存します。</small></nav><header><small>LUNA LUCE / CAMPAIGN · v13</small><h1>キャンペーン管理</h1><p class="note">最初の8枚から始めて、新しいキャンペーンを追加できます。質感と動きは、変えなければ元のまま。ここでは公開されません。</p></header>
 <div class="grid"><section class="panel edit-column" id="editorColumn"><h2>編集する</h2>
 <div id="editorCurrent" class="edit-current"><small>編集しているバナー</small><strong id="currentEditorBanner"></strong><span id="currentEditorArea" aria-live="polite"></span></div>
 <nav class="edit-jumps" aria-label="編集項目へ移動"><a class="group-card" href="#menu-card" data-edit-jump="card">1 バナーの選択</a><a class="group-words" href="#menu-words" data-edit-jump="words">2 文章とリンク</a><a class="group-style" href="#menu-style" data-edit-jump="style">3 背景と動き</a><a class="group-media" href="#menu-media" data-edit-jump="media">4 写真と部品</a><a class="group-steps" href="#menu-steps" data-edit-jump="steps">5 囲みと手順</a><a class="group-timing" href="#menu-timing" data-edit-jump="timing">6 表示と日付</a></nav>
@@ -865,4 +865,6 @@ for(const link of document.querySelectorAll('[data-edit-jump]'))link.addEventLis
  setEditorArea(key);el.scrollIntoView({block:'start'});el.focus({preventScroll:true});
 });
 try{const v=localStorage.getItem(KEY)||localStorage.getItem(LEGACY);if(v){const saved=parse(v,false);state=saved.out;order=saved.ord;status.textContent='保存した下書きを読み込みました。'}}catch{}refresh("facebook");load();
-</script></html>
+</script><style>.omsBack{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 18px}.omsBack a{display:inline-block;padding:8px 14px;border:1px solid #674439;border-radius:8px;background:#fff;color:#674439;font-weight:650;text-decoration:none}.omsBack a:hover{background:#674439;color:#fff}.omsBack small{color:#64534b}</style>
+<script>document.getElementById("omsBack").addEventListener("click",function(){try{var b=document.getElementById("save");if(b)b.click();}catch(e){}});</script>
+</html>
