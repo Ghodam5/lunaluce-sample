@@ -1,0 +1,8 @@
+/secrets/
+/node_modules/
+/backups/
+/deploy-vps.txt
+/welcart-plugin-source.txt
+/luna-oms-v2-intake-vps.tgz
+/luna-oms-intake-qa.zip
+/mysql-ca.pem
