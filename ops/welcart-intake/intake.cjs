@@ -1,0 +1,202 @@
+'use strict';
+
+const {createHash, timingSafeEqual} = require('node:crypto');
+const {createServer} = require('node:http');
+const {readFileSync} = require('node:fs');
+
+const source = 'methodic-ivory-capybara-47.hostingersite.com';
+const intakePath = '/welcart-intake/v1/orders';
+const maxBody = 256 * 1024;
+
+function checkedText(value, max, pattern) {
+  if (typeof value !== 'string' || Array.from(value).length > max ||
+      !pattern.test(value) || Buffer.from(value).toString() !== value) {
+    throw new Error('Invalid field');
+  }
+  return value;
+}
+
+function normalize(input) {
+  const digits = /^[0-9]+$/;
+  const positiveId = /^[1-9][0-9]*$/;
+  const nonEmpty = /[^\s]/u;
+  const money = /^[0-9]{1,12}\.[0-9]{2}$/;
+  if (input.version !== 1 || input.source !== source || input.currency !== 'JPY') {
+    throw new Error('Invalid source or version');
+  }
+  const placedAt = checkedText(input.placedAt, 24, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/);
+  if (new Date(placedAt).toISOString() !== placedAt || placedAt < '2000-') {
+    throw new Error('Invalid date');
+  }
+  if (!Array.isArray(input.lines) || !input.lines.length || input.lines.length > 100) {
+    throw new Error('Invalid lines');
+  }
+  const seen = new Set();
+  const lines = input.lines.map(line => {
+    const id = checkedText(line.id, 20, positiveId);
+    if (seen.has(id) || !Number.isInteger(line.quantity) ||
+        line.quantity < 1 || line.quantity > 1_000_000) {
+      throw new Error('Invalid line ID or quantity');
+    }
+    seen.add(id);
+    if (!line.options || typeof line.options !== 'object' || Array.isArray(line.options)) {
+      throw new Error('Invalid options');
+    }
+    const options = Object.entries(line.options);
+    if (options.length > 100) throw new Error('Too many options');
+    const exactOptions = Object.fromEntries(options.sort(([a], [b]) => (a > b) - (a < b)).map(
+      ([key, value]) => [checkedText(key, 255, nonEmpty), checkedText(value, 4096, /^/u)]
+    ));
+    return {
+      id, productId: checkedText(line.productId, 20, positiveId),
+      productCode: checkedText(line.productCode, 100, nonEmpty),
+      sku: checkedText(line.sku, 100, nonEmpty),
+      name: checkedText(line.name, 250, nonEmpty), quantity: line.quantity,
+      unitPrice: checkedText(line.unitPrice, 15, money), options: exactOptions
+    };
+  });
+  lines.sort((a, b) => (a.id > b.id) - (a.id < b.id));
+  return {
+    source, orderId: checkedText(input.orderId, 20, positiveId),
+    displayNumber: checkedText(input.displayNumber, 64, digits),
+    placedAt, currency: 'JPY', amount: checkedText(input.amount, 15, money), lines
+  };
+}
+
+async function save(pool, order) {
+  const digest = createHash('sha256').update(JSON.stringify(order)).digest();
+  const key = [order.source, order.orderId];
+  const db = await pool.getConnection();
+  try {
+    await db.beginTransaction();
+    let inserted;
+    try {
+      [inserted] = await db.execute(
+        `INSERT INTO orders (channel, source_site, channel_order_id, display_number,
+          placed_at_utc, currency, amount, source_hash) VALUES ('WELCART', ?, ?, ?, ?, ?, ?, ?)`,
+        [...key, order.displayNumber, order.placedAt.slice(0, 19).replace('T', ' '), order.currency, order.amount, digest]
+      );
+    } catch (error) {
+      if (error.code !== 'ER_DUP_ENTRY') throw error;
+      const [rows] = await db.execute(
+        "SELECT source_hash FROM orders WHERE channel = 'WELCART' AND source_site = ? AND channel_order_id = ?", key);
+      await db.rollback();
+      if (rows.length !== 1) throw error;
+      return rows[0].source_hash.equals(digest) ? 'duplicate' : 'conflict';
+    }
+    for (const line of order.lines) {
+      await db.execute(
+        `INSERT INTO order_items (order_id, source_line_id, source_product_id, source_product_code,
+          source_sku, product_name, quantity, unit_price, options) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [inserted.insertId, line.id, line.productId, line.productCode, line.sku, line.name,
+          line.quantity, line.unitPrice, JSON.stringify(line.options)]
+      );
+    }
+    await db.commit();
+    return 'created';
+  } catch (error) {
+    await db.rollback();
+    throw error;
+  } finally {
+    db.release();
+  }
+}
+
+async function listOrders(pool) {
+  const [rows] = await pool.execute(`
+    SELECT o.channel_order_id, o.display_number,
+      DATE_FORMAT(o.placed_at_utc, '%Y-%m-%dT%H:%i:%s.000Z') AS placed_at,
+      i.source_sku, i.product_name, i.quantity, i.options
+    FROM (SELECT id, channel_order_id, display_number, placed_at_utc FROM orders
+          WHERE channel = 'WELCART' AND source_site = ?
+          ORDER BY id DESC LIMIT 100) AS o
+    JOIN order_items i ON i.order_id = o.id
+    ORDER BY o.id DESC, i.source_line_id`, [source]);
+  const orders = new Map();
+  for (const row of rows) {
+    if (!orders.has(row.channel_order_id)) {
+      orders.set(row.channel_order_id, {
+        id: row.channel_order_id, number: row.display_number, placedAt: row.placed_at, lines: []
+      });
+    }
+    const options = typeof row.options === 'string' ? JSON.parse(row.options) : row.options;
+    orders.get(row.channel_order_id).lines.push({
+      sku: row.source_sku, name: row.product_name, quantity: row.quantity,
+      personalization: Object.hasOwn(options, '名入れのお名前') ? options['名入れのお名前'] : ''
+    });
+  }
+  return Array.from(orders.values());
+}
+
+async function canViewOrders(cookie) {
+  if (!cookie) return false;
+  const response = await fetch('http://oms-v2-app-1:8080/auth/api/me', {
+    headers: {cookie}, redirect: 'manual', signal: AbortSignal.timeout(4000)
+  });
+  if (!response.ok) return false;
+  const auth = await response.json();
+  return auth.ok === true && auth.me?.active === true && ['admin', 'staff'].includes(auth.me.role);
+}
+
+function makeServer(token, persist, viewOrders, authorize = canViewOrders) {
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid intake token configuration');
+  const secret = createHash('sha256').update('Bearer ' + token).digest();
+  return createServer({requestTimeout: 15000, headersTimeout: 8000}, async (req, res) => {
+    function reply(status, result, orders) {
+      res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
+      res.end(JSON.stringify({result, orders}));
+    }
+    if (req.url !== intakePath) return reply(404, 'not_found');
+    if (req.method === 'GET' && viewOrders) {
+      try {
+        if (!await authorize(req.headers.cookie)) return reply(403, 'forbidden');
+        return reply(200, 'ok', await viewOrders());
+      } catch {
+        return reply(503, 'retry_later');
+      }
+    }
+    if (req.method !== 'POST') return reply(405, 'method_not_allowed');
+    const supplied = createHash('sha256').update(req.headers.authorization || '').digest();
+    if (!timingSafeEqual(secret, supplied)) return reply(401, 'unauthorized');
+    if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
+      return reply(415, 'unsupported_media_type');
+    }
+    let order;
+    try {
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > maxBody) return reply(413, 'too_large');
+        chunks.push(chunk);
+      }
+      const body = new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks));
+      order = normalize(JSON.parse(body));
+    } catch {
+      return reply(400, 'invalid_order');
+    }
+    if (BigInt(order.orderId) < 1001n) {
+      return reply(422, 'order_outside_trial');
+    }
+    try {
+      const result = await persist(order);
+      return reply({created: 201, duplicate: 200, conflict: 409}[result], result);
+    } catch {
+      return reply(503, 'retry_later');
+    }
+  });
+}
+
+if (require.main === module) {
+  const pool = require('mysql2/promise').createPool({
+    host: 'oms-v2-db-1', user: 'welcart_intake',
+    password: readFileSync('/run/secrets/db_password', 'utf8').trim(),
+    ssl: {ca: readFileSync("/run/oms-mysql-ca.pem", "utf8"), rejectUnauthorized: true},
+    database: 'oms', charset: 'utf8mb4_bin', connectionLimit: 2,
+    supportBigNumbers: true, bigNumberStrings: true, connectTimeout: 5000
+  });
+  const token = readFileSync('/run/secrets/intake_token', 'utf8').trim();
+  makeServer(token, order => save(pool, order), () => listOrders(pool)).listen(8080, '0.0.0.0');
+}
+
+module.exports = {makeServer, normalize, save, listOrders};

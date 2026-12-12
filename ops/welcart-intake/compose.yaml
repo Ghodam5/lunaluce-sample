@@ -1,0 +1,32 @@
+services:
+  intake:
+    build: .
+    init: true
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    mem_limit: 96m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [proxy, oms-db]
+    volumes:
+      - ./secrets/intake_token:/run/secrets/intake_token:ro
+      - ./secrets/db_password:/run/secrets/db_password:ro
+      - ./mysql-ca.pem:/run/oms-mysql-ca.pem:ro
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: oms-net
+      traefik.http.routers.welcart-mysql-intake.rule: "Host(`oms-v2.srv2050136.hstgr.cloud`) && Path(`/welcart-intake/v1/orders`)"
+      traefik.http.routers.welcart-mysql-intake.priority: "200"
+      traefik.http.routers.welcart-mysql-intake.entrypoints: websecure
+      traefik.http.routers.welcart-mysql-intake.tls: "true"
+      traefik.http.routers.welcart-mysql-intake.tls.certresolver: letsencrypt
+      traefik.http.services.welcart-mysql-intake.loadbalancer.server.port: "8080"
+
+networks:
+  proxy:
+    external: true
+    name: oms-net
+  oms-db:
+    external: true
+    name: oms-v2_oms-v2-db

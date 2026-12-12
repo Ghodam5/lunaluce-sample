@@ -3,3 +3,4 @@
     seedSiteContent();
     mountOrdered(document.getElementById('app'), APP_PARTS);
     switchTab('dashboard');
+    startWelcartOrders();
