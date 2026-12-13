@@ -75,6 +75,11 @@
     }
     function renderSimulatorTab(host) {
       function paint() {
+        const imported = selectedWelcartOrders();
+        if (imported.length && !piiHidden()) {
+          renderWelcartExports(host, imported);
+          return;
+        }
         const count = csvTargets().length;
         host.innerHTML = '<section class="panel"><p class="kicker">Production and Logistics</p><h2>レーザー加工CSV と ヤマトB2送り状CSV</h2><p class="lead">ダッシュボードで選んだ注文からCSVを作ります。未選択のときは先頭3件です。</p><div class="actions"><button type="button" class="laser" data-action="download" data-kind="laser">レーザー加工用CSVをダウンロード</button><button type="button" class="b2" data-action="download" data-kind="yamato">ヤマトB2送り状CSVをダウンロード</button></div><div class="grid"><div><div class="csv-head"><h3>1. 加工・印字用 CSV</h3><span>' + count + '件</span></div><pre id="csv-laser"></pre></div><div><div class="csv-head"><h3>2. ヤマトB2 送り状 CSV</h3><span>' + count + '件</span></div><pre id="csv-yamato"></pre></div></div></section>';
         host.querySelector('#csv-laser').textContent = laserCsv();

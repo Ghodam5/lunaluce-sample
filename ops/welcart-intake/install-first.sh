@@ -58,11 +58,13 @@ chown 1000:1000 secrets/db_password secrets/intake_token
 
 mysql_admin oms < 001-orders.sql
 mysql_admin oms < 002-order-delivery.sql
+mysql_admin oms < 003-order-shipment.sql
 {
   printf "CREATE USER 'welcart_intake'@'%s' IDENTIFIED BY '%s' REQUIRE SSL;\n" "$subnet" "$(<secrets/db_password)"
   printf "GRANT SELECT, INSERT ON oms.orders TO 'welcart_intake'@'%s';\n" "$subnet"
   printf "GRANT SELECT, INSERT ON oms.order_items TO 'welcart_intake'@'%s';\n" "$subnet"
   printf "GRANT SELECT, INSERT ON oms.welcart_order_delivery TO 'welcart_intake'@'%s';\n" "$subnet"
+  printf "GRANT SELECT, INSERT ON oms.welcart_order_shipment TO 'welcart_intake'@'%s';\n" "$subnet"
 } | mysql_admin
 
 docker compose -p welcart-mysql-intake up -d

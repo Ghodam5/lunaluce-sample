@@ -58,12 +58,19 @@
       emit('oms:list');
     }
     function toggleSelectAll(el) {
+      const imported = visibleWelcartOrders();
+      if (imported.length) {
+        selectWelcartOrders(imported, el.checked);
+        return;
+      }
+      if (el.checked) welcartSelection.clear();
       state.orders.forEach(function (order) { order.selected = el.checked; });
       emit('oms:list');
     }
     function toggleSingleSelect(el) {
       const order = state.orders.find(function (item) { return item.id === el.dataset.id; });
       if (!order) return;
+      if (el.checked) welcartSelection.clear();
       order.selected = el.checked;
       emit('oms:list');
     }
@@ -221,6 +228,7 @@
       const order = currentOrder();
       if (!order) return;
       if (kind === 'laser' || kind === 'yamato') {
+        welcartSelection.clear();
         state.orders.forEach(function (item) { item.selected = item.id === order.id; });
         closeOrderDrawer();
         switchTab('simulator');
@@ -321,6 +329,9 @@
       if (kind !== 'laser' && piiHidden()) { showToast('作業員のログインでは送り状CSV（住所・電話番号入り）は出せません'); return; }
       const content = kind === 'laser' ? laserCsv() : yamatoCsv();
       const filename = kind === 'laser' ? 'lunaluce_laser_engraving_' + TODAY + '.csv' : 'lunaluce_yamato_b2_' + TODAY + '.csv';
+      downloadOrderCsv(content, filename);
+    }
+    function downloadOrderCsv(content, filename) {
       const blob = new Blob([new Uint8Array([0xef, 0xbb, 0xbf]), content], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -352,6 +363,10 @@
       else if (name === 'search') onSearch(el);
       else if (name === 'toggle-all') toggleSelectAll(el);
       else if (name === 'toggle-one') toggleSingleSelect(el);
+      else if (name === 'toggle-welcart') selectWelcartOrders([{id: el.dataset.id}], el.checked);
+      else if (name === 'open-welcart') openWelcartDetails(el.dataset.id);
+      else if (name === 'print-welcart') printWelcartOrders(state.welcartOrders.filter(order => order.id === el.dataset.id));
+      else if (name === 'print-selected-welcart') printWelcartOrders(selectedWelcartOrders());
       else if (name === 'quick-status') quickChangeStatus(el);
       else if (name === 'open-order') openOrderDrawer(el.dataset.id);
       else if (name === 'close-drawer') closeOrderDrawer();
