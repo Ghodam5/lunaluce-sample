@@ -16,6 +16,9 @@ function visibleWelcartOrders() {
 }
 
 function renderWelcartOrder(order) {
+  const requested = [order.delivery?.date, order.delivery?.time].filter(Boolean).join(' ');
+  const delivery = requested ? '<div class="field"><span>到着希望日時</span><strong>' +
+    escapeHtml(requested) + '</strong></div>' : '';
   const lines = order.lines.map(function (line) {
     return '<div class="field"><span>商品・SKU・数量</span><strong>' +
       escapeHtml(line.name) + '<br>' + escapeHtml(line.sku) + ' × ' +
@@ -26,7 +29,7 @@ function renderWelcartOrder(order) {
   return '<article class="card" data-welcart-order="' + escapeHtml(order.number) + '">' +
     '<div class="fields"><div class="field"><span>販路 / 注文番号</span><strong>' +
     '<span class="badge ch-WELCART">自社Welcart</span><br>' + escapeHtml(order.number) +
-    '</strong></div>' + lines + '</div></article>';
+    '</strong></div>' + delivery + lines + '</div></article>';
 }
 
 async function startWelcartOrders() {

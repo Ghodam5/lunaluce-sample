@@ -16,6 +16,20 @@ function checkedText(value, max, pattern) {
   return value;
 }
 
+function normalizeDelivery(delivery) {
+  if (delivery === undefined) return;
+  if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) {
+    throw new Error('Invalid delivery preference');
+  }
+  const {date = null, time = null} = delivery;
+  if (date !== null) {
+    checkedText(date, 10, /^[1-9]\d{3}-\d{2}-\d{2}$/);
+    if (new Date(date).toISOString().slice(0, 10) !== date) throw new Error('Invalid delivery date');
+  }
+  if (time !== null) checkedText(time, 64, /^(?=.*[^\s])[^\p{Cc}]+$/u);
+  if (date !== null || time !== null) return {date, time};
+}
+
 function normalize(input) {
   const digits = /^[0-9]+$/;
   const positiveId = /^[1-9][0-9]*$/;
@@ -59,12 +73,33 @@ function normalize(input) {
   return {
     source, orderId: checkedText(input.orderId, 20, positiveId),
     displayNumber: checkedText(input.displayNumber, 64, digits),
-    placedAt, currency: 'JPY', amount: checkedText(input.amount, 15, money), lines
+    placedAt, currency: 'JPY', amount: checkedText(input.amount, 15, money), lines,
+    delivery: normalizeDelivery(input.delivery)
   };
 }
 
+async function saveDelivery(db, orderId, delivery) {
+  if (!delivery) return true;
+  try {
+    await db.execute(
+      'INSERT INTO welcart_order_delivery (order_id, requested_date, requested_time) VALUES (?, ?, ?)',
+      [orderId, delivery.date, delivery.time]
+    );
+    return true;
+  } catch (error) {
+    if (error.code !== 'ER_DUP_ENTRY') throw error;
+    const [[saved]] = await db.execute(`
+      SELECT DATE_FORMAT(requested_date, '%Y-%m-%d') AS date, requested_time AS time
+      FROM welcart_order_delivery WHERE order_id = ? FOR SHARE`, [orderId]);
+    if (!saved) throw error;
+    return saved.date === delivery.date && saved.time === delivery.time;
+  }
+}
+
 async function save(pool, order) {
-  const digest = createHash('sha256').update(JSON.stringify(order)).digest();
+  const {delivery, ...snapshot} = order;
+  // Keep the snapshot hash for orders imported before delivery preferences were sent.
+  const digest = createHash('sha256').update(JSON.stringify(snapshot)).digest();
   const key = [order.source, order.orderId];
   const db = await pool.getConnection();
   try {
@@ -79,10 +114,14 @@ async function save(pool, order) {
     } catch (error) {
       if (error.code !== 'ER_DUP_ENTRY') throw error;
       const [rows] = await db.execute(
-        "SELECT source_hash FROM orders WHERE channel = 'WELCART' AND source_site = ? AND channel_order_id = ?", key);
-      await db.rollback();
+        "SELECT id, source_hash FROM orders WHERE channel = 'WELCART' AND source_site = ? AND channel_order_id = ?", key);
       if (rows.length !== 1) throw error;
-      return rows[0].source_hash.equals(digest) ? 'duplicate' : 'conflict';
+      if (!rows[0].source_hash.equals(digest) || !await saveDelivery(db, rows[0].id, delivery)) {
+        await db.rollback();
+        return 'conflict';
+      }
+      await db.commit();
+      return 'duplicate';
     }
     for (const line of order.lines) {
       await db.execute(
@@ -92,6 +131,7 @@ async function save(pool, order) {
           line.quantity, line.unitPrice, JSON.stringify(line.options)]
       );
     }
+    await saveDelivery(db, inserted.insertId, delivery);
     await db.commit();
     return 'created';
   } catch (error) {
@@ -106,17 +146,22 @@ async function listOrders(pool) {
   const [rows] = await pool.execute(`
     SELECT o.channel_order_id, o.display_number,
       DATE_FORMAT(o.placed_at_utc, '%Y-%m-%dT%H:%i:%s.000Z') AS placed_at,
+      DATE_FORMAT(d.requested_date, '%Y-%m-%d') AS requested_date, d.requested_time,
       i.source_sku, i.product_name, i.quantity, i.options
     FROM (SELECT id, channel_order_id, display_number, placed_at_utc FROM orders
           WHERE channel = 'WELCART' AND source_site = ?
           ORDER BY id DESC LIMIT 100) AS o
     JOIN order_items i ON i.order_id = o.id
+    LEFT JOIN welcart_order_delivery d ON d.order_id = o.id
     ORDER BY o.id DESC, i.source_line_id`, [source]);
   const orders = new Map();
   for (const row of rows) {
     if (!orders.has(row.channel_order_id)) {
       orders.set(row.channel_order_id, {
-        id: row.channel_order_id, number: row.display_number, placedAt: row.placed_at, lines: []
+        id: row.channel_order_id, number: row.display_number, placedAt: row.placed_at,
+        delivery: row.requested_date || row.requested_time
+          ? {date: row.requested_date, time: row.requested_time} : null,
+        lines: []
       });
     }
     const options = typeof row.options === 'string' ? JSON.parse(row.options) : row.options;

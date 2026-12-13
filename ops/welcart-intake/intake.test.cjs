@@ -6,6 +6,7 @@ const {once} = require('node:events');
 const {makeServer, normalize, save, listOrders} = require('./intake.cjs');
 
 const token = 'a'.repeat(64);
+const delivery = {date: '2026-12-27', time: '16時〜18時'};
 const order = {
   version: 1, source: 'methodic-ivory-capybara-47.hostingersite.com',
   orderId: '987650', displayNumber: '00987650', placedAt: '2026-01-02T00:00:00.000Z',
@@ -31,9 +32,14 @@ test('HTTPSゲートの転送先は認証と受注形式を検証し、原文を
   assert.equal((await send(order, 'bad')).status, 401);
   assert.equal((await send({...order, source: 'renewal-test.luna-luce.info'}, token)).status, 400);
   assert.equal((await send({...order, lines: [order.lines[0], order.lines[0]]}, token)).status, 400);
-  assert.equal((await send(order, token)).status, 201);
+  assert.equal((await send({...order, delivery: {...delivery, date: '2026-02-30'}}, token)).status, 400);
+  assert.equal((await send({...order, delivery}, token)).status, 201);
   assert.equal(received.displayNumber, '00987650');
   assert.deepEqual(received.lines, order.lines);
+  assert.deepEqual(received.delivery, delivery);
+  assert.equal(normalize(order).delivery, undefined);
+  assert.equal(normalize({...order, delivery: {date: null, time: null}}).delivery, undefined);
+  assert.deepEqual(normalize({...order, delivery: {time: delivery.time}}).delivery, {date: null, time: delivery.time});
 });
 
 test('MySQLで同時再送・変更の競合・明細失敗時のロールバックを検査', {skip: !process.env.OMS_TEST_MYSQL}, async t => {
@@ -47,18 +53,28 @@ test('MySQLで同時再送・変更の競合・明細失敗時のロールバッ
   const data = normalize(order);
   const answers = await Promise.all([save(pool, data), save(pool, data)]);
   assert.deepEqual(answers.sort(), ['created', 'duplicate']);
+  assert.equal((await listOrders(pool))[0].delivery, null);
+  const withDelivery = normalize({...order, delivery});
+  assert.equal(await save(pool, {...withDelivery, amount: '541.00'}), 'conflict');
+  assert.equal((await listOrders(pool))[0].delivery, null);
+  assert.deepEqual(await Promise.all([save(pool, withDelivery), save(pool, withDelivery)]), ['duplicate', 'duplicate']);
+  assert.equal(await save(pool, data), 'duplicate');
   assert.equal(await save(pool, {...data, amount: '541.00'}), 'conflict');
+  assert.equal(await save(pool, {...withDelivery, delivery: {...delivery, time: '18時〜20時'}}), 'conflict');
   const [items] = await pool.query('SELECT source_sku, quantity, options FROM order_items ORDER BY source_line_id');
   assert.deepEqual(items.map(row => [row.source_sku, row.quantity, row.options['名入れのお名前']]),
     order.lines.map(line => [line.sku, line.quantity, line.options['名入れのお名前']]));
-  await assert.rejects(save(pool, {...data, orderId: '987651', lines: [data.lines[0], {...data.lines[1], quantity: 0}]}));
+  await assert.rejects(save(pool, {...withDelivery, orderId: '987651', lines: [data.lines[0], {...data.lines[1], quantity: 0}]}));
   const [orders] = await pool.query('SELECT channel_order_id, amount FROM orders');
   assert.deepEqual(orders, [{channel_order_id: '987650', amount: '540.00'}]);
   const listing = await listOrders(pool);
   assert.equal(listing.length, 1);
   assert.equal(listing[0].number, order.displayNumber);
+  assert.deepEqual(listing[0].delivery, delivery);
   assert.deepEqual(listing[0].lines.map(line => [line.sku, line.quantity, line.personalization]),
     order.lines.map(line => [line.sku, line.quantity, line.options['名入れのお名前']]));
+  assert.equal(await save(pool, {...withDelivery, orderId: '987652', displayNumber: '00987652'}), 'created');
+  assert.deepEqual((await listOrders(pool))[0].delivery, delivery);
 });
 
 test('OMSの既存ログインで認可された利用者にだけ受注原文を返す', async t => {
