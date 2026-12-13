@@ -63,9 +63,12 @@
     function printWorkOrder() {
       const order = currentOrder();
       if (!order) return;
+      printWorkOrderDocument(workOrderHtml(order));
+    }
+    function printWorkOrderDocument(markup) {
       let host = document.getElementById('work-order-print');
       if (!host) { host = document.createElement('div'); host.id = 'work-order-print'; document.body.appendChild(host); }
-      host.innerHTML = workOrderHtml(order);
+      host.innerHTML = markup;
       document.documentElement.classList.add('is-printing-work-order');
       const done = function () { document.documentElement.classList.remove('is-printing-work-order'); window.removeEventListener('afterprint', done); };
       window.addEventListener('afterprint', done);

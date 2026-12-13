@@ -30,6 +30,18 @@ function normalizeDelivery(delivery) {
   if (date !== null || time !== null) return {date, time};
 }
 
+function normalizeShipment(shipment) {
+  if (shipment == null) return;
+  const field = /^[^\p{Cc}]+$/u;
+  return {
+    postalCode: checkedText(shipment.postalCode, 8, /^\d{3}-?\d{4}$/),
+    name: checkedText(shipment.name, 150, field),
+    address: checkedText(shipment.address, 250, field),
+    building: checkedText(shipment.building ?? '', 150, /^[^\p{Cc}]*$/u),
+    phone: checkedText(shipment.phone, 40, field)
+  };
+}
+
 function normalize(input) {
   const digits = /^[0-9]+$/;
   const positiveId = /^[1-9][0-9]*$/;
@@ -74,7 +86,7 @@ function normalize(input) {
     source, orderId: checkedText(input.orderId, 20, positiveId),
     displayNumber: checkedText(input.displayNumber, 64, digits),
     placedAt, currency: 'JPY', amount: checkedText(input.amount, 15, money), lines,
-    delivery: normalizeDelivery(input.delivery)
+    delivery: normalizeDelivery(input.delivery), shipment: normalizeShipment(input.shipment)
   };
 }
 
@@ -96,8 +108,24 @@ async function saveDelivery(db, orderId, delivery) {
   }
 }
 
+async function saveShipment(db, orderId, shipment) {
+  if (!shipment) return true;
+  try {
+    await db.execute('INSERT INTO welcart_order_shipment (order_id, destination) VALUES (?, ?)',
+      [orderId, JSON.stringify(shipment)]);
+    return true;
+  } catch (error) {
+    if (error.code !== 'ER_DUP_ENTRY') throw error;
+    const [[saved]] = await db.execute(
+      'SELECT destination FROM welcart_order_shipment WHERE order_id = ? FOR SHARE', [orderId]);
+    if (!saved) throw error;
+    const destination = typeof saved.destination === 'string' ? JSON.parse(saved.destination) : saved.destination;
+    return Object.keys(shipment).every(key => destination[key] === shipment[key]);
+  }
+}
+
 async function save(pool, order) {
-  const {delivery, ...snapshot} = order;
+  const {delivery, shipment, ...snapshot} = order;
   // Keep the snapshot hash for orders imported before delivery preferences were sent.
   const digest = createHash('sha256').update(JSON.stringify(snapshot)).digest();
   const key = [order.source, order.orderId];
@@ -116,7 +144,8 @@ async function save(pool, order) {
       const [rows] = await db.execute(
         "SELECT id, source_hash FROM orders WHERE channel = 'WELCART' AND source_site = ? AND channel_order_id = ?", key);
       if (rows.length !== 1) throw error;
-      if (!rows[0].source_hash.equals(digest) || !await saveDelivery(db, rows[0].id, delivery)) {
+      if (!rows[0].source_hash.equals(digest) ||
+          !await saveDelivery(db, rows[0].id, delivery) || !await saveShipment(db, rows[0].id, shipment)) {
         await db.rollback();
         return 'conflict';
       }
@@ -132,6 +161,7 @@ async function save(pool, order) {
       );
     }
     await saveDelivery(db, inserted.insertId, delivery);
+    await saveShipment(db, inserted.insertId, shipment);
     await db.commit();
     return 'created';
   } catch (error) {
@@ -147,7 +177,7 @@ async function listOrders(pool) {
     SELECT o.channel_order_id, o.display_number,
       DATE_FORMAT(o.placed_at_utc, '%Y-%m-%dT%H:%i:%s.000Z') AS placed_at,
       DATE_FORMAT(d.requested_date, '%Y-%m-%d') AS requested_date, d.requested_time,
-      i.source_sku, i.product_name, i.quantity, i.options
+      i.source_line_id, i.source_sku, i.product_name, i.quantity, i.options
     FROM (SELECT id, channel_order_id, display_number, placed_at_utc FROM orders
           WHERE channel = 'WELCART' AND source_site = ?
           ORDER BY id DESC LIMIT 100) AS o
@@ -166,11 +196,20 @@ async function listOrders(pool) {
     }
     const options = typeof row.options === 'string' ? JSON.parse(row.options) : row.options;
     orders.get(row.channel_order_id).lines.push({
-      sku: row.source_sku, name: row.product_name, quantity: row.quantity,
+      id: row.source_line_id, sku: row.source_sku, name: row.product_name, quantity: row.quantity, options,
       personalization: Object.hasOwn(options, '名入れのお名前') ? options['名入れのお名前'] : ''
     });
   }
   return Array.from(orders.values());
+}
+
+async function listShipments(pool, ids) {
+  const [rows] = await pool.execute(`
+    SELECT o.channel_order_id, s.destination
+    FROM orders o JOIN welcart_order_shipment s ON s.order_id = o.id
+    WHERE o.channel = 'WELCART' AND o.source_site = ?
+      AND o.channel_order_id IN (${ids.map(() => '?').join(',')})`, [source, ...ids]);
+  return rows.map(row => ({id: row.channel_order_id, destination: row.destination}));
 }
 
 async function canViewOrders(cookie) {
@@ -183,18 +222,27 @@ async function canViewOrders(cookie) {
   return auth.ok === true && auth.me?.active === true && ['admin', 'staff'].includes(auth.me.role);
 }
 
-function makeServer(token, persist, viewOrders, authorize = canViewOrders) {
+function makeServer(token, persist, viewOrders, authorize = canViewOrders, viewShipments) {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid intake token configuration');
   const secret = createHash('sha256').update('Bearer ' + token).digest();
   return createServer({requestTimeout: 15000, headersTimeout: 8000}, async (req, res) => {
-    function reply(status, result, orders) {
+    function reply(status, result, orders, shipments) {
       res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
-      res.end(JSON.stringify({result, orders}));
+      res.end(JSON.stringify({result, orders, shipments}));
     }
-    if (req.url !== intakePath) return reply(404, 'not_found');
+    const [path, query] = req.url.split('?');
+    if (path !== intakePath || (query !== undefined && req.method !== 'GET')) return reply(404, 'not_found');
     if (req.method === 'GET' && viewOrders) {
       try {
         if (!await authorize(req.headers.cookie)) return reply(403, 'forbidden');
+        if (query !== undefined) {
+          if (!viewShipments) return reply(404, 'not_found');
+          const ids = new URLSearchParams(query).get('shipping')?.split(',');
+          if (!ids?.length || ids.length > 100 || ids.some(id => !/^[1-9]\d{0,19}$/.test(id))) {
+            return reply(400, 'invalid_order_ids');
+          }
+          return reply(200, 'ok', undefined, await viewShipments(ids));
+        }
         return reply(200, 'ok', await viewOrders());
       } catch {
         return reply(503, 'retry_later');
@@ -241,7 +289,8 @@ if (require.main === module) {
     supportBigNumbers: true, bigNumberStrings: true, connectTimeout: 5000
   });
   const token = readFileSync('/run/secrets/intake_token', 'utf8').trim();
-  makeServer(token, order => save(pool, order), () => listOrders(pool)).listen(8080, '0.0.0.0');
+  makeServer(token, order => save(pool, order), () => listOrders(pool), canViewOrders,
+    ids => listShipments(pool, ids)).listen(8080, '0.0.0.0');
 }
 
 module.exports = {makeServer, normalize, save, listOrders};

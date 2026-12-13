@@ -7,6 +7,7 @@ const {makeServer, normalize, save, listOrders} = require('./intake.cjs');
 
 const token = 'a'.repeat(64);
 const delivery = {date: '2026-12-27', time: '16時〜18時'};
+const shipment = {postalCode: '100-0001', name: '検証 宛先', address: '東京都試験町', building: '試験棟', phone: '000-0000-0000'};
 const order = {
   version: 1, source: 'methodic-ivory-capybara-47.hostingersite.com',
   orderId: '987650', displayNumber: '00987650', placedAt: '2026-01-02T00:00:00.000Z',
@@ -33,10 +34,11 @@ test('HTTPSゲートの転送先は認証と受注形式を検証し、原文を
   assert.equal((await send({...order, source: 'renewal-test.luna-luce.info'}, token)).status, 400);
   assert.equal((await send({...order, lines: [order.lines[0], order.lines[0]]}, token)).status, 400);
   assert.equal((await send({...order, delivery: {...delivery, date: '2026-02-30'}}, token)).status, 400);
-  assert.equal((await send({...order, delivery}, token)).status, 201);
+  assert.equal((await send({...order, delivery, shipment}, token)).status, 201);
   assert.equal(received.displayNumber, '00987650');
   assert.deepEqual(received.lines, order.lines);
   assert.deepEqual(received.delivery, delivery);
+  assert.deepEqual(received.shipment, shipment);
   assert.equal(normalize(order).delivery, undefined);
   assert.equal(normalize({...order, delivery: {date: null, time: null}}).delivery, undefined);
   assert.deepEqual(normalize({...order, delivery: {time: delivery.time}}).delivery, {date: null, time: delivery.time});
@@ -54,13 +56,14 @@ test('MySQLで同時再送・変更の競合・明細失敗時のロールバッ
   const answers = await Promise.all([save(pool, data), save(pool, data)]);
   assert.deepEqual(answers.sort(), ['created', 'duplicate']);
   assert.equal((await listOrders(pool))[0].delivery, null);
-  const withDelivery = normalize({...order, delivery});
+  const withDelivery = normalize({...order, delivery, shipment});
   assert.equal(await save(pool, {...withDelivery, amount: '541.00'}), 'conflict');
   assert.equal((await listOrders(pool))[0].delivery, null);
   assert.deepEqual(await Promise.all([save(pool, withDelivery), save(pool, withDelivery)]), ['duplicate', 'duplicate']);
   assert.equal(await save(pool, data), 'duplicate');
   assert.equal(await save(pool, {...data, amount: '541.00'}), 'conflict');
   assert.equal(await save(pool, {...withDelivery, delivery: {...delivery, time: '18時〜20時'}}), 'conflict');
+  assert.equal(await save(pool, {...withDelivery, shipment: {...shipment, address: '変更した住所'}}), 'conflict');
   const [items] = await pool.query('SELECT source_sku, quantity, options FROM order_items ORDER BY source_line_id');
   assert.deepEqual(items.map(row => [row.source_sku, row.quantity, row.options['名入れのお名前']]),
     order.lines.map(line => [line.sku, line.quantity, line.options['名入れのお名前']]));
@@ -71,6 +74,9 @@ test('MySQLで同時再送・変更の競合・明細失敗時のロールバッ
   assert.equal(listing.length, 1);
   assert.equal(listing[0].number, order.displayNumber);
   assert.deepEqual(listing[0].delivery, delivery);
+  assert.equal(listing[0].shipment, undefined);
+  const [[shippingRow]] = await pool.query('SELECT destination FROM welcart_order_shipment');
+  assert.deepEqual(shippingRow.destination, shipment);
   assert.deepEqual(listing[0].lines.map(line => [line.sku, line.quantity, line.personalization]),
     order.lines.map(line => [line.sku, line.quantity, line.options['名入れのお名前']]));
   assert.equal(await save(pool, {...withDelivery, orderId: '987652', displayNumber: '00987652'}), 'created');
@@ -85,7 +91,7 @@ test('OMSの既存ログインで認可された利用者にだけ受注原文�
   const server = makeServer(token, async () => 'created', async () => {
     queries++;
     return stored;
-  }, async cookie => cookie === 'oms_s=test-staff');
+  }, async cookie => cookie === 'oms_s=test-staff', async ids => ids.map(id => ({id, destination: shipment})));
   t.after(() => server.close());
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -97,5 +103,11 @@ test('OMSの既存ログインで認可された利用者にだけ受注原文�
   assert.equal(answer.status, 200);
   assert.equal(answer.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await answer.json(), {result: 'ok', orders: stored});
+  const shippingUrl = url + '?shipping=1002';
+  assert.equal((await fetch(shippingUrl)).status, 403);
+  assert.equal((await fetch(shippingUrl, {headers: {cookie: 'oms_s=test-worker'}})).status, 403);
+  const staff = {headers: {cookie: 'oms_s=test-staff'}};
+  assert.equal((await fetch(url + '?shipping=1002,bad', staff)).status, 400);
+  assert.deepEqual(await (await fetch(shippingUrl, staff)).json(), {result: 'ok', shipments: [{id: '1002', destination: shipment}]});
   assert.equal(queries, 1);
 });

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce 検証受注 → OMS v2
  * Description: Hostinger検証店で確定した注文をOMS v2に送信します。
- * Version: 0.3.0
+ * Version: 0.4.0
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -20,7 +20,7 @@ function luna_oms_intake_order( $id ) {
 
 	$row = $wpdb->get_row(
 		$wpdb->prepare(
-			"SELECT order_date, order_delivery_date, order_delivery_time,
+			"SELECT order_date, order_delivery_date, order_delivery_time, order_delivery,
 			 CAST(order_item_total_price - order_usedpoint + order_discount +
 			 order_shipping_charge + order_cod_fee + order_tax AS DECIMAL(14,2)) AS total
 			 FROM {$wpdb->prefix}usces_order WHERE ID = %d",
@@ -58,6 +58,23 @@ function luna_oms_intake_order( $id ) {
 	$delivery_date = trim( (string) $row['order_delivery_date'] );
 	$delivery_time = (string) $row['order_delivery_time'];
 	$no_preference = array( '', 'Non-request', __( 'Non-request', 'usces_dual' ) );
+	$ship_to = function_exists( 'wel_safe_unserialize' ) ? wel_safe_unserialize( $row['order_delivery'] ) : null;
+	$shipment = null;
+	if ( is_array( $ship_to ) && in_array( $ship_to['country'] ?? 'JP', array( '', 'JP' ), true ) ) {
+		$postal_code = trim( (string) ( $ship_to['zipcode'] ?? '' ) );
+		$name = trim( ( $ship_to['name1'] ?? '' ) . ' ' . ( $ship_to['name2'] ?? '' ) );
+		$address = trim( ( $ship_to['pref'] ?? '' ) . ( $ship_to['address1'] ?? '' ) . ( $ship_to['address2'] ?? '' ) );
+		$phone = trim( (string) ( $ship_to['tel'] ?? '' ) );
+		if ( preg_match( '/\A[0-9]{3}-?[0-9]{4}\z/', $postal_code ) && $name && $address && $phone ) {
+			$shipment = array(
+				'postalCode' => $postal_code,
+				'name'       => $name,
+				'address'    => $address,
+				'building'   => trim( (string) ( $ship_to['address3'] ?? '' ) ),
+				'phone'      => $phone,
+			);
+		}
+	}
 
 	return array(
 		'version'       => 1,
@@ -72,6 +89,7 @@ function luna_oms_intake_order( $id ) {
 			'date' => $delivery_date === '0000-00-00' || in_array( $delivery_date, $no_preference, true ) ? null : $delivery_date,
 			'time' => in_array( $delivery_time, $no_preference, true ) ? null : $delivery_time,
 		),
+		'shipment'      => $shipment,
 	);
 }
 
