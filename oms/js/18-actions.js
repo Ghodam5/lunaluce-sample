@@ -333,6 +333,9 @@
     }
     function downloadOrderCsv(content, filename) {
       const blob = new Blob([new Uint8Array([0xef, 0xbb, 0xbf]), content], { type: 'text/csv;charset=utf-8;' });
+      downloadOrderFile(blob, filename);
+    }
+    function downloadOrderFile(blob, filename) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -367,6 +370,8 @@
       else if (name === 'open-welcart') openWelcartDetails(el.dataset.id);
       else if (name === 'print-welcart') printWelcartOrders(state.welcartOrders.filter(order => order.id === el.dataset.id));
       else if (name === 'print-selected-welcart') printWelcartOrders(selectedWelcartOrders());
+      else if (name === 'save-welcart-work') downloadWelcartWork(state.welcartOrders.filter(order => order.id === el.dataset.id));
+      else if (name === 'save-selected-welcart-work') downloadWelcartWork(selectedWelcartOrders());
       else if (name === 'quick-status') quickChangeStatus(el);
       else if (name === 'open-order') openOrderDrawer(el.dataset.id);
       else if (name === 'close-drawer') closeOrderDrawer();

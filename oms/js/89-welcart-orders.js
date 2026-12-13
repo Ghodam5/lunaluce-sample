@@ -77,7 +77,8 @@ function openWelcartDetails(id) {
   dialog.setAttribute('aria-label', 'Welcart受注の名入れ詳細');
   dialog.innerHTML = '<form method="dialog" class="actions"><button>閉じる</button>' +
     '<button type="button" data-action="print-welcart" data-id="' + escapeHtml(id) +
-    '">制作指示書を印刷・PDF保存</button></form>' + welcartWorkOrder(order);
+    '">制作指示書を印刷・PDF保存</button><button type="button" data-action="save-welcart-work" data-id="' +
+    escapeHtml(id) + '">制作指示書を保存（HTML）</button></form>' + welcartWorkOrder(order);
   document.body.appendChild(dialog);
   dialog.addEventListener('close', () => dialog.remove(), {once: true});
   dialog.showModal();
@@ -85,6 +86,16 @@ function openWelcartDetails(id) {
 
 function printWelcartOrders(orders) {
   if (orders.length) printWorkOrderDocument(orders.map(welcartWorkOrder).join('<hr>'));
+}
+
+function downloadWelcartWork(orders) {
+  if (!orders.length) return;
+  const body = '<!doctype html><html lang="ja"><meta charset="utf-8"><title>Welcart 制作指示書</title>' +
+    '<style>body{font:16px/1.5 sans-serif;margin:2rem auto;padding:0 1rem;max-width:52rem}' +
+    '.wo-title{font-size:1.5rem;font-weight:bold}.wo-sec{border-top:1px solid #888;break-inside:avoid}' +
+    'dd{margin:.25rem 0 1rem}</style><body>' + orders.map(welcartWorkOrder).join('<hr>') + '</body></html>';
+  const suffix = orders.length === 1 ? orders[0].number : 'selected';
+  downloadOrderFile(new Blob([body], {type: 'text/html;charset=utf-8'}), 'lunaluce_welcart_work_' + suffix + '.html');
 }
 
 function welcartShippingCsv(orders, shipments) {
@@ -110,6 +121,7 @@ function renderWelcartExports(host, orders) {
   host.innerHTML = '<section class="panel"><h2>Welcartの制作指示・送り状CSV</h2><p>選択中 ' + orders.length +
     '件　' + orders.map(order => escapeHtml(order.number)).join('、') + '</p><div class="actions">' +
     '<button type="button" data-action="print-selected-welcart">制作指示書を印刷・PDF保存</button>' +
+    '<button type="button" data-action="save-selected-welcart-work">制作指示書を保存（HTML）</button>' +
     '<button type="button" data-welcart-csv-load>送り状CSVを作る</button>' +
     '<button type="button" data-welcart-csv-download hidden>送り状CSVをダウンロード</button></div>' +
     '<p>配送会社の取り込み画面で列を割り当てるためのCSVです。1注文を1行で出します。</p>' +
@@ -143,7 +155,8 @@ function renderWelcartExports(host, orders) {
   });
   download.addEventListener('click', () => {
     if (preview.textContent && !piiHidden()) {
-      downloadOrderCsv(preview.textContent, 'lunaluce_welcart_shipping_' + TODAY + '.csv');
+      const suffix = orders.length === 1 ? orders[0].number : 'selected';
+      downloadOrderCsv(preview.textContent, 'lunaluce_welcart_shipping_' + suffix + '.csv');
     }
   });
 }
