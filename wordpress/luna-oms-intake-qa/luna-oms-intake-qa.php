@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce 検証受注 → OMS v2
  * Description: Hostinger検証店で確定した注文をOMS v2に送信します。
- * Version: 0.2.0
+ * Version: 0.3.0
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -20,7 +20,8 @@ function luna_oms_intake_order( $id ) {
 
 	$row = $wpdb->get_row(
 		$wpdb->prepare(
-			"SELECT order_date, CAST(order_item_total_price - order_usedpoint + order_discount +
+			"SELECT order_date, order_delivery_date, order_delivery_time,
+			 CAST(order_item_total_price - order_usedpoint + order_discount +
 			 order_shipping_charge + order_cod_fee + order_tax AS DECIMAL(14,2)) AS total
 			 FROM {$wpdb->prefix}usces_order WHERE ID = %d",
 			$id
@@ -54,6 +55,10 @@ function luna_oms_intake_order( $id ) {
 		);
 	}
 
+	$delivery_date = trim( (string) $row['order_delivery_date'] );
+	$delivery_time = (string) $row['order_delivery_time'];
+	$no_preference = array( '', 'Non-request', __( 'Non-request', 'usces_dual' ) );
+
 	return array(
 		'version'       => 1,
 		'source'        => wp_parse_url( home_url(), PHP_URL_HOST ),
@@ -63,6 +68,10 @@ function luna_oms_intake_order( $id ) {
 		'currency'      => 'JPY',
 		'amount'        => (string) $row['total'],
 		'lines'         => $lines,
+		'delivery'      => array(
+			'date' => $delivery_date === '0000-00-00' || in_array( $delivery_date, $no_preference, true ) ? null : $delivery_date,
+			'time' => in_array( $delivery_time, $no_preference, true ) ? null : $delivery_time,
+		),
 	);
 }
 
