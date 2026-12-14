@@ -2,6 +2,11 @@
     function renderMain(host) {
       host.setAttribute('role', 'main');
       host.innerHTML = '<div data-tab-panel="dashboard"></div><div data-tab-panel="simulator" hidden></div><div data-tab-panel="carrier" hidden></div><div data-tab-panel="builder" hidden></div><div data-tab-panel="channels" hidden></div><div data-tab-panel="voice" hidden></div><div data-tab-panel="worklog" hidden></div><div data-tab-panel="namerules" hidden></div><div data-tab-panel="reference" hidden></div>';
+      host.querySelectorAll('[data-tab-panel]').forEach(panel => {
+        panel.id = 'oms-panel-' + panel.dataset.tabPanel;
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', 'oms-tab-' + panel.dataset.tabPanel);
+      });
       mountOrdered(host.querySelector('[data-tab-panel="dashboard"]'), [{ name: 'tab-dashboard', render: renderDashboard }]);
       mountOrdered(host.querySelector('[data-tab-panel="simulator"]'), [{ name: 'tab-simulator', render: renderSimulatorTab }]);
       mountOrdered(host.querySelector('[data-tab-panel="carrier"]'), [{ name: 'tab-carrier', render: renderCarrierTab }]);

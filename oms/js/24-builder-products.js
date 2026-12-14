@@ -346,9 +346,9 @@
         '<p class="muted">' + (p.edit ? '商品番号 ' + escapeHtml(p.id) + '（変わりません）' : '商品番号は自動で ' + escapeHtml(p.id) + ' になります。') + '</p>' +
         '<h3>刺繍の種類</h3><label class="fld"><span>この商品の刺繍</span><select data-f="embroideryId"><option value="">選ばない</option>' +
         state.nameRules.embroidery.map(item => '<option value="' + escapeHtml(item.id) + '"' + (p.embroideryId === item.id ? ' selected' : '') + '>' + escapeHtml(item.name) + '</option>').join('') +
-        '</select></label><p class="muted">「名入れの決まり」で種類を登録できます。ここでの選択はOMSの下書きです。</p>' +
+        '</select></label><p class="muted">選んだ時点のルールを商品に保存します。変更したルールを使うときは選び直してください。</p>' +
         (embroidery ? '<p class="muted">選択中：' + escapeHtml(embroidery.name) + ' ／ ' +
-          (embroidery.mode === 'letter' ? '一文字' : embroidery.mode === 'free' ? '自由文・上限' + escapeHtml(embroidery.limit) + '文字' :
+          (embroidery.mode === 'letter' ? '一文字' : embroidery.mode === 'free' ? '自由文・基本価格に' + escapeHtml(embroidery.limit ?? 20) + '文字、上限' + escapeHtml(embroidery.max ?? embroidery.limit ?? 20) + '文字、超過1文字' + escapeHtml(embroidery.fee ?? 0) + '円' :
             '定型文：' + escapeHtml(embroidery.phrases || '未登録')) + '</p>' : '') +
         '<h3>販売期間（いつから・いつまで出すか）</h3>' + builderSalePeriodBlock(p) +
         '<div data-jump="price"><h3>種類と価格（税込）</h3><ol class="skus">' + p.skus.map(function (s, i) {
@@ -367,16 +367,16 @@
         '<h3>楽天・Yahooへ</h3><p class="muted">左の一覧の「楽天・Yahoo用に書き出す」で、この下書きの商品（新しい商品と編集した商品）を各店の一括登録ファイル（CSV）にします。</p>';
     }
     function builderHostingerProduct(p) {
-      if (p?.embroideryId) {
-        showToast('刺繍付き商品の反映には、Welcartの入力・料金の照合が必要です。下書きはOMSに保存されます。');
-        return;
-      }
       if (!p || !p.code || !p.title.trim() || !builderSyncPhotos(p).length ||
           p.skus.some(sku => !(Number(sku.price) > 0))) {
         showToast('商品コード・商品名・写真・SKUの価格を入力してください。');
         return;
       }
       const row = builderProductRow(p);
+      if (p.embroideryId) {
+        row.embroidery = embroideryRuleOf(p.embroidery || state.nameRules.embroidery.find(item => item.id === p.embroideryId));
+        if (!row.embroidery) { showToast('刺繍の文字数、料金または定型文を確認してから、商品で選び直してください。'); return; }
+      }
       row.stock = cloneData(builderProductStock(p));
       if (row.stock.status === 'wait' && !row.stock.eta) {
         showToast('入荷予定日を入力してください。');

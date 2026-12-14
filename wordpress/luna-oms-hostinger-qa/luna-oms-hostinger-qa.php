@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce OMS 商品反映（Hostinger検証店）
  * Description: 管理者が確認したOMSの商品を検証用Welcartに反映する。
- * Version: 1.0.1
+ * Version: 1.1.0
  */
 defined( 'ABSPATH' ) || exit;
 
@@ -141,7 +141,15 @@ function luna_hq_reflect( $draft, $dry ) {
 		( 'wait' === $state && ( ! preg_match( '/\A(\d{4})-(\d{2})-(\d{2})\z/', $eta, $date ) || ! checkdate( (int) $date[2], (int) $date[3], (int) $date[1] ) ) ) ) {
 		throw new RuntimeException( '商品番号、商品コード、商品名、在庫状態、または入荷予定日を確認してください。' );
 	}
-	if ( ! empty( $p['hasName'] ) || ! empty( $p['spec']['fields'] ) || (int) ( $p['minq'] ?? 1 ) !== 1 || ! empty( $row['sale'] ) ) {
+	$embroidery = null;
+	if ( isset( $row['embroidery'] ) ) {
+		if ( ! function_exists( 'luna_emb_profile' ) || ! function_exists( 'wel_add_opt_data' ) ||
+			! function_exists( 'wel_update_opt_data_by_id' ) || ! function_exists( 'wel_get_opts' ) ) {
+			throw new RuntimeException( '検証店で刺繍の受付を利用できません。' );
+		}
+		$embroidery = luna_emb_profile( $row['embroidery'] );
+	}
+	if ( ( ! $embroidery && ! empty( $p['hasName'] ) ) || ! empty( $p['spec']['fields'] ) || (int) ( $p['minq'] ?? 1 ) !== 1 || ! empty( $row['sale'] ) ) {
 		throw new RuntimeException( 'この検証経路は、名入れ・特殊な最低数量・販売期間の設定がない単品を対象とします。' );
 	}
 	$desired = array();
@@ -154,6 +162,16 @@ function luna_hq_reflect( $draft, $dry ) {
 		}
 		$desired[ $key ] = array( 'code' => $key, 'name' => sanitize_text_field( $sku['t'] ?? $title ),
 			'price' => (string) $price, 'stock' => $states[ $state ], 'sort' => (int) $index );
+	}
+	if ( $embroidery ) {
+		$embroidery['prices'] = array();
+		foreach ( $desired as $sku ) {
+			if ( floor( (float) $sku['price'] ) !== (float) $sku['price'] ) {
+				throw new RuntimeException( '刺繍商品の税込単価は1円単位で入力してください。' );
+			}
+			$embroidery['prices'][ $sku['code'] ] = (int) $sku['price'];
+		}
+		$embroidery['version'] = substr( hash( 'sha256', wp_json_encode( $embroidery ) ), 0, 16 );
 	}
 	$photos = array_values( array_unique( $row['photos'] ?? array() ) );
 	if ( ! $desired || count( $desired ) > 20 || ! $photos || count( $photos ) > 20 ) {
@@ -186,12 +204,19 @@ function luna_hq_reflect( $draft, $dry ) {
 		if ( $post_id && ( ! is_array( $managed ) || $id !== ( $managed['omsId'] ?? '' ) ) ) {
 			throw new RuntimeException( '同じ商品コードの既存商品があります。元の商品とSKUを照合してください。' );
 		}
+		if ( ! $embroidery && ! empty( $managed['embroidery'] ) ) {
+			throw new RuntimeException( 'この商品は刺繍の受付中です。商品に割り当てる刺繍の種類を確認してください。' );
+		}
 		$current = array_column( (array) ( $post_id ? wel_get_skus( $post_id, 'sort', false ) : array() ), null, 'code' );
 		if ( array_diff_key( $current, $desired ) || ( ! empty( $managed['skuCodes'] ) && $managed['skuCodes'] !== array_keys( $desired ) ) ) {
 			throw new RuntimeException( 'Welcartに登録済みのSKUと一致しません。SKUを照合してください。' );
 		}
 		$result = array( 'message' => ( $post_id ? '更新' : '新規登録' ) . ' ' . $title . '（' . $code . '）・写真' .
 			count( $photos ) . '枚・' . $labels[ $state ] . ( 'wait' === $state ? '（入荷予定日 ' . $eta . '）' : '' ) );
+		if ( $embroidery ) {
+			$result['message'] .= '・刺繍：' . $embroidery['name'] . ( 'free' === $embroidery['mode'] ?
+				'（基本価格に' . $embroidery['included'] . '文字、上限' . $embroidery['max'] . '文字、超過1文字' . $embroidery['fee'] . '円／個）' : '' );
+		}
 		if ( $dry ) {
 			return $result;
 		}
@@ -242,12 +267,18 @@ function luna_hq_reflect( $draft, $dry ) {
 				throw new RuntimeException( 'WelcartのSKUまたは在庫状態を保存できませんでした。' );
 			}
 		}
+		if ( $embroidery ) {
+			luna_emb_save_options( $post_id, $embroidery );
+		}
 		set_post_thumbnail( $post_id, $attachments[0] );
 		$public = array(
 			'omsId' => $id, 'skuCodes' => array_keys( $desired ), 'stock' => $state, 'eta' => 'wait' === $state ? $eta : '',
 			'cats' => array_map( 'sanitize_key', is_array( $p['categories'] ?? null ) ? $p['categories'] : array() ),
 			'subs' => array_map( 'sanitize_key', is_array( $p['subs'] ?? null ) ? $p['subs'] : array() ),
 		);
+		if ( $embroidery ) {
+			$public['embroidery'] = $embroidery;
+		}
 		update_post_meta( $post_id, '_luna_oms_eta', $public['eta'] );
 		update_post_meta( $post_id, LUNA_HQ_META, $public );
 		$status = false !== ( $row['active'] ?? true ) && 'end' !== $state ? 'publish' : 'draft';
@@ -352,6 +383,7 @@ add_action( 'template_redirect', function () {
 				'image' => $images[0]['src'] ?? '', 'photos' => $images, 'sourceUrl' => get_permalink( $id ),
 				'categories' => $saved['cats'], 'subs' => $saved['subs'],
 				'stockState' => $saved['stock'], 'eta' => $saved['eta'], 'minq' => 1, 'pack' => 1,
+				'embroidery' => $saved['embroidery'] ?? null,
 			);
 		}
 	}
@@ -366,9 +398,15 @@ add_action( 'template_redirect', function () {
   const items = new Map();
   for (const item of window.LUNA_HQ_CATALOG || []) {
     if (data.products.some(p => String(p.id) === item.id || String(p.code).toLowerCase() === item.code.toLowerCase())) continue;
+    const embroidery = item.embroidery;
+    const fields = !embroidery ? [] : embroidery.mode === 'phrase' ?
+      [{k:'embroidery', part:'choice', label:'刺繍内容', req:true, opts:embroidery.phrases.map(t => ({t}))}] :
+      [{k:'embroidery', part:'area', label:'刺繍内容', req:true, lim:embroidery.max}];
+    const notes = !embroidery || embroidery.mode !== 'free' ? [] :
+      ['基本価格に' + embroidery.included + '文字を含みます。超過1文字につき1個あたり' + embroidery.fee + '円です。'];
     data.products.push(Object.assign({
-      spec: {code: item.code, pid: item.id, fields: [], skus: [], notes: []},
-      hasName: false, tags: [], category: '', petit: (item.categories || []).includes('petit')
+      spec: {code: item.code, pid: item.id, fields, skus: [], notes, requireInput: !!embroidery},
+      hasName: !!embroidery, tags: embroidery ? ['名入れ'] : [], category: '', petit: (item.categories || []).includes('petit')
     }, item));
     items.set(item.id, item);
   }
@@ -395,7 +433,7 @@ add_action( 'template_redirect', function () {
     for (const button of document.querySelectorAll('#product-buy .pcbuy, .sticky-buy button')) {
       button.disabled = blocked;
       button.setAttribute('aria-disabled', String(blocked));
-      button.textContent = blocked ? (waiting ? '入荷待ち' : '欠品') : 'Welcartで購入手続きへ';
+      button.textContent = blocked ? (waiting ? '入荷待ち' : '欠品') : item.embroidery ? 'カートに入れる' : 'Welcartで購入手続きへ';
     }
     const feedback = document.getElementById('product-feedback');
     if (feedback) feedback.textContent = '';
@@ -406,6 +444,7 @@ add_action( 'template_redirect', function () {
     if (event.target.id === 'product-sku') setTimeout(paint, 0);
   }, true);
   function buy(event) {
+    if (item.embroidery && sku() && !sku().soldout) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (sku() && !sku().soldout) location.assign(item.sourceUrl);
