@@ -23,13 +23,23 @@ function visibleWelcartOrders() {
   const words = fuzzyWords(state.query);
   return state.welcartOrders.filter(function (order) {
     const terms = [order.number, order.id].concat(order.lines.flatMap(function (line) {
-      return [line.sku, line.name, line.personalization];
+      return order.printOnly ? line.parts.map(part => part.text) : [line.sku, line.name, line.personalization];
     }));
     return !words.length || fuzzyMatch(terms.join(' '), words);
   });
 }
 
 function renderWelcartOrder(order) {
+  if (order.printOnly) {
+    const lines = order.lines.map(line => '<div class="field"><span>数量・印刷する文字</span><strong style="white-space:pre-wrap">' +
+      escapeHtml(line.quantity) + '点\n' + line.parts.map(part => escapeHtml(part.text)).join('\n') + '</strong></div>').join('');
+    return '<article class="card" data-welcart-order="' + escapeHtml(order.number) + '">' +
+      '<div class="card-bar"><label class="check">選択<input type="checkbox" aria-label="注文 ' +
+      escapeHtml(order.number) + ' を選択" data-action="toggle-welcart" data-id="' + escapeHtml(order.id) + '"' +
+      (welcartSelection.has(order.id) ? ' checked' : '') + '></label></div>' +
+      '<div class="fields"><div class="field"><span>注文番号</span><strong><span class="badge ch-WELCART">自社Welcart・印刷用</span><br>' +
+      escapeHtml(order.number) + '</strong></div>' + lines + '</div></article>';
+  }
   const requested = [order.delivery?.date, order.delivery?.time].filter(Boolean).join(' ');
   const delivery = requested ? '<div class="field"><span>到着希望日時</span><strong>' +
     escapeHtml(requested) + '</strong></div>' : '';
@@ -203,9 +213,12 @@ async function startWelcartOrders() {
         credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000)
       });
       if (response.status === 403) {
-        state.welcartOrders = [];
-        welcartSelection.clear();
-        state.welcartNotice = '';
+        const queued = piiHidden() ? (await workApi('GET', '/print-queue')).orders : [];
+        state.welcartOrders = queued;
+        const ids = new Set(queued.map(order => order.id));
+        for (const id of welcartSelection) if (!ids.has(id)) welcartSelection.delete(id);
+        state.welcartNotice = piiHidden() ?
+          '<p class="hint">管理者から渡されたWelcart受注を面付け印刷できます。</p>' : '';
       } else {
         if (!response.ok) throw new Error('Cannot load Welcart orders');
         const result = await response.json();
