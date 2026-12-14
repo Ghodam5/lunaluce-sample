@@ -133,7 +133,7 @@ function printSheetLegacyContent(value) {
   return parts.filter(part => part.text.trim());
 }
 
-function printSheetLines(orders) {
+function printSheetLines(orders, { original = false } = {}) {
   return orders.flatMap(order => {
     if (order.printOnly === true) return order.lines;
     if (!Array.isArray(order.lines)) {
@@ -143,6 +143,7 @@ function printSheetLines(orders) {
       return [{ quantity: order.qty, parts }];
     }
     return order.lines.map(line => {
+      if (line.production && !original) return line.production;
       const options = line.options || {};
       const saved = options['名入れのお名前'];
       const compound = typeof saved === 'string' && saved.trim() ? saved : line.personalization;
@@ -181,10 +182,15 @@ function printSheetCopies(lines, field, copies) {
   return text;
 }
 
-function printSheetPreview(layout) {
+function openPrintSheetWindow() {
   const win = window.open('', '_blank');
   if (!win) throw new Error('プレビューを開けません。ポップアップの許可を確認してください。');
   win.opener = null;
+  return win;
+}
+
+function printSheetPreview(layout, win = openPrintSheetWindow(), refresh, notice = '') {
+  win.document.open();
   win.document.write(layout.html);
   win.document.close();
   const controls = win.document.querySelector('button');
@@ -197,13 +203,32 @@ function printSheetPreview(layout) {
       const copy = cell.firstElementChild;
       return copy.getBoundingClientRect().height > availableHeight + 1 || copy.scrollWidth > copy.clientWidth + 1;
     });
-    status.textContent = overflowing < 0 ? '' :
+    status.textContent = overflowing < 0 ? notice :
       (overflowing + 1) + '枚目の文字が枠に収まりません。文字サイズまたは1面の寸法を調整して、プレビューを開き直してください。';
     controls.disabled = overflowing >= 0;
     return !controls.disabled;
   }
   win.document.fonts.ready.then(checkFit);
-  controls.addEventListener('click', () => { if (checkFit()) win.print(); });
+  controls.addEventListener('click', async () => {
+    if (!checkFit()) return;
+    if (!refresh) {
+      win.print();
+      return;
+    }
+    controls.disabled = true;
+    status.textContent = '注文の最新内容を確認しています。';
+    try {
+      const updated = await refresh();
+      if (updated) {
+        printSheetPreview(updated, win, refresh, '制作内容が更新されました。表示を確認してから印刷してください。');
+        return;
+      }
+      if (checkFit()) win.print();
+    } catch (error) {
+      status.textContent = error.message;
+      controls.disabled = false;
+    }
+  });
 }
 
 const PRINT_SHEET_PRESET_KEY = 'luna-oms-print-sheet-v1:';
@@ -276,7 +301,8 @@ async function requestPrintPresets(update, scope = 'personal') {
 }
 
 function openLabelSheet(orders, initialKind = 'seal') {
-  const lines = printSheetLines(orders);
+  let lines = printSheetLines(orders);
+  const assigned = orders.every(order => order.printOnly);
   const dialog = document.createElement('dialog');
   dialog.className = 'sheet-dialog';
   dialog.setAttribute('aria-label', 'シール・サンクスカードの面付け印刷');
@@ -577,7 +603,7 @@ function openLabelSheet(orders, initialKind = 'seal') {
     try {
       const result = await workApi('POST', '/print-assignments', {
         action, worker: controls.printWorker.value, expected: assignmentState.assignments,
-        orders: action === 'assign' ? orders.map(order => ({ number: order.number, lines: printSheetLines([order]) })) : []
+        orders: action === 'assign' ? orders.map(order => ({ number: order.number, lines: printSheetLines([order], { original: true }) })) : []
       });
       await readAssignments();
       status.textContent = result.count + '件の注文の担当を' + (action === 'assign' ? '登録しました。' : '解除しました。');
@@ -676,15 +702,49 @@ function openLabelSheet(orders, initialKind = 'seal') {
 
   dialog.querySelector('[data-sheet-close]').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (busy) return;
     const { values, ...settings } = readSettings();
+    const kind = controls.kind.value;
+    const layoutFor = list => printSheetLayout(values, printSheetCopies(list, settings.field, settings.copies), { ...settings, kind });
+    let win;
     try {
+      let refresh;
+      if (assigned) {
+        win = openPrintSheetWindow();
+        setBusy(true);
+        status.textContent = '担当注文の最新内容を確認しています。';
+        const numbers = orders.map(order => order.number);
+        const fetchLines = async () => {
+          const { orders: current } = await workApi('GET', '/print-assignments');
+          const available = new Map(current.map(order => [order.number, order]));
+          if (numbers.some(number => !available.has(number))) {
+            throw new Error('担当注文が変わりました。受注一覧から選び直してください。');
+          }
+          return printSheetLines(numbers.map(number => available.get(number)));
+        };
+        lines = await fetchLines();
+        let signature = JSON.stringify(lines);
+        refresh = async () => {
+          const latest = await fetchLines();
+          const next = JSON.stringify(latest);
+          if (next === signature) return null;
+          const layout = layoutFor(latest);
+          signature = next;
+          return layout;
+        };
+      }
       const text = printSheetCopies(lines, settings.field, settings.copies);
-      const layout = printSheetLayout(values, text, { ...settings, kind: controls.kind.value });
-      printSheetPreview(layout);
+      const layout = printSheetLayout(values, text, { ...settings, kind });
+      printSheetPreview(layout, win, refresh);
       status.textContent = text.length + '枚・' + layout.pageCount + 'ページのプレビューを開きました。';
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) {
+      win?.close();
+      status.textContent = error.message;
+    } finally {
+      if (assigned) setBusy(false);
+    }
   });
   document.body.appendChild(dialog);
   dialog.showModal();

@@ -56,6 +56,16 @@ test('Welcart fallback values and native OMS orders still print names and messag
     ['以前の名前', '以前の名前', '新郎新婦\nありがとう']);
 });
 
+test('a production correction changes only the edited line and keeps the assignment baseline', () => {
+  const sameSku = { sku: 'SAME', quantity: 2, options: {'お名前': '試験 花子'} };
+  const corrected = {...sameSku, production: {quantity:3,parts:[{kind:'name',text:'検証更新 花子'}]}};
+  const other = {...sameSku, quantity:1, options:{'お名前':'試験 太郎'}};
+  const order = {lines:[corrected,other]};
+  assert.deepEqual(results(order.lines,'name'), ['検証更新 花子','検証更新 花子','検証更新 花子','試験 太郎']);
+  const assignedBase = print.printSheetLines([order], {original:true});
+  assert.deepEqual(Array.from(print.printSheetCopies(assignedBase,'name','quantity')), ['試験 花子','試験 花子','試験 太郎']);
+});
+
 
 function presetRuntime(mocks = {}) {
   const context = vm.createContext({ PRINT_FONT_FAMILIES: ['Yu Mincho'], AbortSignal, ...mocks });
