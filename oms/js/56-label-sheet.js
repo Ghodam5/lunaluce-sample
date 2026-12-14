@@ -223,7 +223,7 @@ function validatePrintSheetPreset(kind, settings) {
   };
 }
 
-function readPrintSheetPreset(kind) {
+function readBrowserPrintPreset(kind) {
   try {
     const saved = JSON.parse(localStorage.getItem(PRINT_SHEET_PRESET_KEY + kind) || 'null');
     return saved ? validatePrintSheetPreset(kind, saved) : null;
@@ -232,13 +232,29 @@ function readPrintSheetPreset(kind) {
   }
 }
 
-function savePrintSheetPreset(kind, settings) {
-  const preset = validatePrintSheetPreset(kind, settings);
-  try {
-    localStorage.setItem(PRINT_SHEET_PRESET_KEY + kind, JSON.stringify(preset));
-  } catch (error) {
-    throw new Error('このブラウザに印刷設定を保存できませんでした。');
+
+async function requestPrintPresets(update) {
+  const request = { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(8000) };
+  if (update) {
+    request.method = 'POST';
+    request.headers = { 'Content-Type': 'application/json' };
+    request.body = JSON.stringify(update);
   }
+  const response = await fetch('/work-api/print-presets', request);
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload?.ok || !payload.presets) {
+    throw new Error(payload?.error || 'OMSの印刷設定を読み書きできません。');
+  }
+  const presets = {};
+  for (const kind of Object.keys(PRINT_SHEET_TYPES)) {
+    const record = payload.presets[kind];
+    if (!record) continue;
+    if (typeof record.revision !== 'string' || !/^[a-f0-9-]{36}$/.test(record.revision)) {
+      throw new Error('OMSに保存した印刷設定を読めません。');
+    }
+    presets[kind] = { revision: record.revision, settings: validatePrintSheetPreset(kind, record.settings) };
+  }
+  return presets;
 }
 
 function openLabelSheet(orders, initialKind = 'seal') {
@@ -264,18 +280,25 @@ function openLabelSheet(orders, initialKind = 'seal') {
     '<label data-sheet-heading hidden>カード共通の見出し<input name="heading" value="THANK YOU" maxlength="100"></label>' +
     '<details><summary>1面の寸法と余白</summary><div class="sheet-dimensions">' + inputs(PRINT_SHEET_FIELDS.slice(3)) + '</div></details>' +
     '<p>確認文や選択条件は印刷しません。選んだ内容が空の明細は省きます。<br><span data-sheet-count aria-live="polite"></span></p>' +
-    '<p>シールとサンクスカードの設定を、このブラウザに別々に保存できます。</p>' +
+    '<p>シールとカードの設定は、このOMSアカウントに保存されます。</p>' +
     '<div class="sheet-buttons"><button type="submit">プレビューを開く</button>' +
-    '<button type="button" data-sheet-save>この設定を保存</button>' +
+    '<button type="button" data-sheet-save>この設定をOMSに保存</button>' +
     '<button type="button" data-sheet-load disabled>保存した設定を呼び出す</button>' +
+    '<button type="button" data-sheet-migrate hidden>このブラウザの設定を引き継ぐ</button>' +
     '<button type="button" data-sheet-close>閉じる</button></div>' +
     '<p role="status"></p></form>';
   const form = dialog.querySelector('form');
   const controls = form.elements;
   const status = form.querySelector('[role="status"]');
 
+
   const loadButton = form.querySelector('[data-sheet-load]');
   const saveButton = form.querySelector('[data-sheet-save]');
+  const migrateButton = form.querySelector('[data-sheet-migrate]');
+  const editable = form.querySelectorAll('input, select');
+  let presets = {};
+  let serverReady = false;
+  let busy = false;
 
   function readSettings() {
     const data = new FormData(form);
@@ -295,17 +318,31 @@ function openLabelSheet(orders, initialKind = 'seal') {
     form.querySelector('[data-sheet-count]').textContent = matching.length
       ? '印刷対象 ' + matching.length + '明細・' + count + '枚' + (skipped ? '（指定した内容がない明細 ' + skipped + '件）' : '')
       : '選んだ注文で印刷できる内容が見つかりません。名入れ詳細を確認してください。';
-    form.querySelector('button[type="submit"]').disabled = !matching.length;
+    form.querySelector('button[type="submit"]').disabled = busy || !matching.length;
   }
 
-  function indicateSaved(preset) {
-    loadButton.disabled = !preset;
-    saveButton.textContent = preset ? 'この設定で上書き保存' : 'この設定を保存';
+
+  function updateActions() {
+    const kind = controls.kind.value;
+    const saved = presets[kind];
+    loadButton.disabled = busy;
+    saveButton.disabled = busy || !serverReady;
+    saveButton.textContent = saved ? 'この設定で上書き保存' : 'この設定をOMSに保存';
+    migrateButton.hidden = !serverReady || !!saved || !readBrowserPrintPreset(kind);
+    migrateButton.disabled = busy;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    editable.forEach(control => { control.disabled = value; });
+    form.setAttribute('aria-busy', String(value));
+    updateCount();
+    updateActions();
   }
 
   function applyKind() {
     const kind = controls.kind.value;
-    const saved = readPrintSheetPreset(kind);
+    const saved = presets[kind]?.settings;
     const settings = saved || {
       paper: 'A4', family: 'serif', field: 'combined', copies: 'quantity',
       heading: kind === 'card' ? 'THANK YOU' : '', values: PRINT_SHEET_TYPES[kind]
@@ -323,16 +360,49 @@ function openLabelSheet(orders, initialKind = 'seal') {
     }
     PRINT_SHEET_FIELDS.forEach(([key]) => { controls[key].value = settings.values[key]; });
     dialog.querySelector('[data-sheet-heading]').hidden = kind !== 'card';
-    indicateSaved(saved);
+    updateActions();
     updateCount();
-    status.textContent = saved ? PRINT_SHEET_TYPES[kind].label + 'の保存した設定を読み込みました。' : '';
+    status.textContent = saved ? PRINT_SHEET_TYPES[kind].label + 'の設定をOMSから読み込みました。' : '';
+  }
+
+  async function refreshPresets(showEmpty) {
+    setBusy(true);
+    status.textContent = 'OMSの印刷設定を読み込んでいます。';
+    try {
+      presets = await requestPrintPresets();
+      serverReady = true;
+      applyKind();
+      if (showEmpty && !presets[controls.kind.value]) status.textContent = 'この種類の設定はOMSにまだ保存されていません。';
+    } catch (error) {
+      serverReady = false;
+      status.textContent = error.message;
+    } finally { setBusy(false); }
+  }
+
+  async function storePreset(settings, migrate) {
+    const kind = controls.kind.value;
+    try {
+      const revision = migrate ? null : presets[kind]?.revision || null;
+      const cleaned = validatePrintSheetPreset(kind, settings);
+      setBusy(true);
+      status.textContent = '印刷設定をOMSに保存しています。';
+      presets = await requestPrintPresets({ kind, revision, settings: cleaned });
+      applyKind();
+      status.textContent = PRINT_SHEET_TYPES[kind].label + (migrate ? 'の設定をブラウザからOMSに引き継ぎました。' : 'の印刷設定をOMSに保存しました。');
+    } catch (error) {
+      status.textContent = error.message;
+    } finally { setBusy(false); }
   }
 
   form.addEventListener('input', () => { status.textContent = ''; });
   controls.field.addEventListener('change', updateCount);
   controls.copies.addEventListener('change', updateCount);
   controls.kind.addEventListener('change', applyKind);
-  loadButton.addEventListener('click', applyKind);
+  loadButton.addEventListener('click', () => refreshPresets(true));
+  migrateButton.addEventListener('click', () => {
+    const previous = readBrowserPrintPreset(controls.kind.value);
+    if (previous) storePreset(previous, true);
+  });
   saveButton.addEventListener('click', () => {
     if (!form.checkValidity()) {
       const details = form.querySelector(':invalid')?.closest('details');
@@ -340,17 +410,11 @@ function openLabelSheet(orders, initialKind = 'seal') {
       form.reportValidity();
       return;
     }
-    try {
-      const kind = controls.kind.value;
-      savePrintSheetPreset(kind, readSettings());
-      indicateSaved(true);
-      status.textContent = PRINT_SHEET_TYPES[kind].label + 'の印刷設定をこのブラウザに保存しました。';
-    } catch (error) {
-      status.textContent = error.message;
-    }
+    storePreset(readSettings(), false);
   });
   controls.kind.value = initialKind;
   applyKind();
+
   dialog.querySelector('[data-sheet-close]').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
   form.addEventListener('submit', event => {
@@ -365,4 +429,5 @@ function openLabelSheet(orders, initialKind = 'seal') {
   });
   document.body.appendChild(dialog);
   dialog.showModal();
+  refreshPresets(false);
 }

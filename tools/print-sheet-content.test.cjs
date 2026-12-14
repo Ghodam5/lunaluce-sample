@@ -57,58 +57,54 @@ test('Welcart fallback values and native OMS orders still print names and messag
 });
 
 
-function presetRuntime(savedEntries) {
-  const context = vm.createContext({
-    PRINT_FONT_FAMILIES: ['Yu Mincho'],
-    localStorage: {
-      getItem(key) { return savedEntries.get(key) ?? null; },
-      setItem(key, value) { savedEntries.set(key, value); }
-    }
-  });
+function presetRuntime(mocks = {}) {
+  const context = vm.createContext({ PRINT_FONT_FAMILIES: ['Yu Mincho'], AbortSignal, ...mocks });
   vm.runInContext(fs.readFileSync(require.resolve('../oms/js/56-label-sheet.js'), 'utf8'), context);
   return context;
 }
 
-const sealPreset = {
-  paper: 'A4', family: 'sans', field: 'combined', copies: 'quantity', heading: '',
-  values: { cols: 4, rows: 3, width: 36, height: 25, left: 9.5, top: 13, gapX: 5, gapY: 4, size: 10 }
-};
-const cardPreset = {
-  paper: 'A5', family: 'Yu Mincho', field: 'name', copies: 'quantity', heading: 'いつもありがとうございます',
+const storedSettings = {
+  paper: 'A5', family: 'Yu Mincho', field: 'name', copies: 'quantity', heading: 'ありがとうございます',
   values: { cols: 1, rows: 3, width: 91, height: 55, left: 15, top: 8, gapX: 4, gapY: 3, size: 11 }
 };
-const plain = value => JSON.parse(JSON.stringify(value));
 
-test('print presets survive a reload and keep each print type independent', () => {
-  const storage = new Map();
-  const first = presetRuntime(storage);
-  first.savePrintSheetPreset('seal', {...sealPreset, orders: ['test-order']});
-  first.savePrintSheetPreset('card', cardPreset);
-  const reloaded = presetRuntime(storage);
-  assert.deepEqual(plain(reloaded.readPrintSheetPreset('seal')), sealPreset);
-  assert.deepEqual(plain(reloaded.readPrintSheetPreset('card')), cardPreset);
-  reloaded.savePrintSheetPreset('seal', {...sealPreset, field: 'message'});
-  assert.equal(reloaded.readPrintSheetPreset('seal').field, 'message');
-  assert.deepEqual(plain(reloaded.readPrintSheetPreset('card')), cardPreset);
-  assert.ok([...storage.values()].every(value => !value.includes('test-order')));
+test('old browser settings can be read for migration without changing either local entry', () => {
+  const keys = [];
+  const printPresets = presetRuntime({
+    localStorage: { getItem(key) { keys.push(key); return key.endsWith(':card') ? JSON.stringify(storedSettings) : '{broken'; } }
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(printPresets.readBrowserPrintPreset('card'))), storedSettings);
+  assert.equal(printPresets.readBrowserPrintPreset('seal'), null);
+  assert.deepEqual(keys, ['luna-oms-print-sheet-v1:card', 'luna-oms-print-sheet-v1:seal']);
 });
 
-test('bad geometry and malformed presets do not overwrite the other settings', () => {
-  const storage = new Map();
-  const printPresets = presetRuntime(storage);
-  printPresets.savePrintSheetPreset('seal', sealPreset);
-  assert.throws(() => printPresets.savePrintSheetPreset('seal', {...sealPreset, paper: 'A5'}), /用紙に収まる/);
-  assert.deepEqual(plain(printPresets.readPrintSheetPreset('seal')), sealPreset);
-  storage.set('luna-oms-print-sheet-v1:card', '{broken');
-  assert.equal(printPresets.readPrintSheetPreset('card'), null);
-  assert.deepEqual(plain(printPresets.readPrintSheetPreset('seal')), sealPreset);
+test('OMS save goes through a same-origin session and migration uses an empty revision', async () => {
+  const calls = [];
+  const printPresets = presetRuntime({ fetch: async (url, request) => {
+    calls.push({ url, request });
+    return {ok: true, json: async () => ({ok: true, presets: {
+      card: {revision: '8d73588a-77b4-4876-92be-61b7854e750d', settings: storedSettings}
+    }})};
+  } });
+  const settings = printPresets.validatePrintSheetPreset('card', {...storedSettings, orderNumbers:['fixture']});
+  const result = await printPresets.requestPrintPresets({kind:'card', revision:null, settings});
+  assert.equal(calls[0].url,'/work-api/print-presets');
+  assert.equal(calls[0].request.credentials,'same-origin');
+  assert.equal(calls[0].request.method,'POST');
+  assert.equal(JSON.parse(calls[0].request.body).revision,null);
+  assert.ok(!calls[0].request.body.includes('fixture'));
+  assert.equal(result.card.settings.paper,'A5');
+  await printPresets.requestPrintPresets();
+  assert.equal(calls[1].request.method,undefined);
 });
 
-test('browser storage failure is reported and does not simulate a saved preset', () => {
-  const storage = new Map();
-  const printPresets = presetRuntime(storage);
-  printPresets.localStorage.setItem = () => { throw new Error('blocked'); };
-  assert.throws(() => printPresets.savePrintSheetPreset('card', cardPreset), /保存できません/);
-  assert.equal(printPresets.readPrintSheetPreset('card'), null);
+test('a rejected server update does not return a successful preset', async () => {
+  const printPresets = presetRuntime({ fetch: async () => ({
+    ok:false, json:async () => ({ok:false, error:'別の画面で印刷設定が更新されました'})
+  }) });
+  await assert.rejects(printPresets.requestPrintPresets(), /別の画面で/);
+  assert.throws(() => printPresets.validatePrintSheetPreset('card',{
+    ...storedSettings, values:{...storedSettings.values, left:100}
+  }), /用紙に収まる/);
 });
 

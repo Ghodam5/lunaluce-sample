@@ -74,5 +74,11 @@
     .sheet-form summary { cursor: pointer; font-weight: 650; }
     .sheet-dimensions { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 12px; margin-top: 10px; }
     .sheet-form [role="status"] { color: #7b3923; }
-    [data-part="order-list"] .batch.sheet-open { background: var(--ivory-warm); color: var(--forest); }
-    [data-part="order-list"] .batch.sheet-open:disabled { opacity: .65; cursor: default; }
+    [data-part="order-list"] .batch.sheet-open { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; border: 1px solid #75301f; background: #8b3d27; color: #fff; box-shadow: 0 2px 4px #57221238; }
+    [data-part="order-list"] .sheet-open strong, [data-part="order-list"] .sheet-open small { display: block; color: inherit; }
+    [data-part="order-list"] .sheet-open strong { font-size: 16px; }
+    [data-part="order-list"] .sheet-open small { font-size: 12px; font-weight: 500; }
+    [data-part="order-list"] .sheet-open-icon { font-size: 23px; line-height: 1; }
+    [data-part="order-list"] .batch.sheet-open:enabled:hover { background: #73301e; color: #fff; }
+    [data-part="order-list"] .batch.sheet-open:focus-visible { outline: 2px solid #8b3d27; outline-offset: 3px; }
+    [data-part="order-list"] .batch.sheet-open:disabled { background: #e6dbd3; color: #5b4a41; border-color: #b7a497; box-shadow: none; cursor: default; }
