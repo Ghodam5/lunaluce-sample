@@ -68,6 +68,17 @@
     .sheet-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
     .sheet-buttons button { background: var(--ivory-warm); color: var(--forest); border: 1px solid #8b8984; border-radius: 8px; padding: 8px 12px; }
     .sheet-buttons button[type="submit"] { background: var(--forest); color: white; }
+    .sheet-presets { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr); gap: 12px; padding: 12px; background: #f6eeea; border: 1px solid #c19b8a; border-radius: 9px; }
+    .sheet-presets label { font-weight: 700; }
+    .sheet-presets select { border-color: #956450; background: #fff; color: var(--forest); }
+    .sheet-save-panel { border-top: 1px solid var(--line); padding-top: 10px; }
+    .sheet-new-preset { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 9px 0 8px; }
+    .sheet-new-preset label { flex: 1 1 12rem; }
+    .sheet-new-preset button { background: #8b3d27; color: #fff; border: 1px solid #75301f; border-radius: 8px; padding: 8px 12px; }
+    .sheet-new-preset button:enabled:hover { background: #73301e; }
+    .sheet-form :is(button, input, select):focus-visible { outline: 2px solid #8b3d27; outline-offset: 2px; }
+    .sheet-form button:disabled { background: #f0eeeb; color: #615952; border-color: #c9c0ba; cursor: default; }
+    @media (max-width: 520px) { .sheet-presets { grid-template-columns: 1fr; } }
 
     .sheet-form [hidden] { display: none; }
     .sheet-form details { grid-column: 1 / -1; }
