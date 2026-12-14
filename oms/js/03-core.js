@@ -35,14 +35,20 @@
     const HEADER_TABS = [
       { id: 'dashboard', label: '統合受注' },
       { id: 'simulator', label: '加工・CSV' },
-      { id: 'carrier', label: '契約送料' },
       { id: 'builder', label: 'サイトビルダー' },
       { id: 'channels', label: '販路と価格' },
       { id: 'voice', label: 'お客様の声' },
-      { id: 'worklog', label: '作業ログ' },
       { id: 'namerules', label: '名入れの決まり' },
-      { id: 'reference', label: 'システム・資料' }
+      { id: 'system', label: 'システム・資料' }
     ];
+    const SYSTEM_TABS = [
+      { id: 'reference', label: '資料' },
+      { id: 'carrier', label: '契約送料' },
+      { id: 'worklog', label: '作業ログ' }
+    ];
+    function isSystemTab(id) {
+      return SYSTEM_TABS.some(function (tab) { return tab.id === id; });
+    }
     const CHANNELS = [
       { id: 'ALL', label: 'すべて' },
       { id: 'WELCART', label: '自社Welcart' },
