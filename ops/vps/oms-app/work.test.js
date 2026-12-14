@@ -11,7 +11,7 @@ function start(dir) {
   return new Promise(ok => p.stdout.once('data', () => ok({ p, url: 'http://127.0.0.1:' + port })));
 }
 function as(base, user, role) {
-  const h = { 'content-type': 'application/json', 'x-oms-user': user, 'x-oms-role': role, 'x-forwarded-host': 'oms.test' };
+  const h = { 'content-type': 'application/json', 'x-oms-user': user, 'x-oms-role': role, 'x-forwarded-host': 'oms.test', origin: 'https://oms.test' };
   const go = async (method, p, b) => { const r = await fetch(base + '/work-api' + p, { method, headers: h, body: b ? JSON.stringify(b) : undefined }); return { status: r.status, body: await r.json() }; };
   return { get: p => go('GET', p), post: (p, b) => go('POST', p, b) };
 }
@@ -100,4 +100,42 @@ test('5年より古い月の作業ログを消す', () => {
   process.env.AUTH_DIR = env;
   a.deepEqual(gone.sort(), ['2021-10.jsonl']);
   a.deepEqual(fs.readdirSync(log).sort(), ['2021-11.jsonl', '2021-12.jsonl', '2026-11.jsonl']);
+});
+
+test('印刷設定はログインごとに保存し、同時上書きを止め、再起動後も復元する', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-presets-'));
+  let s = await start(dir);
+  const preset = { paper: 'A4', family: 'sans', field: 'combined', copies: 'quantity', heading: '',
+    values: { cols: 5, rows: 10, width: 36, height: 25, left: 7, top: 10, gapX: 4, gapY: 3, size: 10 } };
+  try {
+    const owner = as(s.url, 'boss', 'admin');
+    const other = as(s.url, 'tanaka', 'worker');
+    const endpoint = '/print-presets';
+    a.equal((await fetch(s.url + '/work-api' + endpoint)).status, 401);
+    a.equal((await fetch(s.url + '/work-api' + endpoint, {
+      method: 'POST', body: JSON.stringify({kind:'seal', revision:null, settings:preset}),
+      headers: {'content-type':'application/json', origin:'https://other.test', 'x-forwarded-host':'oms.test',
+        'x-oms-user':'boss', 'x-oms-role':'admin'}
+    })).status, 415);
+    a.deepEqual((await owner.get(endpoint)).body.presets, {});
+    const saved = await owner.post(endpoint, { kind:'seal', revision:null, settings:{...preset, orderId:'fixture-order'} });
+    a.equal(saved.status, 200);
+    a.deepEqual(saved.body.presets.seal.settings, preset);
+    a.deepEqual((await other.get(endpoint)).body.presets, {});
+    a.equal((await owner.post(endpoint, { kind:'seal', revision:null, settings:preset })).status, 200);
+    a.equal((await owner.post(endpoint, { kind:'seal', revision:null, settings:{...preset, field:'name'} })).status, 409);
+    a.equal((await owner.post(endpoint, { kind:'seal', revision:saved.body.presets.seal.revision,
+      settings:{...preset, values:{...preset.values, left:90}} })).status, 400);
+    const card = { ...preset, paper:'A5', family:'serif', field:'name', heading:'ありがとう',
+      values:{cols:1, rows:3, width:91, height:55, left:15, top:8, gapX:4, gapY:3, size:11} };
+    a.equal((await owner.post(endpoint, { kind:'card', revision:null, settings:card })).status, 200);
+    a.deepEqual((await owner.get(endpoint)).body.presets.seal.settings, preset);
+    s.p.kill();
+    s = await start(dir);
+    const reopened = await as(s.url, 'boss', 'admin').get(endpoint);
+    a.deepEqual(reopened.body.presets.card.settings, card);
+    a.deepEqual(reopened.body.presets.seal.settings, preset);
+  } finally {
+    s.p.kill();
+  }
 });

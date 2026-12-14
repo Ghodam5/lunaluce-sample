@@ -8,6 +8,7 @@ const http = require('node:http'), fs = require('node:fs'), path = require('node
 
 const PORT = Number(process.env.WORK_PORT || 8071);
 const DATA = process.env.WORK_DIR || path.join(process.env.AUTH_DIR || '/auth', 'work');
+const { createHash, randomUUID } = require('node:crypto');
 const AUTH_FILE = path.join(process.env.AUTH_DIR || '/auth', 'auth.json');
 const KEEP_MONTHS = 60;               // 作業ログを残す長さ（林さん: 文字だけなら5年）
 const MAX_TEXT = 500;                 // コメント1件の長さ
@@ -202,12 +203,75 @@ function orderView(id) {
   return { card: cards[id] || null, state: steps[id] || { steps: {} }, log };
 }
 
+// 印刷設定は注文・作業ログとは別に、ログインした本人ごとに保存する。
+const printPapers = { A4: [210, 297], A3: [297, 420], A5: [148, 210], 'B5（JIS）': [182, 257], Letter: [215.9, 279.4] };
+const printFonts = ['serif', 'sans', 'Yu Mincho', 'Yu Gothic', 'Meiryo', 'Hiragino Mincho ProN', 'Hiragino Sans',
+  'Segoe Script', 'Georgia', 'Arial', 'Noto Serif JP', 'Noto Sans JP'];
+
+function cleanPrintPreset(kind, preset) {
+  if (!['seal', 'card'].includes(kind) || !preset?.values || !Object.hasOwn(printPapers, preset.paper) ||
+    !printFonts.includes(preset.family) || !['combined', 'name', 'message', 'other'].includes(preset.field) ||
+    !['quantity', 'line'].includes(preset.copies) || typeof preset.heading !== 'string' || preset.heading.length > 100) {
+    throw Error('印刷設定を確認してください');
+  }
+  const { cols, rows, width, height, left, top, gapX, gapY, size } = preset.values;
+  const [w, h] = printPapers[preset.paper];
+  if (![cols, rows, width, height, left, top, gapX, gapY, size].every(value => Number.isFinite(value) &&
+      value >= 0 && Math.abs(value * 10 - Math.round(value * 10)) < 0.00001) ||
+    !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols * rows > 300 ||
+    width < 5 || height < 5 || size < 5 || size > 60 ||
+    left + cols * width + (cols - 1) * gapX > w + 0.00001 || top + rows * height + (rows - 1) * gapY > h + 0.00001) {
+    throw Error('用紙に収まる設定にしてください');
+  }
+  return {
+    paper: preset.paper, family: preset.family, field: preset.field, copies: preset.copies,
+    heading: kind === 'card' ? preset.heading : '',
+    values: { cols, rows, width, height, left, top, gapX, gapY, size }
+  };
+}
+
+async function printPresets(req, res, me) {
+  if (!['GET', 'POST'].includes(req.method)) return send(res, 405, { ok: false, error: 'できません' });
+  let update;
+  if (req.method === 'POST') {
+    if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '') ||
+      !req.headers.origin || !sameOrigin(req)) {
+      return send(res, 415, { ok: false, error: 'OMSの画面から送ってください' });
+    }
+    update = await body(req);
+  }
+  const accountKey = createHash('sha256').update(me.user).digest('hex');
+  const file = path.join(DATA, 'print-presets', accountKey + '.json');
+  let presets;
+  try { presets = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (error) {
+    if (error.code !== 'ENOENT') return send(res, 500, { ok: false, error: '保存した印刷設定を読めません' });
+    presets = {};
+  }
+  if (!update && req.method === 'GET') return send(res, 200, { ok: true, presets });
+  if (!update || !['seal', 'card'].includes(update.kind) ||
+    (update.revision !== null && (typeof update.revision !== 'string' || !/^[a-f0-9-]{36}$/.test(update.revision)))) {
+    return send(res, 400, { ok: false, error: '印刷設定の種類と版を確認してください' });
+  }
+  const settings = cleanPrintPreset(update.kind, update.settings);
+  const stored = presets[update.kind];
+  if (stored && JSON.stringify(settings) === JSON.stringify(stored.settings)) return send(res, 200, { ok: true, presets });
+  if ((stored?.revision || null) !== update.revision) {
+    return send(res, 409, { ok: false, error: '別の画面で印刷設定が更新されました。OMSの設定を読み直してください。' });
+  }
+  presets[update.kind] = { settings, revision: randomUUID() };
+  try { writeJson(file, presets); }
+  catch (error) { return send(res, 500, { ok: false, error: 'OMSに印刷設定を保存できませんでした' }); }
+  return send(res, 200, { ok: true, presets });
+}
+
 // ---- 入口 ----
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname.replace(/^\/work-api/, '');
   const me = who(req);
   if (!me) return send(res, 401, { ok: false, error: 'ログインしていません', login: true });
+  if (p === '/print-presets') return printPresets(req, res, me);
 
   if (req.method === 'GET') {
     if (p === '/me') return send(res, 200, { ok: true, me });
