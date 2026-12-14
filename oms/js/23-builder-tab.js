@@ -110,6 +110,17 @@
       if (name === 'tile-move' && card) { if (builderMove(card.tiles, Number(el.dataset.tile), Number(el.dataset.dir)) !== false) builderChanged(true); return; }
       if (name === 'product-new') { b.newProducts.push(builderNewProduct(el.dataset.template)); b.sel = { type: 'product', index: b.newProducts.length - 1 }; b.templateQuery = ''; builderChanged(true); builderScrollToEditor(); return; }
       if (name === 'product-edit') { builderOpenEdit(el.dataset.id); return; }
+      if (name === 'hostinger-product' && b.sel.type === 'product') { builderHostingerProduct(builderSelected()); return; }
+      if (name === 'photo-use-template' && b.sel.type === 'product') {
+        const p = builderSelected();
+        const src = builderTemplate(p.from)?.image;
+        if (src && p.photos.length < 20 && !p.photos.includes(src)) {
+          p.photos.push(src);
+          builderSyncPhotos(p);
+          builderChanged(true);
+        }
+        return;
+      }
       if (name === 'photo-move' && b.sel.type === 'product') { const p = builderSelected(); builderSyncPhotos(p); if (builderMove(p.photos, index, Number(el.dataset.dir)) !== false) { p.image = p.photos[0]; builderChanged(true); } return; }
       if (name === 'photo-main' && b.sel.type === 'product') { const p = builderSelected(); builderSyncPhotos(p); p.photos.unshift(p.photos.splice(index, 1)[0]); p.image = p.photos[0]; builderChanged(true); return; }
       if (name === 'photo-remove' && b.sel.type === 'product') { const p = builderSelected(); builderSyncPhotos(p); p.photos.splice(index, 1); p.image = p.photos[0] || ''; builderChanged(true); return; }

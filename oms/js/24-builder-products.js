@@ -24,6 +24,8 @@
     // いまの在庫状態: 下書きで変えたもの → サイトのデータ → 販売中
     function builderStockOf(id) {
       const b = state.builder;
+      const draft = b.newProducts.find(p => !p.edit && String(p.id) === String(id));
+      if (draft) return draft.stock;
       if (b.stock[id]) return b.stock[id];
       const p = builderProduct(id);
       return (p && p.stock) || { status: 'in' };
@@ -34,6 +36,11 @@
       const base = (p && p.stock) || { status: 'in' };
       const next = Object.assign({}, builderStockOf(id), patch);
       if (next.status !== 'wait') delete next.eta;
+      const draft = b.newProducts.find(item => !item.edit && String(item.id) === String(id));
+      if (draft) {
+        draft.stock = next;
+        return;
+      }
       if (next.status === base.status && (next.eta || '') === (base.eta || '')) delete b.stock[id];
       else b.stock[id] = next;
     }
@@ -283,8 +290,8 @@
           const open = p.src === 'site' ? '<button type="button" class="open" data-b="stock-detail" data-id="' + escapeHtml(p.id) + '" title="商品の詳細を見る"><img src="' + escapeHtml(builderImg(p.image)) + '" alt="" loading="lazy"><span class="nm"><b>' + escapeHtml(p.title) + '</b><small>' + sub + '</small>' + state1 + '<em>詳細を見る ›</em></span></button>' :
             p.src === 'new' ? '<button type="button" class="open" data-b="select" data-type="product" data-index="' + b.newProducts.findIndex(function (y) { return y.id === p.id; }) + '"><img src="' + escapeHtml(builderImg(p.image)) + '" alt="" loading="lazy"><span class="nm"><b>' + escapeHtml(p.title) + '</b><small>' + sub + '</small>' + state1 + '<em>登録の画面を開く ›</em></span></button>' :
             '<span class="open"><span class="noimg">本店</span><span class="nm"><b>' + escapeHtml(p.title) + '</b><small>' + sub + '</small>' + state1 + '</span></span>';
-          return '<li class="stock-row st-' + (p.src === 'site' ? st.status : 'in') + ' ls-row-' + now + (b.stockDetail === p.id ? ' is-open' : '') + '">' + open +
-            '<span class="ctl">' + (p.src === 'site' ? '<select data-stock="' + escapeHtml(p.id) + '" aria-label="在庫の状態">' + STOCK_STATES.map(function (s) { return '<option value="' + s.id + '"' + (s.id === st.status ? ' selected' : '') + '>' + escapeHtml(s.label) + '</option>'; }).join('') + '</select>' +
+          return '<li class="stock-row st-' + (p.src === 'w' ? 'in' : st.status) + ' ls-row-' + now + (b.stockDetail === p.id ? ' is-open' : '') + '">' + open +
+            '<span class="ctl">' + (p.src !== 'w' ? '<select data-stock="' + escapeHtml(p.id) + '" aria-label="在庫の状態">' + STOCK_STATES.map(function (s) { return '<option value="' + s.id + '"' + (s.id === st.status ? ' selected' : '') + '>' + escapeHtml(s.label) + '</option>'; }).join('') + '</select>' +
             (st.status === 'wait' ? '<label class="eta"><span>入荷予定日</span><input type="date" data-stock-eta="' + escapeHtml(p.id) + '" value="' + escapeHtml(st.eta || '') + '"></label>' : '') : '') + builderListingCtl(p, lst) + '</span></li>';
         }).join('') + '</ol>' + (list.length ? nav('下') : '<p class="muted">' + (filter ? stockState(filter).short + 'の商品はありません' : '見つかりません') + '</p>') +
         '<p class="muted">' + STOCK_STATES.map(function (s) { return s.short + ': ' + s.hint; }).join(' ／ ') + '</p>';
@@ -348,11 +355,48 @@
         (p.edit ? '<h3>在庫の状態</h3><p class="muted">いま: ' + escapeHtml(stockState(builderStockOf(p.id).status).short) + '。在庫の状態は「在庫の状態（欠品・入荷待ち）」の一覧で切り替えます。</p>' :
         '<h3>在庫の状態</h3><label class="fld"><span>いまの状態</span><select data-f="stock.status">' + STOCK_STATES.filter(function (s) { return s.id !== 'end'; }).map(function (s) { return '<option value="' + s.id + '"' + (s.id === st.status ? ' selected' : '') + '>' + escapeHtml(s.label) + '</option>'; }).join('') + '</select></label>' +
         (st.status === 'wait' ? '<div data-jump="eta">' + builderField('入荷予定日', 'stock.eta', st.eta || '', { type: 'date' }) + '</div>' : '')) +
+        '<h3>Hostingerの検証店へ</h3><p class="muted">この商品の写真と在庫の状態をWelcartとブラウン版へ反映します。検証WordPressの管理画面で変更を確認してから反映してください。入荷待ちの商品は入荷予定日を表示します。</p>' +
+        '<button type="button" data-b="hostinger-product">Hostingerで反映を確認する</button>' +
         '<h3>楽天・Yahooへ</h3><p class="muted">左の一覧の「楽天・Yahoo用に書き出す」で、この下書きの商品（新しい商品と編集した商品）を各店の一括登録ファイル（CSV）にします。</p>';
+    }
+    function builderHostingerProduct(p) {
+      if (!p || !p.code || !p.title.trim() || !builderSyncPhotos(p).length ||
+          p.skus.some(sku => !(Number(sku.price) > 0))) {
+        showToast('商品コード・商品名・写真・SKUの価格を入力してください。');
+        return;
+      }
+      const row = builderProductRow(p);
+      row.stock = cloneData(builderProductStock(p));
+      if (row.stock.status === 'wait' && !row.stock.eta) {
+        showToast('入荷予定日を入力してください。');
+        return;
+      }
+      const b = state.builder;
+      const uploads = row.photos.filter(src => b.uploads[src]).map(src => ({path: src, dataUrl: b.uploads[src].dataUrl}));
+      const origin = 'https://methodic-ivory-capybara-47.hostingersite.com';
+      const target = window.open(origin + '/wp-admin/tools.php?page=luna-oms-hostinger-catalog', '_blank');
+      if (!target) {
+        showToast('検証WordPressの画面を開けません。ポップアップを許可して再度お試しください。');
+        return;
+      }
+      function receive(event) {
+        if (event.origin !== origin || event.source !== target) return;
+        if (event.data?.type === 'luna-hostinger-ready') {
+          target.postMessage({type: 'luna-hostinger-product', product: {row, uploads}}, origin);
+        } else if (event.data?.type === 'luna-hostinger-reflected' && event.data.code === row.product.code) {
+          window.removeEventListener('message', receive);
+          showToast(row.product.code + ' をHostingerの検証店へ反映しました。');
+        }
+      }
+      window.addEventListener('message', receive);
+      window.setTimeout(() => window.removeEventListener('message', receive), 10 * 60 * 1000);
     }
     // 登録する写真の並び: 1枚目がメイン。← → で並べ替え、★でメインに、外すで写真から外す（画像そのものは消えない）
     function builderPhotoList(p) {
       const add = p.photos.length < 20 ? '<li class="photo photo-add"><label class="import"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-import="photo" multiple><span>＋<br>写真を取り込む<small>（複数可）</small></span></label></li>' : '';
+      const original = builderTemplate(p.from)?.image;
+      const reuse = original && p.photos.length < 20 && !p.photos.includes(original)
+        ? '<button type="button" data-b="photo-use-template">お手本の写真を追加</button>' : '';
       return '<ol class="photo-list">' + p.photos.map(function (src, i) {
         const up = state.builder.uploads[src];
         return '<li class="photo' + (i === 0 ? ' is-main' : '') + '"><img src="' + escapeHtml(builderImg(src)) + '" alt="" loading="lazy">' + (i === 0 ? '<em class="main-badge">メイン</em>' : '<em class="num-badge">' + (i + 1) + '</em>') + (up ? '<em class="up-badge">取り込み</em>' : '') +
@@ -360,7 +404,7 @@
           (i ? '<button type="button" data-b="photo-main" data-index="' + i + '" title="この写真をメインにする">★メイン</button>' : '') +
           '<button type="button" data-b="photo-move" data-index="' + i + '" data-dir="1"' + (i === p.photos.length - 1 ? ' disabled' : '') + ' aria-label="後ろへ">→</button>' +
           '<button type="button" data-b="photo-remove" data-index="' + i + '" title="写真から外す">外す</button></span></li>';
-      }).join('') + add + '</ol>';
+      }).join('') + add + '</ol>' + reuse;
     }
 
     // ---- 右の列（見え方） ----
