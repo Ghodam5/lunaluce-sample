@@ -35,6 +35,10 @@ foreach ( $plush['fields'] as $i => $field ) {
 	$values[ $field['label'] ] = $testing[ $i ];
 }
 check( luna_hqo_quote( $plush, $values )['unit'] === 300, '21st stitch character adds 300 yen per unit' );
+check( rejected( static fn() => luna_hqo_check_sku( $plush, $values, $products['2024ag-d5as']['skus'][0]['t'] ), 'Cタイプ' ),
+	'free embroidery is rejected for plush variant A' );
+check( ! rejected( static fn() => luna_hqo_check_sku( $plush, $values, $products['2024ag-d5as']['skus'][2]['t'] ), 'Cタイプ' ),
+	'free embroidery remains available for plush variant C' );
 $message = $plush['fields'][6]['label'];
 $values[ $message ] = str_repeat( '花', 20 );
 check( luna_hqo_quote( $plush, $values )['unit'] === 0, '20 stitch characters are included' );
