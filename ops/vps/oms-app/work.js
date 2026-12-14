@@ -387,12 +387,66 @@ async function printPresets(req, res, me, named, shared) {
   return respond();
 }
 
+const printQueueLifetime = 60 * 60 * 1000;
+function printQueueFile(user) {
+  return path.join(DATA, 'print-queue', createHash('sha256').update(user).digest('hex') + '.json');
+}
+
+function cleanPrintQueue(orders) {
+  if (!Array.isArray(orders) || orders.length < 1 || orders.length > 20) throw Error('注文を1〜20件選んでください。');
+  const seen = new Set();
+  let lineCount = 0;
+  return orders.map(order => {
+    if (typeof order?.number !== 'string' || !/^\d{1,20}$/.test(order.number) || seen.has(order.number) ||
+        !Array.isArray(order.lines) || !order.lines.length) throw Error('共有する注文番号と明細を確認してください。');
+    seen.add(order.number);
+    return { id: order.number, number: order.number, printOnly: true, lines: order.lines.map(line => {
+      if (++lineCount > 100 || !Number.isInteger(line?.quantity) || line.quantity < 1 || line.quantity > 5000 ||
+          !Array.isArray(line.parts) || line.parts.length > 20) throw Error('共有する明細と数量を確認してください。');
+      const parts = line.parts.map(part => {
+        if (!['name', 'message', 'other'].includes(part?.kind) || typeof part.text !== 'string' ||
+            !part.text.trim() || part.text.length > 2000) throw Error('共有する印刷内容を確認してください。');
+        return { kind: part.kind, text: part.text };
+      });
+      return { quantity: line.quantity, parts };
+    }) };
+  });
+}
+
+async function printQueue(req, res, me) {
+  if (req.method === 'GET' && me.role === 'worker') {
+    const file = printQueueFile(me.user);
+    const queued = readJson(file, null);
+    const account = readJson(AUTH_FILE, {}).users?.find(record => record.name === me.user);
+    if (!queued || queued.expiresAt <= Date.now() || !account || queued.workerCreatedAt !== (account.createdAt || '')) {
+      if (queued) fs.rmSync(file, { force: true });
+      return send(res, 200, { ok: true, orders: [] });
+    }
+    return send(res, 200, { ok: true, orders: queued.orders });
+  }
+  if (req.method !== 'POST' || me.role !== 'admin') return send(res, 403, { ok: false, error: 'この操作は許可されていません。' });
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '') || !req.headers.origin || !sameOrigin(req)) {
+    return send(res, 415, { ok: false, error: 'OMSの画面から送ってください。' });
+  }
+  const data = await body(req);
+  const worker = typeof data?.worker === 'string' ? data.worker.trim().toLowerCase() : '';
+  const account = /^[a-z0-9][a-z0-9._-]{2,31}$/.test(worker) &&
+    readJson(AUTH_FILE, {}).users?.find(record => record.name === worker);
+  if (!account || account.role !== 'worker' || account.active === false) {
+    return send(res, 400, { ok: false, error: '利用できる作業員のログイン名を入力してください。' });
+  }
+  const orders = cleanPrintQueue(data.orders);
+  writeJson(printQueueFile(worker), { expiresAt: Date.now() + printQueueLifetime, workerCreatedAt: account.createdAt || '', orders });
+  return send(res, 200, { ok: true, count: orders.length });
+}
+
 // ---- 入口 ----
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname.replace(/^\/work-api/, '');
   const me = who(req);
   if (!me) return send(res, 401, { ok: false, error: 'ログインしていません', login: true });
+  if (p === '/print-queue') return printQueue(req, res, me);
   if (p === '/print-presets') {
     const shared = url.searchParams.get('scope') === 'team';
     return printPresets(req, res, me, shared || url.searchParams.get('format') === 'named', shared);

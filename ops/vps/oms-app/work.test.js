@@ -7,7 +7,11 @@ const { randomUUID } = require('node:crypto');
 
 function start(dir) {
   const port = 18900 + Math.floor(Math.random() * 300);
-  fs.writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({ users: [{ name: 'tanaka', display: '田中' }, { name: 'boss', display: '林' }] }));
+  fs.writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({ users: [
+    { name: 'tanaka', display: '田中', role: 'worker', createdAt: '2026-12-14T00:00:00Z' },
+    { name: 'sato', display: '佐藤', role: 'worker' },
+    { name: 'boss', display: '林', role: 'admin' }
+  ] }));
   const p = cp.spawn(process.execPath, [path.join(__dirname, 'work.js')], { env: Object.assign({}, process.env, { WORK_PORT: String(port), AUTH_DIR: dir }), stdio: ['ignore', 'pipe', 'inherit'] });
   return new Promise(ok => p.stdout.once('data', () => ok({ p, url: 'http://127.0.0.1:' + port })));
 }
@@ -85,6 +89,36 @@ test('工程を終える・取り消す・コメント・ログ検索・作業�
     // 保存した中身に住所・電話・メールが無い
     const all = fs.readdirSync(path.join(dir, 'work', 'log')).map(f => fs.readFileSync(path.join(dir, 'work', 'log', f), 'utf8')).join('') + fs.readFileSync(path.join(dir, 'work', 'cards.json'), 'utf8');
     a.ok(!/南船場|090-1234|example\.com/.test(all));
+  } finally { s.p.kill(); }
+});
+
+test('管理者から指定した作業員へ印刷に必要な情報だけを期限付きで渡す', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-print-queue-'));
+  const s = await start(dir);
+  try {
+    const admin = as(s.url, 'boss', 'admin');
+    const worker = as(s.url, 'tanaka', 'worker');
+    const other = as(s.url, 'sato', 'worker');
+    const endpoint = '/print-queue';
+    const orders = [{number:'00001004', address:'共有しない住所', lines:[
+      {quantity:2, phone:'共有しない電話', parts:[{kind:'name', text:'試験 花子', delivery:'共有しない配送情報'}]},
+      {quantity:1, parts:[{kind:'name', text:'試験 太郎'}]}
+    ]}];
+    a.equal((await fetch(s.url + '/work-api' + endpoint)).status, 401);
+    a.equal((await worker.post(endpoint,{worker:'sato',orders})).status,403);
+    a.equal((await admin.post(endpoint,{worker:'boss',orders})).status,400);
+    a.equal((await admin.post(endpoint,{worker:'tanaka',orders:[...orders,...orders]})).status,400);
+    a.equal((await admin.post(endpoint,{worker:'tanaka',orders})).body.count,1);
+    a.deepEqual((await other.get(endpoint)).body.orders,[]);
+    a.deepEqual((await worker.get(endpoint)).body.orders,[{id:'00001004',number:'00001004',printOnly:true,lines:[
+      {quantity:2,parts:[{kind:'name',text:'試験 花子'}]}, {quantity:1,parts:[{kind:'name',text:'試験 太郎'}]}
+    ]}]);
+    const queue = path.join(dir,'work','print-queue');
+    const file = path.join(queue,fs.readdirSync(queue)[0]);
+    const saved = JSON.parse(fs.readFileSync(file,'utf8'));
+    fs.writeFileSync(file,JSON.stringify({...saved,expiresAt:1}));
+    a.deepEqual((await worker.get(endpoint)).body.orders,[]);
+    a.equal(fs.existsSync(file),false);
   } finally { s.p.kill(); }
 });
 
