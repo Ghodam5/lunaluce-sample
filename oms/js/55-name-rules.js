@@ -39,7 +39,8 @@
       return { id: item.id, name: item.name.trim(), mode: item.mode,
         included: item.mode === 'letter' ? 1 : item.mode === 'free' ? included : 0,
         max: item.mode === 'letter' ? 1 : item.mode === 'free' ? max : 100,
-        fee: item.mode === 'free' ? fee : 0, phrases: item.mode === 'phrase' ? phrases : [] };
+        fee: item.mode === 'free' ? fee : 0, phrases: item.mode === 'phrase' ? phrases : [],
+        ...(item.mode !== 'phrase' && item.charset === 'latin' ? { charset: 'latin' } : {}) };
     }
     function nameRulesLoad() {
       let saved = null;
@@ -173,7 +174,10 @@
             '<label>種類の名前<input maxlength="50" data-emb="name" data-index="' + i + '" value="' + escapeHtml(item.name) + '"></label>' +
             '<label>入力形式<select data-emb="mode" data-index="' + i + '">' +
               [['letter', '一文字'], ['free', '自由文'], ['phrase', '定型文']].map(([id, label]) => '<option value="' + id + '"' + (item.mode === id ? ' selected' : '') + '>' + label + '</option>').join('') +
-            '</select></label>' + (item.mode === 'free' ? '<label>基本価格に含む文字数<input type="number" min="0" max="200" data-emb="limit" data-index="' + i + '" value="' + Number(item.limit ?? 20) + '"></label>' +
+            '</select></label>' + (item.mode !== 'phrase' ? '<label>使える文字<select data-emb="charset" data-index="' + i + '">' +
+              '<option value="">文字の種類は指定しない</option><option value="latin"' + (item.charset === 'latin' ? ' selected' : '') +
+              '>半角英字のみ（A–Z、a–z）</option></select></label>' : '') +
+            (item.mode === 'free' ? '<label>基本価格に含む文字数<input type="number" min="0" max="200" data-emb="limit" data-index="' + i + '" value="' + Number(item.limit ?? 20) + '"></label>' +
              '<label>入力できる上限<input type="number" min="1" max="200" data-emb="max" data-index="' + i + '" value="' + Number(item.max ?? item.limit ?? 20) + '"></label>' +
              '<label>超過1文字・1個あたり（円）<input type="number" min="0" max="10000" data-emb="fee" data-index="' + i + '" value="' + Number(item.fee ?? 0) + '"></label>' : '') +
             (item.mode === 'phrase' ? '<label>選べる文（1行に1つ）<textarea data-emb="phrases" data-index="' + i + '">' + escapeHtml(item.phrases) + '</textarea></label>' : '') + '</div></div>').join('') +
@@ -192,6 +196,7 @@
           if (!item) return;
           if (field === 'name') item.name = el.value.trim() || item.name;
           if (field === 'mode' && ['letter', 'free', 'phrase'].includes(el.value)) item.mode = el.value;
+          if (field === 'charset') item.charset = el.value === 'latin' ? 'latin' : '';
           if (['limit', 'max', 'fee'].includes(field) && el.value !== '' && el.checkValidity()) item[field] = Number(el.value);
           if (field === 'mode' && item.mode === 'free' && !item.limit) { item.limit = 20; item.max = 20; item.fee = 0; }
           if (field === 'phrases') item.phrases = el.value.slice(0, 5000);

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce OMS 商品反映（Hostinger検証店）
  * Description: 管理者が確認したOMSの商品を検証用Welcartに反映する。
- * Version: 1.2.0
+ * Version: 1.2.1
  */
 defined( 'ABSPATH' ) || exit;
 
@@ -247,6 +247,9 @@ function luna_hq_reflect( $draft, $dry ) {
 		if ( $embroidery ) {
 			$result['message'] .= '・刺繍：' . $embroidery['name'] . ( 'free' === $embroidery['mode'] ?
 				'（基本価格に' . $embroidery['included'] . '文字、上限' . $embroidery['max'] . '文字、超過1文字' . $embroidery['fee'] . '円／個）' : '' );
+			if ( 'latin' === ( $embroidery['charset'] ?? '' ) ) {
+				$result['message'] .= '・半角英字のみ';
+			}
 		}
 		if ( $order_fields ) {
 			$result['message'] .= '・注文欄' . count( $order_fields['fields'] ) . '項目・最低' . $order_fields['minimum'] . '点';
@@ -456,11 +459,27 @@ add_action( 'template_redirect', function () {
       [{k:'embroidery', part:'area', label:'刺繍内容', req:true, lim:embroidery.max}];
     const notes = !embroidery || embroidery.mode !== 'free' ? [] :
       ['基本価格に' + embroidery.included + '文字を含みます。超過1文字につき1個あたり' + embroidery.fee + '円です。'];
+    if (embroidery?.charset === 'latin') notes.push('刺繍の入力は半角英字（A–Z、a–z）のみです。');
     data.products.push(Object.assign({
       spec: {code: item.code, pid: item.id, fields, skus: [], notes, requireInput: !!embroidery},
       tags: item.hasName ? ['名入れ'] : [], category: '', petit: (item.categories || []).includes('petit')
     }, item));
     items.set(item.id, item);
+  }
+  if (/\/sample-cart\.html$/.test(location.pathname)) {
+    document.addEventListener('DOMContentLoaded', function () {
+      const orderForm = window.OrderForm;
+      if (!orderForm) return;
+      const evaluate = orderForm.evaluate;
+      orderForm.evaluate = function (product, row) {
+        const details = evaluate(product, row);
+        const text = row.values?.f0;
+        if (product?.embroidery?.charset === 'latin' && typeof text === 'string' && /[^A-Za-z]/.test(text)) {
+          details.bad.push('刺繍内容には半角英字（A–Z、a–z）のみ入力できます。');
+        }
+        return details;
+      };
+    }, { once: true });
   }
   if (!/\/item-design\.html$/.test(location.pathname)) return;
   const item = items.get(new URLSearchParams(location.search).get('id'));
@@ -480,7 +499,7 @@ add_action( 'template_redirect', function () {
       const rule = item.embroidery;
       fields.push({
         label: '名入れのお名前', type: rule.mode === 'phrase' ? 'select' : 'area', required: true, limit: rule.max,
-        choices: rule.phrases.map(text => ({text})), when: null, over: null
+        choices: rule.phrases.map(text => ({text})), when: null, over: null, charset: rule.charset
       });
     }
     const controls = new Map();
@@ -522,7 +541,9 @@ add_action( 'template_redirect', function () {
         input.disabled = !active;
         input.required = active && !!(field.required || field.when);
         const max = field.over ? 1000 : field.limit || (field.type === 'area' ? 1000 : 250);
-        input.setCustomValidity(field.type !== 'select' && [...input.value].length > max ? max + '文字まで入力してください。' : '');
+        const invalid = field.charset === 'latin' && /[^A-Za-z]/.test(input.value);
+        input.setCustomValidity(invalid ? '半角英字（A–Z、a–z）だけで入力してください。' :
+          field.type !== 'select' && [...input.value].length > max ? max + '文字まで入力してください。' : '');
       }
     }
     box.addEventListener('input', update);
