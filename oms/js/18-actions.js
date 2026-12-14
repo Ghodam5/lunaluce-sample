@@ -388,6 +388,10 @@
       else if (name === 'submit-manual') submitManualOrder();
       else if (name === 'schema') selectSchemaTable(el.dataset.index);
       else if (name === 'copy-ddl') copySqlDdl();
+      else if (name === 'open-print-sheet') {
+        const orders = state.orders.filter(order => order.selected).concat(selectedWelcartOrders());
+        if (orders.length) openLabelSheet(orders);
+      }
       else if (name === 'open-simulator') goToSimulatorWithSelected();
       else if (name === 'download') downloadSimulatedCsv(el.dataset.kind);
       else if (name === 'product-query') onProductQuery(el);

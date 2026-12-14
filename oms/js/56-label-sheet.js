@@ -1,80 +1,195 @@
-// 面付け印刷。注文の入力欄を指定し、実寸でA4に配置する。
-function labelSheetLayout(values, text, family) {
-  const { cols, rows, width, height, left, top, gapX, gapY, size } = values;
-  if (Object.values(values).some(x => !Number.isFinite(x) || x < 0) ||
-    !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols * rows > 300 ||
-    width < 5 || height < 5 || size < 5 || size > 60 ||
-    left + cols * width + (cols - 1) * gapX > 210.001 || top + rows * height + (rows - 1) * gapY > 297.001) {
-    throw new Error('行・列、シールサイズ、余白と間隔がA4に収まるか確認してください。');
-  }
-  if (!PRINT_FONT_FAMILIES.includes(family)) throw new Error('実際に使うフォントを選んでください。');
-  if (!text.length || text.length > 5000) throw new Error('印刷する文字が入った明細を選んでください（5,000枚まで）。');
-  const per = cols * rows;
-  const pages = [];
-  for (let i = 0; i < text.length; i += per) {
-    pages.push('<div class="sheet">' + text.slice(i, i + per).map(value => '<div class="label">' + escapeHtml(value) + '</div>').join('') + '</div>');
-  }
-  return { cols, rows, width, height, left, top, gapX, gapY, size, family, pages };
+// 面付け印刷。選択された注文から、指定した入力欄を用紙に実寸で配置する。
+const PRINT_SHEET_PAPERS = {
+  A4: [210, 297], A3: [297, 420], A5: [148, 210], 'B5（JIS）': [182, 257], Letter: [215.9, 279.4]
+};
+const PRINT_SHEET_TYPES = {
+  seal: { label: 'シール', cols: 5, rows: 10, width: 36, height: 25, left: 7, top: 10, gapX: 4, gapY: 3, size: 10 },
+  card: { label: 'サンクスカード', cols: 2, rows: 5, width: 91, height: 55, left: 12, top: 7, gapX: 4, gapY: 2, size: 12 }
+};
+const PRINT_SHEET_FIELDS = [
+  ['cols', '列', 1], ['rows', '行', 1], ['size', '文字サイズ（pt）', 5],
+  ['width', '1面の幅（mm）', 5], ['height', '1面の高さ（mm）', 5], ['left', '左余白（mm）', 0],
+  ['top', '上余白（mm）', 0], ['gapX', '列の間隔（mm）', 0], ['gapY', '行の間隔（mm）', 0]
+];
+const PRINT_SHEET_BASIC_FONTS = {
+  serif: { label: '標準の明朝', css: '"Yu Mincho","Hiragino Mincho ProN","Noto Serif JP",serif' },
+  sans: { label: '標準のゴシック', css: '"Yu Gothic","Hiragino Sans",Meiryo,"Noto Sans JP",sans-serif' }
+};
+
+function printSheetFont(family) {
+  if (Object.hasOwn(PRINT_SHEET_BASIC_FONTS, family)) return PRINT_SHEET_BASIC_FONTS[family].css;
+  if (!PRINT_FONT_FAMILIES.includes(family)) throw new Error('書体を選んでください。');
+  return '"' + family + '",' + PRINT_SHEET_BASIC_FONTS.sans.css;
 }
 
-function openLabelSheet(orders) {
-  const lines = orders.flatMap(order => order.lines);
-  const fields = [...new Set(lines.flatMap(line => Object.entries(line.options || {})
-    .filter(([, value]) => typeof value === 'string' && value.trim()).map(([key]) => key)))];
-  const fonts = state.nameRules.fonts.filter(font => PRINT_FONT_FAMILIES.includes(font.family) && font.uses?.seal !== false);
+function printSheetLayout(values, text, { paper, kind, family, heading }) {
+  if (!Object.hasOwn(PRINT_SHEET_PAPERS, paper) || !Object.hasOwn(PRINT_SHEET_TYPES, kind)) {
+    throw new Error('印刷するものと用紙を選んでください。');
+  }
+  const [paperWidth, paperHeight] = PRINT_SHEET_PAPERS[paper];
+  const { cols, rows, width, height, left, top, gapX, gapY, size } = values;
+  if (PRINT_SHEET_FIELDS.some(([key, , min]) => !Number.isFinite(values[key]) || values[key] < min) ||
+    !Number.isInteger(cols) || !Number.isInteger(rows) || cols * rows > 300 || size > 60 ||
+    left + cols * width + (cols - 1) * gapX > paperWidth + 0.00001 ||
+    top + rows * height + (rows - 1) * gapY > paperHeight + 0.00001) {
+    throw new Error('用紙に収まるように、列・行または「1面の寸法と余白」を調整してください。文字サイズは5〜60ptです。');
+  }
+  const font = printSheetFont(family);
+  if (!text.length) throw new Error('選んだ入力欄に文字が入っている明細がありません。');
+  if (heading.length > 100) throw new Error('サンクスカードの見出しは100文字までです。');
+  const perPage = cols * rows;
+  const pageCount = Math.ceil(text.length / perPage);
+  const title = PRINT_SHEET_TYPES[kind].label + 'の面付け';
+  const pages = [];
+  const cardHeading = kind === 'card' && heading.trim()
+    ? '<span class="sheet-card-heading">' + escapeHtml(heading) + '</span>' : '';
+  for (let i = 0; i < text.length; i += perPage) {
+    const page = text.slice(i, i + perPage);
+    const cells = page.map(value => '<div class="sheet-cell"><div class="sheet-copy">' + cardHeading +
+      '<span>' + escapeHtml(value) + '</span></div></div>').join('');
+    const unused = '<div class="sheet-cell is-empty" aria-hidden="true"></div>'.repeat(perPage - page.length);
+    pages.push('<section class="print-sheet" aria-label="' + (pages.length + 1) + 'ページ目">' + cells + unused + '</section>');
+  }
+  const paperSize = paperWidth + 'mm ' + paperHeight + 'mm';
+  const css = '@page{size:' + paperSize + ';margin:0}*{box-sizing:border-box}' +
+    'body{margin:0;color:#172220;background:#edeae6;font:16px sans-serif}' +
+    'header{position:sticky;top:0;z-index:1;background:#fff;border-bottom:1px solid #c7c4be;padding:14px 20px}' +
+    'header h1{font-size:20px;margin:0 0 8px}header p{margin:6px 0}header button{padding:8px 14px;border:0;border-radius:6px;background:#20352e;color:#fff;font:inherit;cursor:pointer}' +
+    'header button:disabled{opacity:.6;cursor:default}main{overflow:auto;padding:16px 0}' +
+    '.print-sheet{width:' + paperWidth + 'mm;height:' + paperHeight + 'mm;margin:0 auto 16px;background:#fff;' +
+    'padding:' + top + 'mm 0 0 ' + left + 'mm;display:grid;align-content:start;justify-content:start;' +
+    'grid-template-columns:repeat(' + cols + ',' + width + 'mm);grid-template-rows:repeat(' + rows + ',' + height + 'mm);' +
+    'gap:' + gapY + 'mm ' + gapX + 'mm;break-after:page}.print-sheet:last-child{break-after:auto}' +
+    '.sheet-cell{padding:' + (kind === 'card' ? '2.5mm' : '0.7mm') + ';outline:1px dashed #95918a;overflow:hidden;' +
+    'display:flex;flex-direction:column;justify-content:center;text-align:center;font:' + size + 'pt/1.25 ' + font + '}' +
+    '.sheet-cell.is-empty{outline-color:#bcb8b0}.sheet-copy{flex:none;white-space:pre-wrap;overflow-wrap:anywhere}' +
+    '.sheet-copy span{display:block}.sheet-card-heading{margin-bottom:.55em;font-size:1.12em;font-weight:bold}' +
+    '@media print{header{display:none}body{background:#fff}main{overflow:visible;padding:0}' +
+    '.print-sheet{width:auto;height:auto;margin:0;break-inside:avoid}.sheet-cell{outline:0}}';
+  const html = '<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>' + title + '</title><style>' + css + '</style><header><h1>' + title + '</h1>' +
+    '<p>' + paper + '（' + paperWidth + ' × ' + paperHeight + 'mm）・' + cols + '列 × ' + rows + '行・' +
+    text.length + '枚 / ' + pageCount + 'ページ</p><button type="button" disabled>印刷・PDFに保存</button>' +
+    '<p>印刷は倍率100％、余白なし、ヘッダーとフッターをオフ。点線はプレビューの目安です。</p>' +
+    '<p role="status" aria-live="polite"></p></header><main>' + pages.join('') + '</main></html>';
+  return { html, pageCount };
+}
+
+function printSheetLines(orders) {
+  return orders.flatMap(order => {
+    if (Array.isArray(order.lines)) {
+      return order.lines.map(line => {
+        const options = new Map(Object.entries(line.options || {}).filter(([key, value]) =>
+          key !== '刺繍受付版' && typeof value === 'string' && value.trim()));
+        if (!options.has('名入れのお名前') && typeof line.personalization === 'string' && line.personalization.trim()) {
+          options.set('名入れのお名前', line.personalization);
+        }
+        return { quantity: line.quantity, options };
+      });
+    }
+    const options = new Map([
+      ['名入れのお名前', order.coupleNames], ['メッセージ', order.headerMsg], ['挙式日', order.weddingDate]
+    ].filter(([, value]) => typeof value === 'string' && value.trim()));
+    return [{ quantity: order.qty, options }];
+  });
+}
+
+function printSheetCopies(lines, field, copies) {
+  const text = [];
+  for (const line of lines) {
+    const value = line.options.get(field);
+    if (!value) continue;
+    const count = copies === 'line' ? 1 : Number(line.quantity);
+    if (!Number.isInteger(count) || count < 1 || count + text.length > 5000) {
+      throw new Error('印刷枚数は1〜5,000枚です。選んだ注文と枚数の指定を見直してください。');
+    }
+    for (let i = 0; i < count; i += 1) text.push(value);
+  }
+  return text;
+}
+
+function printSheetPreview(layout) {
+  const win = window.open('', '_blank');
+  if (!win) throw new Error('プレビューを開けません。ポップアップの許可を確認してください。');
+  win.opener = null;
+  win.document.write(layout.html);
+  win.document.close();
+  const controls = win.document.querySelector('button');
+  const status = win.document.querySelector('[role="status"]');
+  function checkFit() {
+    const cells = [...win.document.querySelectorAll('.sheet-cell:not(.is-empty)')];
+    const overflowing = cells.findIndex(cell => {
+      const style = win.getComputedStyle(cell);
+      const availableHeight = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const copy = cell.firstElementChild;
+      return copy.getBoundingClientRect().height > availableHeight + 1 || copy.scrollWidth > copy.clientWidth + 1;
+    });
+    status.textContent = overflowing < 0 ? '' :
+      (overflowing + 1) + '枚目の文字が枠に収まりません。文字サイズまたは1面の寸法を調整して、プレビューを開き直してください。';
+    controls.disabled = overflowing >= 0;
+    return !controls.disabled;
+  }
+  win.document.fonts.ready.then(checkFit);
+  controls.addEventListener('click', () => { if (checkFit()) win.print(); });
+}
+
+function openLabelSheet(orders, initialKind = 'seal') {
+  const lines = printSheetLines(orders);
+  const fields = [...new Set(lines.flatMap(line => [...line.options.keys()]))];
   const dialog = document.createElement('dialog');
-  dialog.setAttribute('aria-label', 'A4シールの面付け印刷');
-  const dimensions = [['cols','列',5,1],['rows','行',10,1],['width','幅 mm',36,5],['height','高さ mm',25,5],
-    ['left','左余白 mm',7,0],['top','上余白 mm',10,0],['gapX','列の間隔 mm',4,0],['gapY','行の間隔 mm',3,0],['size','文字 pt',10,5]];
-  dialog.innerHTML = '<h2>A4シールの面付け印刷</h2><form class="sheet-form"><label>印刷する入力欄<select name="field" required><option value="">選んでください</option>' +
-    fields.map(field => '<option>' + escapeHtml(field) + '</option>').join('') + '</select></label><label>書体とフォント<select name="family" required><option value="">選んでください</option>' +
-    fonts.map(font => '<option value="' + escapeHtml(font.family) + '">' + escapeHtml(font.name + ' — ' + font.family) + '</option>').join('') +
-    '</select></label><label>枚数<select name="copies"><option value="quantity">明細の数量分</option><option value="line">明細ごとに1枚</option></select></label>' +
-    dimensions.map(([key, name, value, min]) => '<label>' + name + '<input type="number" name="' + key + '" min="' + min + '" step="' + (['cols','rows'].includes(key) ? 1 : 0.1) + '" value="' + value + '" required></label>').join('') +
-    '<p>用紙の実寸を入力してください。選んだ入力欄が空の明細は印刷しません。</p>' +
-    '<div class="sheet-buttons"><button type="submit">プレビューして印刷</button><button type="button" data-sheet-close>閉じる</button></div>' +
-    '<p role="status">' + (fonts.length ? '' : '「名入れの決まり → 書体」でシール用フォントを設定してください。') + '</p></form>';
   dialog.className = 'sheet-dialog';
+  dialog.setAttribute('aria-label', 'シール・サンクスカードの面付け印刷');
+  const options = (values, labelFor) => values.map(value =>
+    '<option value="' + escapeHtml(value) + '">' + escapeHtml(labelFor(value)) + '</option>').join('');
+  const inputs = (settings) => settings.map(([key, name, min]) =>
+    '<label>' + name + '<input type="number" name="' + key + '" min="' + min +
+    '" step="' + (key === 'cols' || key === 'rows' ? 1 : 0.1) + '" required></label>').join('');
+  dialog.innerHTML = '<h2>シール・サンクスカードの面付け印刷</h2><p>選択中の注文 ' + orders.length + '件</p>' +
+    '<form class="sheet-form"><label>印刷するもの<select name="kind">' +
+    options(Object.keys(PRINT_SHEET_TYPES), kind => PRINT_SHEET_TYPES[kind].label) + '</select></label>' +
+    '<label>用紙サイズ<select name="paper">' + options(Object.keys(PRINT_SHEET_PAPERS),
+      paper => paper + '（' + PRINT_SHEET_PAPERS[paper].join(' × ') + 'mm）') + '</select></label>' +
+    '<label>書体<select name="family" required></select></label>' +
+    '<label>印刷する入力欄<select name="field" required><option value="">選んでください</option>' +
+    options(fields, field => field) + '</select></label>' +
+    '<label>枚数<select name="copies"><option value="quantity">明細の数量分</option><option value="line">明細ごとに1枚</option></select></label>' +
+    inputs(PRINT_SHEET_FIELDS.slice(0, 3)) +
+    '<label data-sheet-heading hidden>カード共通の見出し<input name="heading" value="THANK YOU" maxlength="100"></label>' +
+    '<details><summary>1面の寸法と余白</summary><div class="sheet-dimensions">' + inputs(PRINT_SHEET_FIELDS.slice(3)) + '</div></details>' +
+    '<p>入力欄が空の明細は印刷を省きます。枠の配置と文字をプレビューで確認してください。</p>' +
+    '<div class="sheet-buttons"><button type="submit">プレビューを開く</button><button type="button" data-sheet-close>閉じる</button></div>' +
+    '<p role="status"></p></form>';
   const form = dialog.querySelector('form');
+  const controls = form.elements;
+  const status = form.querySelector('[role="status"]');
+  function applyKind() {
+    const kind = controls.kind.value;
+    const previous = controls.family.value;
+    const fonts = state.nameRules.fonts.filter(font =>
+      PRINT_FONT_FAMILIES.includes(font.family) && font.uses?.[kind] !== false);
+    controls.family.innerHTML = options(Object.keys(PRINT_SHEET_BASIC_FONTS), key => PRINT_SHEET_BASIC_FONTS[key].label) +
+      fonts.map(font => '<option value="' + escapeHtml(font.family) + '">' +
+        escapeHtml(font.name + ' — ' + font.family) + '</option>').join('');
+    if ([...controls.family.options].some(option => option.value === previous)) controls.family.value = previous;
+    PRINT_SHEET_FIELDS.forEach(([key]) => { controls[key].value = PRINT_SHEET_TYPES[kind][key]; });
+    dialog.querySelector('[data-sheet-heading]').hidden = kind !== 'card';
+    status.textContent = fields.length ? '' : '選んだ注文に印刷できる入力欄がありません。';
+  }
+  controls.kind.value = initialKind;
+  if (fields.length === 1) controls.field.value = fields[0];
+  applyKind();
+  controls.kind.addEventListener('change', applyKind);
   dialog.querySelector('[data-sheet-close]').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
   form.addEventListener('submit', event => {
     event.preventDefault();
     const data = new FormData(form);
-    const status = form.querySelector('[role="status"]');
+    const values = Object.fromEntries(PRINT_SHEET_FIELDS.map(([key]) => [key, Number(data.get(key))]));
     try {
-      const text = [];
-      for (const line of lines) {
-        const value = line.options?.[data.get('field')];
-        if (typeof value !== 'string' || !value.trim()) continue;
-        const count = data.get('copies') === 'line' ? 1 : Number(line.quantity);
-        if (!Number.isInteger(count) || count < 1 || count + text.length > 5000) throw new Error('枚数が不正か、5,000枚を超えています。');
-        for (let i = 0; i < count; i += 1) text.push(value);
-      }
-      const layout = labelSheetLayout(Object.fromEntries(dimensions.map(([key]) => [key, Number(data.get(key))])), text, data.get('family'));
-      const win = window.open('', '_blank');
-      if (!win) throw new Error('印刷画面を開けません。ポップアップの許可を確認してください。');
-      win.opener = null;
-      const css = '@page{size:A4;margin:0}*{box-sizing:border-box}body{margin:0;color:#172220;background:#edeae6;font-family:sans-serif}' +
-        '.sheet{width:210mm;height:297mm;padding:' + layout.top + 'mm 0 0 ' + layout.left + 'mm;display:grid;align-content:start;justify-content:start;' +
-        'grid-template-columns:repeat(' + layout.cols + ',' + layout.width + 'mm);grid-auto-rows:' + layout.height + 'mm;gap:' +
-        layout.gapY + 'mm ' + layout.gapX + 'mm;break-after:page;background:white}.sheet:last-child{break-after:auto}' +
-        '.label{padding:0.7mm;outline:1px dashed #a09d96;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;display:grid;place-items:center;text-align:center;' +
-        'font:' + layout.size + 'pt "' + layout.family + '",sans-serif}@media print{.label{outline:0}header{display:none}body{background:white}}';
-      win.document.write('<!doctype html><html lang="ja"><meta charset="utf-8"><title>シール面付け</title><style>' + css +
-        '</style><header><button type="button">印刷する</button><p>A4・倍率100%・余白なし。点線は画面の目安です。</p><p role="status"></p></header>' + layout.pages.join('') + '</html>');
-      win.document.close();
-      const labels = [...win.document.querySelectorAll('.label')];
-      const controls = win.document.querySelector('button');
-      const warn = win.document.querySelector('[role="status"]');
-      controls.addEventListener('click', () => {
-        if (labels.some(label => label.scrollHeight > label.clientHeight + 1 || label.scrollWidth > label.clientWidth + 1)) {
-          warn.textContent = 'シールの枠に収まらない文字があります。文字サイズを小さくして作り直してください。';
-          return;
-        }
-        win.print();
-      });
-      status.textContent = text.length + '枚・A4 ' + layout.pages.length + 'ページのプレビューを開きました。';
+      const text = printSheetCopies(lines, data.get('field'), data.get('copies'));
+      const layout = printSheetLayout(values, text, Object.fromEntries(data));
+      printSheetPreview(layout);
+      status.textContent = text.length + '枚・' + layout.pageCount + 'ページのプレビューを開きました。';
     } catch (error) { status.textContent = error.message; }
   });
   document.body.appendChild(dialog);
