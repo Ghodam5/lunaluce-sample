@@ -3,6 +3,30 @@ state.welcartOrders = [];
 state.welcartNotice = '';
 state.assignedWelcart = false;
 const welcartSelection = new Set();
+const welcartPrintEdits = new Map();
+const welcartPrintFields = [['name', '名入れの名前'], ['message', '自由文'], ['other', '指定の文面']];
+
+function rememberWelcartPrintEdits(edits) {
+  for (const edit of edits) {
+    if (edit.version >= (welcartPrintEdits.get(edit.number)?.version || 0)) welcartPrintEdits.set(edit.number, edit);
+  }
+}
+
+function applyWelcartPrintEdit(order) {
+  const edit = welcartPrintEdits.get(order.number);
+  const changed = new Set(edit?.changed || []);
+  return { ...order, lines: order.lines.map(({ production, ...line }) => {
+    const index = changed.has(String(line.id)) ? edit.lineIds.indexOf(String(line.id)) : -1;
+    return index >= 0 ? { ...line, production: edit.order.lines[index] } : line;
+  }) };
+}
+
+function showWelcartPrintEdit(order) {
+  const current = applyWelcartPrintEdit(order);
+  state.welcartOrders = state.welcartOrders.map(item => item.id === current.id ? current : item);
+  emit('oms:list');
+  return current;
+}
 
 function assignedWelcartOnly() {
   return state.assignedWelcart || (location.hostname === 'oms-v2.srv2050136.hstgr.cloud' && piiHidden());
@@ -28,7 +52,8 @@ function visibleWelcartOrders() {
   const words = fuzzyWords(state.query);
   return state.welcartOrders.filter(function (order) {
     const terms = [order.number, order.id].concat(order.lines.flatMap(function (line) {
-      return order.printOnly ? line.parts.map(part => part.text) : [line.sku, line.name, line.personalization];
+      return order.printOnly ? line.parts.map(part => part.text) : [line.sku, line.name,
+        line.production ? line.production.parts.map(part => part.text).join('\n') : line.personalization];
     }));
     return !words.length || fuzzyMatch(terms.join(' '), words);
   });
@@ -51,9 +76,10 @@ function renderWelcartOrder(order) {
   const lines = order.lines.map(function (line) {
     return '<div class="field"><span>商品・SKU・数量</span><strong>' +
       escapeHtml(line.name) + '<br>' + escapeHtml(line.sku) + ' × ' +
-      escapeHtml(line.quantity) + '点</strong></div>' +
+      escapeHtml(line.production?.quantity ?? line.quantity) + '点</strong></div>' +
       '<div class="field"><span>名入れ</span><strong style="white-space:pre-wrap">' +
-      escapeHtml(line.personalization || '—') + '</strong></div>';
+      escapeHtml((line.production ? line.production.parts.map(part => part.text).join('\n') : line.personalization) || '—') +
+      (line.production ? '<br><small>OMS修正済み</small>' : '') + '</strong></div>';
   }).join('');
   return '<article class="card" data-welcart-order="' + escapeHtml(order.number) + '">' +
     '<div class="card-bar"><label class="check">選択<input type="checkbox" aria-label="注文 ' +
@@ -70,9 +96,14 @@ function welcartWorkOrder(order) {
   const sections = order.lines.map((line, index) => {
     const options = Object.entries(line.options || {'名入れのお名前': line.personalization || ''})
       .filter(([, value]) => value !== '');
+    const corrected = line.production ? '<p><b>OMSの制作内容（修正済み）</b></p>' +
+      (line.production.parts.length ? '<dl>' + line.production.parts.map(part =>
+        '<dt>' + escapeHtml(welcartPrintFields.find(([kind]) => kind === part.kind)?.[1] || '') +
+        '</dt><dd style="white-space:pre-wrap">' + escapeHtml(part.text) + '</dd>').join('') + '</dl>' :
+        '<p>印刷する文字の指定なし</p>') + (options.length ? '<p><b>Welcartの元の指定</b></p>' : '') : '';
     return '<section class="wo-sec" data-welcart-line="' + escapeHtml(line.id || index + 1) +
       '"><h3>明細 ' + (index + 1) + '　' + escapeHtml(line.name) + '</h3><p>SKU ' +
-      escapeHtml(line.sku) + ' × ' + escapeHtml(line.quantity) + '点</p>' +
+      escapeHtml(line.sku) + ' × ' + escapeHtml(line.production?.quantity ?? line.quantity) + '点</p>' + corrected +
       (options.length ? '<dl>' + options.map(([key, value]) =>
         '<dt>' + escapeHtml(key) + '</dt><dd style="white-space:pre-wrap;overflow-wrap:anywhere">' +
         escapeHtml(value) + '</dd>').join('') + '</dl>' : '<p>名入れ・指定欄なし</p>') +
@@ -90,13 +121,98 @@ function openWelcartDetails(id) {
   dialog.className = 'panel';
   dialog.style.maxWidth = 'min(48rem, 94vw)';
   dialog.setAttribute('aria-label', 'Welcart受注の名入れ詳細');
+  const canEdit = ['admin', 'staff'].includes(state.me?.role) && !order.printOnly;
   dialog.innerHTML = '<form method="dialog" class="actions"><button>閉じる</button>' +
     '<button type="button" data-action="print-welcart" data-id="' + escapeHtml(id) +
     '">制作指示書を印刷・PDF保存</button><button type="button" data-action="save-welcart-work" data-id="' +
-    escapeHtml(id) + '">制作指示書を保存（HTML）</button></form>' + welcartWorkOrder(order);
+    escapeHtml(id) + '">制作指示書を保存（HTML）</button></form>' +
+    (canEdit ? '<details class="sheet-save-panel" data-welcart-edit><summary>名入れ・数量を修正</summary>' +
+      '<p>OMSの制作と印刷に使う内容です。Welcartで確定した注文や決済は保持します。</p>' +
+      '<form><div data-edit-lines></div><div class="sheet-buttons">' +
+      '<button type="submit" disabled>OMSに修正を保存</button>' +
+      '<button type="button" data-edit-reset hidden>Welcartの元の内容に戻す</button></div>' +
+      '<p role="status"></p></form></details>' : '') +
+    '<div data-welcart-detail-body>' + welcartWorkOrder(order) + '</div>';
   document.body.appendChild(dialog);
+  if (canEdit) wireWelcartProductionEdit(dialog, order);
   dialog.addEventListener('close', () => dialog.remove(), {once: true});
   dialog.showModal();
+}
+
+function wireWelcartProductionEdit(dialog, order) {
+  const editor = dialog.querySelector('[data-welcart-edit]');
+  const form = editor.querySelector('form');
+  const fields = editor.querySelector('[data-edit-lines]');
+  const status = editor.querySelector('[role=status]');
+  const reset = form.querySelector('[data-edit-reset]');
+  const original = printSheetLines([order], { original: true });
+  const fieldText = (parts, kind) => parts.filter(part => part.kind === kind).map(part => part.text).join('\n');
+  let version;
+  let busy = false;
+
+  function render() {
+    const edit = welcartPrintEdits.get(order.number);
+    version = edit?.version || 0;
+    const current = showWelcartPrintEdit(order);
+    dialog.querySelector('[data-welcart-detail-body]').innerHTML = welcartWorkOrder(current);
+    fields.innerHTML = current.lines.map((line, index) => {
+      const active = line.production || original[index];
+      return '<fieldset class="panel" data-edit-line><legend>明細 ' + (index + 1) + '　' + escapeHtml(line.name) +
+        '（' + escapeHtml(line.sku) + '）</legend><div class="sheet-form">' +
+        '<label>数量<input name="quantity" type="number" required min="1" max="5000" step="1" value="' +
+        escapeHtml(active.quantity) + '"></label>' + welcartPrintFields.map(([kind, label]) =>
+          '<label>' + label + '<textarea name="' + kind + '" rows="2" maxlength="2000">' +
+          escapeHtml(fieldText(active.parts, kind)) + '</textarea></label>').join('') + '</div></fieldset>';
+    }).join('');
+    reset.hidden = !edit?.order;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    for (const control of form.querySelectorAll('button, input, textarea')) control.disabled = value || version === undefined;
+  }
+
+  editor.addEventListener('toggle', async () => {
+    if (!editor.open || busy) return;
+    version = undefined;
+    setBusy(true);
+    status.textContent = 'OMSの制作内容を読み込んでいます。';
+    try {
+      const result = await workApi('GET', '/print-order-edits?orders=' + encodeURIComponent(order.number));
+      rememberWelcartPrintEdits(result.edits);
+      render();
+      status.textContent = '';
+    } catch (error) { status.textContent = error.message; }
+    finally { setBusy(false); }
+  });
+
+  async function saveEdit(restore) {
+    if (busy || version === undefined) return;
+    const lines = [...fields.querySelectorAll('[data-edit-line]')].map((row, index) => {
+      const quantity = row.querySelector('[name=quantity]').valueAsNumber;
+      const base = original[index];
+      const parts = welcartPrintFields.flatMap(([kind]) => {
+        const text = row.querySelector('[name=' + kind + ']').value;
+        if (text === fieldText(base.parts, kind)) return base.parts.filter(part => part.kind === kind);
+        return text.trim() ? [{ kind, text }] : [];
+      });
+      return { id: String(order.lines[index].id), quantity, parts };
+    });
+    const changed = lines.filter((line, index) => line.quantity !== original[index].quantity ||
+      welcartPrintFields.some(([kind]) => fieldText(line.parts, kind) !== fieldText(original[index].parts, kind)))
+      .map(line => line.id);
+    const action = restore || !changed.length ? 'reset' : 'save';
+    setBusy(true);
+    try {
+      const result = await workApi('POST', '/print-order-edits', { number: order.number, action, version, lines, changed });
+      rememberWelcartPrintEdits([result.edit]);
+      render();
+      status.textContent = action === 'save' ? 'OMSに制作内容を保存しました。' : 'Welcartの元の制作内容に戻しました。';
+    } catch (error) { status.textContent = error.message; }
+    finally { setBusy(false); }
+  }
+  form.addEventListener('submit', event => { event.preventDefault(); saveEdit(false); });
+  reset.addEventListener('click', () => saveEdit(true));
 }
 
 function printWelcartOrders(orders) {
@@ -237,7 +353,10 @@ async function startWelcartOrders() {
         if (!response.ok) throw new Error('Cannot load Welcart orders');
         const result = await response.json();
         if (result.result !== 'ok' || !Array.isArray(result.orders)) throw new Error('Invalid order response');
-        state.welcartOrders = result.orders;
+        const editResult = await workApi('GET', '/print-order-edits?orders=' +
+          encodeURIComponent(result.orders.map(order => order.number).join(',')));
+        rememberWelcartPrintEdits(editResult.edits);
+        state.welcartOrders = result.orders.map(applyWelcartPrintEdit);
         state.welcartNotice = result.orders.length >= 100
           ? '<p class="hint">Welcartの取り込みは最新100件を表示しています。</p>' : '';
       }
