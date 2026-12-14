@@ -58,3 +58,39 @@ test('書き出しは扱う商品だけ、種類ごとに1行', () => {
   assert.equal(rows.length, 4);
   assert.deepEqual(rows[2].slice(0, 5), ['b', 'b-1', 'S', '300', '300']);
 });
+test('個別の円指定を種類ごとに保存し、空欄は近いカテゴリーに従う', () => {
+  const d = m.chEmpty();
+  const product = { ...two, onSite: true, category: '引き菓子 / 洋菓子 / 焼菓子' };
+  d.defaults.rakuten = { mode: 'up', pct: 10, round: 1 };
+  d.categories.rakuten = {
+    '引き菓子': { mode: 'up', pct: 20, round: 1 },
+    '引き菓子 / 洋菓子': { mode: 'up', pct: 30, round: 10 }
+  };
+  assert.equal(m.chSetFixedPrices(d, product, 'rakuten', { 'b-1': '499', 'b-2': '' }, 'テスト'), true);
+  assert.equal(m.chSetFixedPrices(d, product, 'rakuten', { 'b-1': '501.5', 'b-2': '999' }), false);
+  const saved = m.chNorm(JSON.parse(JSON.stringify(d)));
+  assert.equal(m.chPrice(saved, product, product.skus[0], 'rakuten'), 499);
+  assert.equal(m.chPrice(saved, product, product.skus[1], 'rakuten'), 600);
+  assert.equal(m.chPrice(saved, product, product.skus[0], 'yahoo'), 300);
+  assert.deepEqual(m.chExportRows(saved, [product], 'rakuten').slice(1).map(row => row.slice(4, 6)), [
+    ['499', '固定（商品別）'], ['600', '基準の30%上げ（10円単位）（カテゴリー別）']
+  ]);
+  assert.equal(m.chSetFixedPrices(saved, product, 'rakuten', { 'b-1': '', 'b-2': '' }), true);
+  assert.equal(m.chPrice(saved, product, product.skus[0], 'rakuten'), 390);
+  delete saved.categories.rakuten['引き菓子 / 洋菓子'];
+  assert.equal(m.chPrice(saved, product, product.skus[0], 'rakuten'), 360);
+  assert.equal(m.chPrice(saved, { ...product, category: '別カテゴリー' }, product.skus[0], 'rakuten'), 330);
+});
+test('サイトビルダーの価格にも同じ商品別・カテゴリー別の値段を渡す', () => {
+  const state = {};
+  const channelTab = fs.readFileSync(path.join(__dirname, '../oms/js/47-channel-tab.js'), 'utf8');
+  const priceForExport = new Function('state', 'chPrice', channelTab + '\nreturn chPriceForExport;')(state, m.chPrice);
+  const product = { ...two, category: '引き菓子 / 洋菓子' };
+  state.ch.products = [product];
+  state.ch.data = m.chEmpty();
+  state.ch.data.categories.rakuten = { '引き菓子': { mode: 'up', pct: 20, round: 1 } };
+  assert.equal(priceForExport('rakuten', product, product.skus[0]), 360);
+  assert.equal(priceForExport('rakuten', { ...product, id: 2, category: '' }, product.skus[1]), 546);
+  m.chSetFixedPrices(state.ch.data, product, 'rakuten', { 'b-1': '499' });
+  assert.equal(priceForExport('rakuten', product, product.skus[0]), 499);
+});

@@ -13,7 +13,7 @@
     const CH_MODES = [
       { id: 'base', label: '基準のまま' },
       { id: 'up', label: '基準の○%上げ' },
-      { id: 'fixed', label: 'この値段に固定' }
+      { id: 'fixed', label: '個別の金額（円）' }
     ];
     // 決まりの種類。check があるものは値段の画面で自動で確かめる。memo は書いておくだけ（人が見て判断する）。
     const CH_RULE_KINDS = [
@@ -49,7 +49,7 @@
     // 販路の標準の決め方（無ければ基準のまま・10円単位で切り上げ）
     function chDefaultRule(d, chId) {
       const r = d.defaults[chId] || {};
-      return { mode: r.mode === 'up' || r.mode === 'fixed' ? r.mode : 'base', pct: Number(r.pct) || 0, round: CH_ROUNDS.indexOf(Number(r.round)) >= 0 ? Number(r.round) : 10 };
+      return { mode: r.mode === 'up' ? 'up' : 'base', pct: Number(r.pct) || 0, round: CH_ROUNDS.indexOf(Number(r.round)) >= 0 ? Number(r.round) : 10 };
     }
     // 商品が「扱う商品」に入っているか。pick: site=新サイトにある商品を最初から扱う / all=全部 / none=選んだものだけ
     function chPicked(d, product) {
@@ -59,38 +59,54 @@
       if (d.pick === 'none') return false;
       return product.onSite === true;
     }
-    // 商品×販路の決め方（商品ごとの上書きがあればそれ、無ければ販路の標準）
-    function chRuleOf(d, productId, chId, category) {
-      const it = d.items[productId];
-      const own = it && it.ch && it.ch[chId];
+    function chCategoryPaths(category) {
+      const labels = String(category || '').split(/\s+\/\s+/).map(label => label.trim()).filter(Boolean);
+      return labels.map((_, i) => labels.slice(0, i + 1).join(' / '));
+    }
+    function chInheritedRule(d, chId, category) {
       const channel = chDefaultRule(d, chId);
       const categoryRules = d.categories && d.categories[chId];
-      const categoryRule = category && categoryRules && Object.hasOwn(categoryRules, category) ? categoryRules[category] : null;
-      const hasCategory = categoryRule && ['base', 'up'].includes(categoryRule.mode);
-      const def = hasCategory ? {
+      const path = categoryRules && chCategoryPaths(category).reverse().find(function (key) {
+        return Object.hasOwn(categoryRules, key) && ['base', 'up'].includes(categoryRules[key]?.mode);
+      });
+      if (!path) return Object.assign({ category: false }, channel);
+      const categoryRule = categoryRules[path];
+      return {
+        category: true,
         mode: categoryRule.mode,
         pct: Math.max(0, Math.min(200, Number(categoryRule.pct) || 0)),
         round: CH_ROUNDS.includes(Number(categoryRule.round)) ? Number(categoryRule.round) : channel.round
-      } : channel;
-      if (!own || !own.mode) return Object.assign({ own: false, category: !!hasCategory, list: own ? own.list !== false : true, yen: {} }, def);
+      };
+    }
+    // 商品別、カテゴリー別、販路の標準の順に適用する。
+    function chRuleOf(d, productId, chId, category) {
+      const it = d.items[productId];
+      const own = it && it.ch && it.ch[chId];
+      const def = chInheritedRule(d, chId, category);
+      if (!own || !own.mode) return Object.assign({ own: false, list: own ? own.list !== false : true, yen: {} }, def);
       return { own: true, mode: own.mode, pct: own.mode === 'up' ? Number(own.pct) || 0 : def.pct, round: CH_ROUNDS.indexOf(Number(own.round)) >= 0 ? Number(own.round) : def.round, yen: own.yen || {}, list: own.list !== false };
     }
     function chRoundUp(yen, unit) {
       return Math.ceil(Math.round(yen * 100) / 100 / unit) * unit;
     }
     // 1つの種類（SKU）の、その販路での値段
-    function chPrice(d, product, sku, chId) {
-      const base = Number(sku ? sku.price : product.price) || 0;
-      const ch = d.channels.filter(function (c) { return c.id === chId; })[0];
-      if (!ch || ch.base) return base;
+    function chSkuRule(d, product, sku, chId) {
       const r = chRuleOf(d, product.id, chId, product.category);
-      if (r.mode === 'up') return chRoundUp(base * (1 + r.pct / 100), r.round);
       if (r.mode === 'fixed') {
         const key = sku ? sku.code : product.code;
-        const v = Number(r.yen[key]);
-        return v > 0 ? v : base;
+        const v = Object.hasOwn(r.yen, key) ? Number(r.yen[key]) : 0;
+        if (Number.isSafeInteger(v) && v > 0) return Object.assign({ amount: v }, r);
+        return Object.assign({ own: false, list: r.list }, chInheritedRule(d, chId, product.category));
       }
-      return base;
+      return r;
+    }
+    function chPrice(d, product, sku, chId) {
+      const base = Number(sku ? sku.price : product.price) || 0;
+      const ch = d.channels.find(function (c) { return c.id === chId; });
+      if (!ch || ch.base) return base;
+      const rule = chSkuRule(d, product, sku, chId);
+      if (rule.mode === 'fixed') return rule.amount;
+      return rule.mode === 'up' ? chRoundUp(base * (1 + rule.pct / 100), rule.round) : base;
     }
     function chSkus(product) {
       return Array.isArray(product.skus) && product.skus.length ? product.skus : [{ code: product.code, t: '', price: product.price }];
@@ -137,6 +153,19 @@
       });
       if (d.history.length > 500) d.history = d.history.slice(-500);
     }
+    function chSetFixedPrices(d, product, chId, prices, who) {
+      const yen = Object.create(null);
+      for (const sku of chSkus(product)) {
+        if (!Object.hasOwn(prices, sku.code) || prices[sku.code] === '') continue;
+        const amount = Number(prices[sku.code]);
+        if (!Number.isSafeInteger(amount) || amount < 1) return false;
+        yen[sku.code] = amount;
+      }
+      const active = chRuleOf(d, product.id, chId, product.category);
+      if (Object.keys(yen).length) chSetRule(d, product, chId, { mode: 'fixed', yen: yen }, who);
+      else if (active.mode === 'fixed' && active.own) chSetRule(d, product, chId, { mode: 'default' }, who);
+      return true;
+    }
     function chRuleErrors(rule) {
       const kind = CH_RULE_KINDS.filter(function (k) { return k.id === rule.kind; })[0];
       const out = [];
@@ -151,12 +180,12 @@
       const head = ['商品コード', '種類コード', '種類', '基準の値段', '値段', '決め方', '出す'];
       const rows = [head];
       products.filter(function (p) { return chPicked(d, p); }).forEach(function (p) {
-        const r = chRuleOf(d, p.id, chId, p.category);
-        const label = r.mode === 'up' ? '基準の' + r.pct + '%上げ（' + r.round + '円単位）' : r.mode === 'fixed' ? '固定' : '基準のまま';
         chSkus(p).forEach(function (s) {
+          const r = chSkuRule(d, p, s, chId);
+          const label = r.mode === 'up' ? '基準の' + r.pct + '%上げ（' + r.round + '円単位）' : r.mode === 'fixed' ? '固定' : '基準のまま';
           rows.push([p.code, s.code, s.t || '', String(s.price), String(chPrice(d, p, s, chId)), label + (r.own ? '（商品別）' : r.category ? '（カテゴリー別）' : '（販路の標準）'), r.list ? '出す' : '出さない']);
         });
       });
       return rows;
     }
-    if (typeof module !== 'undefined' && module.exports) module.exports = { chEmpty: chEmpty, chNorm: chNorm, chDefaultRule: chDefaultRule, chPicked: chPicked, chRuleOf: chRuleOf, chPrice: chPrice, chCheck: chCheck, chSetRule: chSetRule, chRuleErrors: chRuleErrors, chExportRows: chExportRows, chSkus: chSkus, CH_RULE_KINDS: CH_RULE_KINDS };
+    if (typeof module !== 'undefined' && module.exports) module.exports = { chEmpty: chEmpty, chNorm: chNorm, chDefaultRule: chDefaultRule, chCategoryPaths: chCategoryPaths, chPicked: chPicked, chRuleOf: chRuleOf, chPrice: chPrice, chCheck: chCheck, chSetRule: chSetRule, chSetFixedPrices: chSetFixedPrices, chRuleErrors: chRuleErrors, chExportRows: chExportRows, chSkus: chSkus, CH_RULE_KINDS: CH_RULE_KINDS };
