@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce OMS 商品反映（Hostinger検証店）
  * Description: 管理者が確認したOMSの商品を検証用Welcartに反映する。
- * Version: 1.1.1
+ * Version: 1.2.0
  */
 defined( 'ABSPATH' ) || exit;
 
@@ -142,15 +142,31 @@ function luna_hq_reflect( $draft, $dry ) {
 		throw new RuntimeException( '商品番号、商品コード、商品名、在庫状態、または入荷予定日を確認してください。' );
 	}
 	$embroidery = null;
+	$needs_fields = ! empty( $p['spec']['fields'] ) || (int) ( $p['minq'] ?? 1 ) !== 1;
+	if ( $needs_fields && ( ! function_exists( 'luna_hqo_profile' ) || ! function_exists( 'wel_add_opt_data' ) ||
+		! function_exists( 'wel_update_opt_data_by_id' ) || ! function_exists( 'wel_delete_opt_data_by_id' ) ||
+		! function_exists( 'wel_get_opts' ) ) ) {
+		throw new RuntimeException( '検証店に商品別の注文欄を登録する機能がありません。' );
+	}
+	$order_fields = $needs_fields ? luna_hqo_profile( $p ) : null;
+	$inherited_message = $order_fields && array_filter( $order_fields['fields'], static fn( $field ) =>
+		'm' === $field['role'] && 'area' === $field['type'] );
 	if ( isset( $row['embroidery'] ) ) {
 		if ( ! function_exists( 'luna_emb_profile' ) || ! function_exists( 'wel_add_opt_data' ) ||
 			! function_exists( 'wel_update_opt_data_by_id' ) || ! function_exists( 'wel_get_opts' ) ) {
 			throw new RuntimeException( '検証店で刺繍の受付を利用できません。' );
 		}
 		$embroidery = luna_emb_profile( $row['embroidery'] );
+		if ( $inherited_message ) {
+			// このメッセージ欄の料金・選択条件を二重に付けない。
+			$embroidery = null;
+		}
 	}
-	if ( ( ! $embroidery && ! empty( $p['hasName'] ) ) || ! empty( $p['spec']['fields'] ) || (int) ( $p['minq'] ?? 1 ) !== 1 || ! empty( $row['sale'] ) ) {
-		throw new RuntimeException( 'この検証経路は、名入れ・特殊な最低数量・販売期間の設定がない単品を対象とします。' );
+	if ( ! $embroidery && empty( $order_fields['fields'] ) && ! empty( $p['hasName'] ) ) {
+		throw new RuntimeException( '名入れ対応の商品には、商品別の入力欄か刺繍の種類が必要です。' );
+	}
+	if ( ! empty( $row['sale'] ) ) {
+		throw new RuntimeException( 'この検証店への反映は販売期間の設定に対応していません。' );
 	}
 	$desired = array();
 	foreach ( $p['skus'] ?? array() as $index => $sku ) {
@@ -207,8 +223,11 @@ function luna_hq_reflect( $draft, $dry ) {
 		if ( ! $embroidery && ! empty( $managed['embroidery'] ) ) {
 			throw new RuntimeException( 'この商品は刺繍の受付中です。商品に割り当てる刺繍の種類を確認してください。' );
 		}
+		if ( ! $order_fields && ! empty( $managed['orderFields'] ) ) {
+			throw new RuntimeException( '登録済みの商品別入力欄を確認してください。' );
+		}
 		$shipping = array();
-		if ( $embroidery && ( ! $post_id || empty( wel_get_item( $post_id, false )['itemDeliveryMethod'] ) ) ) {
+		if ( ( $embroidery || $order_fields ) && ( ! $post_id || empty( wel_get_item( $post_id, false )['itemDeliveryMethod'] ) ) ) {
 			// Reuse the delivery settings of the ordinary SKU already verified at this test shop.
 			$template_id = (int) wel_get_id_by_item_code( 'hf61404', false );
 			$template = $template_id ? (array) wel_get_item( $template_id, false ) : array();
@@ -228,6 +247,12 @@ function luna_hq_reflect( $draft, $dry ) {
 		if ( $embroidery ) {
 			$result['message'] .= '・刺繍：' . $embroidery['name'] . ( 'free' === $embroidery['mode'] ?
 				'（基本価格に' . $embroidery['included'] . '文字、上限' . $embroidery['max'] . '文字、超過1文字' . $embroidery['fee'] . '円／個）' : '' );
+		}
+		if ( $order_fields ) {
+			$result['message'] .= '・注文欄' . count( $order_fields['fields'] ) . '項目・最低' . $order_fields['minimum'] . '点';
+		}
+		if ( $inherited_message && isset( $row['embroidery'] ) ) {
+			$result['message'] .= '・お手本のメッセージ欄と追加料金を使用';
 		}
 		if ( $shipping ) {
 			$result['message'] .= '・検証店の通常商品の配送設定を使用';
@@ -265,7 +290,7 @@ function luna_hq_reflect( $draft, $dry ) {
 		$item = (array) wel_get_item( $post_id, false );
 		unset( $item['post_id'] );
 		wel_update_item_data( array_merge( $item, $shipping, array( 'itemCode' => $code, 'itemName' => $title, 'itemPicts' => $attachments ) ), $post_id );
-		if ( $embroidery && empty( wel_get_item( $post_id, false )['itemDeliveryMethod'] ) ) {
+		if ( ( $embroidery || $order_fields ) && empty( wel_get_item( $post_id, false )['itemDeliveryMethod'] ) ) {
 			throw new RuntimeException( '検証店の配送設定を保存できませんでした。' );
 		}
 		foreach ( $desired as $key => $sku ) {
@@ -288,6 +313,9 @@ function luna_hq_reflect( $draft, $dry ) {
 		if ( $embroidery ) {
 			luna_emb_save_options( $post_id, $embroidery );
 		}
+		if ( $order_fields ) {
+			luna_hqo_save( $post_id, $order_fields, $managed['orderFields'] ?? array() );
+		}
 		set_post_thumbnail( $post_id, $attachments[0] );
 		$public = array(
 			'omsId' => $id, 'skuCodes' => array_keys( $desired ), 'stock' => $state, 'eta' => 'wait' === $state ? $eta : '',
@@ -297,6 +325,10 @@ function luna_hq_reflect( $draft, $dry ) {
 		if ( $embroidery ) {
 			$public['embroidery'] = $embroidery;
 		}
+		if ( $order_fields ) {
+			$public['orderFields'] = $order_fields;
+		}
+		$public['hasName'] = ! empty( $p['hasName'] );
 		update_post_meta( $post_id, '_luna_oms_eta', $public['eta'] );
 		update_post_meta( $post_id, LUNA_HQ_META, $public );
 		$status = false !== ( $row['active'] ?? true ) && 'end' !== $state ? 'publish' : 'draft';
@@ -400,8 +432,10 @@ add_action( 'template_redirect', function () {
 				'price' => min( array_column( $options, 'price' ) ), 'skus' => $options,
 				'image' => $images[0]['src'] ?? '', 'photos' => $images, 'sourceUrl' => get_permalink( $id ),
 				'categories' => $saved['cats'], 'subs' => $saved['subs'],
-				'stockState' => $saved['stock'], 'eta' => $saved['eta'], 'minq' => 1, 'pack' => 1,
+				'stockState' => $saved['stock'], 'eta' => $saved['eta'], 'minq' => $saved['orderFields']['minimum'] ?? 1, 'pack' => 1,
 				'embroidery' => $saved['embroidery'] ?? null,
+				'orderFields' => $saved['orderFields'] ?? null,
+				'hasName' => ! empty( $saved['hasName'] ) || ! empty( $saved['embroidery'] ),
 			);
 		}
 	}
@@ -424,7 +458,7 @@ add_action( 'template_redirect', function () {
       ['基本価格に' + embroidery.included + '文字を含みます。超過1文字につき1個あたり' + embroidery.fee + '円です。'];
     data.products.push(Object.assign({
       spec: {code: item.code, pid: item.id, fields, skus: [], notes, requireInput: !!embroidery},
-      hasName: !!embroidery, tags: embroidery ? ['名入れ'] : [], category: '', petit: (item.categories || []).includes('petit')
+      tags: item.hasName ? ['名入れ'] : [], category: '', petit: (item.categories || []).includes('petit')
     }, item));
     items.set(item.id, item);
   }
@@ -432,9 +466,76 @@ add_action( 'template_redirect', function () {
   const item = items.get(new URLSearchParams(location.search).get('id'));
   if (!item) return;
   const sku = () => item.skus[Number(document.getElementById('product-sku')?.value || 0)];
+  function addOrderFields(form) {
+    const profile = item.orderFields;
+    if (!profile || form.querySelector('[data-hq-fields]')) return;
+    const box = document.createElement('fieldset');
+    box.dataset.hqFields = '';
+    box.style.cssText = 'margin:12px 0;padding:12px;border:1px solid #cdbca8;border-radius:10px;display:grid;gap:10px;min-width:0';
+    const title = document.createElement('legend');
+    title.textContent = '注文時に指定する内容';
+    box.append(title);
+    const fields = profile.fields.slice();
+    if (item.embroidery) {
+      const rule = item.embroidery;
+      fields.push({
+        label: '名入れのお名前', type: rule.mode === 'phrase' ? 'select' : 'area', required: true, limit: rule.max,
+        choices: rule.phrases.map(text => ({text})), when: null, over: null
+      });
+    }
+    const controls = new Map();
+    for (const field of fields) {
+      const label = document.createElement('label');
+      label.style.cssText = 'display:grid;gap:4px';
+      label.append(field.label + (field.required || field.when ? '（必須）' : ''));
+      const input = document.createElement(field.type === 'area' ? 'textarea' : field.type === 'select' ? 'select' : 'input');
+      input.style.cssText = 'max-width:100%;min-height:38px;padding:5px 8px';
+      if (field.type === 'select') {
+        input.add(new Option('選んでください', ''));
+        for (const choice of field.choices) {
+          const fee = choice.fee;
+          const note = fee ? fee.quote ? '（要見積り）' : fee.amount ? '（+' + fee.amount.toLocaleString('ja-JP') + '円' + (fee.unit ? '／個' : '／注文') + '）' : '' : '';
+          const option = new Option(choice.text + note, choice.text);
+          option.disabled = !!fee?.quote;
+          input.add(option);
+        }
+      } else {
+        if (field.hint) input.placeholder = field.hint;
+        if (field.type === 'area') input.rows = 3;
+        if (field.limit) {
+          const hint = document.createElement('small');
+          hint.textContent = field.over ? field.limit + '文字まで基本料金。超過1文字あたり' +
+            field.over.per + '円' + (field.over.unit ? '／個' : '') +
+            (field.over.base ? '、超過時の基本料' + field.over.base + '円／注文' : '') : field.limit + '文字まで';
+          label.append(hint);
+        }
+      }
+      label.append(input);
+      box.append(label);
+      controls.set(field.label, {field, label, input});
+    }
+    function update() {
+      for (const {field, label, input} of controls.values()) {
+        const active = !field.when || !!controls.get(field.when.label)?.input.value.includes(field.when.contains);
+        label.hidden = !active;
+        label.style.display = active ? 'grid' : 'none';
+        input.disabled = !active;
+        input.required = active && !!(field.required || field.when);
+        const max = field.over ? 1000 : field.limit || (field.type === 'area' ? 1000 : 250);
+        input.setCustomValidity(field.type !== 'select' && [...input.value].length > max ? max + '文字まで入力してください。' : '');
+      }
+    }
+    box.addEventListener('input', update);
+    box.addEventListener('change', update);
+    form.prepend(box);
+    update();
+    return {controls, update};
+  }
+  let orderControls;
   function paint() {
     const form = document.getElementById('product-buy');
     if (!form) return;
+    if (item.orderFields && !orderControls) orderControls = addOrderFields(form);
     let status = form.parentElement.querySelector('.service-stock, [data-hq-stock]');
     if (!status) {
       status = document.createElement('p');
@@ -462,10 +563,48 @@ add_action( 'template_redirect', function () {
     if (event.target.id === 'product-sku') setTimeout(paint, 0);
   }, true);
   function buy(event) {
-    if (item.embroidery && sku() && !sku().soldout) return;
+    if (!item.orderFields && item.embroidery && sku() && !sku().soldout) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (sku() && !sku().soldout) location.assign(item.sourceUrl);
+    const selected = sku();
+    if (!selected || selected.soldout) return;
+    if (!item.orderFields) {
+      location.assign(item.sourceUrl);
+      return;
+    }
+    const form = document.getElementById('product-buy');
+    if (!orderControls) orderControls = addOrderFields(form);
+    const quantity = form.querySelector('input[type="number"]');
+    if (quantity) {
+      quantity.min = String(item.minq);
+      quantity.setCustomValidity(Number(quantity.value) < item.minq ? item.minq + '個以上でご注文ください。' : '');
+    }
+    orderControls.update();
+    if (!form.reportValidity()) return;
+    const post = document.createElement('form');
+    post.method = 'POST';
+    post.action = '/usces-cart/';
+    const key = '[' + item.id.slice(2) + '][' + encodeURIComponent(selected.code) + ']';
+    function value(name, text) {
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = name;
+      input.value = text;
+      post.append(input);
+    }
+    function option(name, text) {
+      value('itemOption' + key + '[' + encodeURIComponent(name).replace(/%20/g, '+').replace(/[!'()*~]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase()) + ']', text);
+    }
+    value('quant' + key, quantity?.value || String(item.minq));
+    value('inCart' + key, 'カートへ入れる');
+    value('usces_referer', item.sourceUrl);
+    option('注文欄の受付版', item.orderFields.version);
+    if (item.embroidery) option('刺繍受付版', item.embroidery.version);
+    for (const [label, {input}] of orderControls.controls) {
+      option(label, input.disabled ? '' : input.value || (input.tagName === 'SELECT' ? '#NONE#' : ''));
+    }
+    document.body.append(post);
+    post.submit();
   }
   document.addEventListener('submit', event => {
     if (event.target.id === 'product-buy') buy(event);

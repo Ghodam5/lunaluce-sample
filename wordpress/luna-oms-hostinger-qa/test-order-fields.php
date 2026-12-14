@@ -1,0 +1,66 @@
+<?php
+
+define( 'ABSPATH', __DIR__ );
+function home_url() { return 'https://methodic-ivory-capybara-47.hostingersite.com'; }
+function wp_parse_url( $url, $part ) { return parse_url( $url, $part ); }
+function add_filter( ...$args ) {}
+function wp_json_encode( $value ) { return json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ); }
+function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
+function sanitize_key( $value ) { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $value ) ); }
+require __DIR__ . '/luna-oms-product-options-qa.php';
+
+function check( $same, $description ) {
+	if ( ! $same ) {
+		throw new RuntimeException( $description );
+	}
+	echo 'PASS ' . $description . PHP_EOL;
+}
+function rejected( $call, $includes ) {
+	try {
+		$call();
+	} catch ( RuntimeException $error ) {
+		return str_contains( $error->getMessage(), $includes );
+	}
+	return false;
+}
+
+$catalog = json_decode( file_get_contents( __DIR__ . '/../../oms/builder-products.json' ), true, 512, JSON_THROW_ON_ERROR )['products'];
+$products = array_column( $catalog, null, 'code' );
+$plush = luna_hqo_profile( $products['2024ag-d5as'] );
+check( count( $plush['fields'] ) === 8, 'all eight plush fields survive reflection' );
+$values = array( LUNA_HQ_OPTIONS_VERSION => $plush['version'] );
+$testing = array( '希望しない(通常納期・約14～20日でお届け)', '自由文（20文字まで・C.タイプのみ）',
+	'2002.04.05', '3280', '51', '試験もも', str_repeat( '花', 21 ), '3500g以内です' );
+foreach ( $plush['fields'] as $i => $field ) {
+	$values[ $field['label'] ] = $testing[ $i ];
+}
+check( luna_hqo_quote( $plush, $values )['unit'] === 300, '21st stitch character adds 300 yen per unit' );
+$message = $plush['fields'][6]['label'];
+$values[ $message ] = str_repeat( '花', 20 );
+check( luna_hqo_quote( $plush, $values )['unit'] === 0, '20 stitch characters are included' );
+$invalid = $values;
+unset( $invalid[ $plush['fields'][2]['label'] ] );
+check( rejected( static fn() => luna_hqo_quote( $plush, $invalid ), '生年月日' ), 'birth date is required' );
+$invalid = $values;
+$invalid[ $plush['fields'][1]['label'] ] = $plush['fields'][1]['choices'][0]['text'];
+check( rejected( static fn() => luna_hqo_quote( $plush, $invalid ), '入力条件' ), 'inactive free text is rejected' );
+unset( $invalid[ $message ] );
+$invalid[ $plush['fields'][7]['label'] ] = '3501g以上で体重再現希望(有料+700円)';
+check( array_values( luna_hqo_quote( $plush, $invalid )['order'] ) === array( 700 ), 'one-time weight fee is distinct from the unit price' );
+$invalid[ $plush['fields'][7]['label'] ] = '4000g以上は要相談(有料+1500円より)';
+check( rejected( static fn() => luna_hqo_quote( $plush, $invalid ), '金額が確定' ), 'estimate-only selection cannot confirm a purchase' );
+$invalid = $values;
+$invalid[ LUNA_HQ_OPTIONS_VERSION ] = 'stale';
+check( rejected( static fn() => luna_hqo_quote( $plush, $invalid ), '開き直し' ), 'stale input definitions are rejected' );
+
+$mini = luna_hqo_profile( $products['pb-goen'] );
+check( $mini['minimum'] === 10 && $mini['seal'] && count( $mini['fields'][0]['choices'] ) === 10, 'mini seal design and minimum are kept' );
+check( rejected( static fn() => luna_hqo_profile( $products['pb277pirotowel'] ), '選択肢を入力' ), 'unverified wrapping choices are never invented' );
+$noshi = $products['pb277pirotowel'];
+$noshi['spec']['fields'][1]['hqChoices'] = "希望しない※SDGsに協力\r\n希望する";
+$noshi['spec']['fields'][2]['hqChoices'] = '御礼';
+$rule = luna_hqo_profile( $noshi );
+check( luna_hqo_quote( $rule, array( LUNA_HQ_OPTIONS_VERSION => $rule['version'], $rule['fields'][0]['label'] => '検証さくら',
+	$rule['fields'][1]['label'] => '希望しない※SDGsに協力', $rule['fields'][2]['label'] => '御礼' ) )['unit'] === 0, 'noshi fields and selected values validate' );
+check( luna_hqo_values( array( 'field' => urlencode( "おめでとう & ありがとう\r\n二行目" ) ), true )['field'] ===
+	"おめでとう & ありがとう\n二行目", 'original text and ampersands are preserved across cart serialization' );

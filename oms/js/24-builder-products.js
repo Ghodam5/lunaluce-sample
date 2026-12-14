@@ -357,12 +357,21 @@
         '</div><div data-jump="photos"><h3>写真（' + p.photos.length + '枚・1枚目がメイン）</h3>' + builderPhotoList(p) +
         '<p class="muted">「＋ 写真を取り込む」で選んだ写真は、右にどんどん並びます（何枚でもまとめて選べます。20枚まで）。</p>' +
         builderSwitch('名入れできる商品にする（「名入れできる」の絞り込みに出ます）', 'hasName', !!p.hasName) +
-        (p.spec && p.spec.fields && p.spec.fields.length ? '<p class="muted">名入れなどの入力欄 ' + p.spec.fields.length + '項目は、お手本から写しています。</p>' : '') +
+        (p.spec?.fields?.length ? '<h3>注文時の入力欄</h3><p class="muted">お手本から引き継いだ欄と条件を確認できます。選択肢が控えにない欄には、確認した選択肢を1行ずつ入力してください。</p><ul class="pv-ul">' +
+          p.spec.fields.map(function (field, index) {
+            const missing = field.form === '選択（1つ）' && !field.opts?.length;
+            const choices = field.opts?.map(option => option.full || option.t).filter(Boolean) || [];
+            return '<li><div><strong>' + escapeHtml(field.label) + '</strong><small> ' + escapeHtml(field.form || '') + (field.req ? '・必須' : '') +
+              (field.lim ? '・' + escapeHtml(field.lim) + '文字' : '') + '</small>' +
+              (missing ? builderField(field.label + 'の選択肢（1行に1件）', 'spec.fields.' + index + '.hqChoices', field.hqChoices || '', { area: true, wide: true }) :
+                choices.length ? '<details><summary>選択肢を確認（' + choices.length + '件）</summary>' +
+                  '<ul>' + choices.map(choice => '<li>' + escapeHtml(choice) + '</li>').join('') + '</ul></details>' : '') + '</div></li>';
+          }).join('') + '</ul>' : '') +
         '</div><div data-jump="description"><h3>説明</h3>' + PRODUCT_TEXT_FIELDS.map(function (f) { return builderField(f[1], f[0], p[f[0]], { wide: true, area: f[2] }); }).join('') + '</div>' + builderDeliveryBlock(p) + builderLayoutBlock(p) +
         (p.edit ? '<h3>在庫の状態</h3><p class="muted">いま: ' + escapeHtml(stockState(builderStockOf(p.id).status).short) + '。在庫の状態は「在庫の状態（欠品・入荷待ち）」の一覧で切り替えます。</p>' :
         '<h3>在庫の状態</h3><label class="fld"><span>いまの状態</span><select data-f="stock.status">' + STOCK_STATES.filter(function (s) { return s.id !== 'end'; }).map(function (s) { return '<option value="' + s.id + '"' + (s.id === st.status ? ' selected' : '') + '>' + escapeHtml(s.label) + '</option>'; }).join('') + '</select></label>' +
         (st.status === 'wait' ? '<div data-jump="eta">' + builderField('入荷予定日', 'stock.eta', st.eta || '', { type: 'date' }) + '</div>' : '')) +
-        '<h3>Hostingerの検証店へ</h3><p class="muted">この商品の写真と在庫の状態をWelcartとブラウン版へ反映します。検証WordPressの管理画面で変更を確認してから反映してください。入荷待ちの商品は入荷予定日を表示します。</p>' +
+        '<h3>Hostingerの検証店へ</h3><p class="muted">この商品の写真、在庫、注文時の入力欄と最低数量を反映します。検証WordPressで変更を確認してから反映してください。</p>' +
         '<button type="button" data-b="hostinger-product">Hostingerで反映を確認する</button>' +
         '<h3>楽天・Yahooへ</h3><p class="muted">左の一覧の「楽天・Yahoo用に書き出す」で、この下書きの商品（新しい商品と編集した商品）を各店の一括登録ファイル（CSV）にします。</p>';
     }
