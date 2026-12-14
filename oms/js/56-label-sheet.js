@@ -22,10 +22,8 @@ function printSheetFont(family) {
   return '"' + family + '",' + PRINT_SHEET_BASIC_FONTS.sans.css;
 }
 
-function printSheetLayout(values, text, { paper, kind, family, heading }) {
-  if (!Object.hasOwn(PRINT_SHEET_PAPERS, paper) || !Object.hasOwn(PRINT_SHEET_TYPES, kind)) {
-    throw new Error('印刷するものと用紙を選んでください。');
-  }
+function printSheetGeometry(values, paper) {
+  if (!Object.hasOwn(PRINT_SHEET_PAPERS, paper)) throw new Error('用紙を選んでください。');
   const [paperWidth, paperHeight] = PRINT_SHEET_PAPERS[paper];
   const { cols, rows, width, height, left, top, gapX, gapY, size } = values;
   if (PRINT_SHEET_FIELDS.some(([key, , min]) => !Number.isFinite(values[key]) || values[key] < min) ||
@@ -34,6 +32,13 @@ function printSheetLayout(values, text, { paper, kind, family, heading }) {
     top + rows * height + (rows - 1) * gapY > paperHeight + 0.00001) {
     throw new Error('用紙に収まるように、列・行または「1面の寸法と余白」を調整してください。文字サイズは5〜60ptです。');
   }
+  return [paperWidth, paperHeight];
+}
+
+function printSheetLayout(values, text, { paper, kind, family, heading }) {
+  if (!Object.hasOwn(PRINT_SHEET_TYPES, kind)) throw new Error('印刷するものを選んでください。');
+  const [paperWidth, paperHeight] = printSheetGeometry(values, paper);
+  const { cols, rows, width, height, left, top, gapX, gapY, size } = values;
   const font = printSheetFont(family);
   if (!text.length) throw new Error('選んだ入力欄に文字が入っている明細がありません。');
   if (heading.length > 100) throw new Error('サンクスカードの見出しは100文字までです。');
@@ -200,9 +205,44 @@ function printSheetPreview(layout) {
   controls.addEventListener('click', () => { if (checkFit()) win.print(); });
 }
 
+const PRINT_SHEET_PRESET_KEY = 'luna-oms-print-sheet-v1:';
+
+function validatePrintSheetPreset(kind, settings) {
+  if (!Object.hasOwn(PRINT_SHEET_TYPES, kind) || !settings?.values ||
+    !Object.hasOwn(PRINT_SHEET_CONTENT, settings.field) ||
+    !['quantity', 'line'].includes(settings.copies) || typeof settings.heading !== 'string' ||
+    settings.heading.length > 100) {
+    throw new Error('書体、用紙、印刷する内容、枚数の設定を確認してください。');
+  }
+  printSheetGeometry(settings.values, settings.paper);
+  printSheetFont(settings.family);
+  return {
+    paper: settings.paper, family: settings.family, field: settings.field, copies: settings.copies,
+    heading: kind === 'card' ? settings.heading : '',
+    values: Object.fromEntries(PRINT_SHEET_FIELDS.map(([key]) => [key, settings.values[key]]))
+  };
+}
+
+function readPrintSheetPreset(kind) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PRINT_SHEET_PRESET_KEY + kind) || 'null');
+    return saved ? validatePrintSheetPreset(kind, saved) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function savePrintSheetPreset(kind, settings) {
+  const preset = validatePrintSheetPreset(kind, settings);
+  try {
+    localStorage.setItem(PRINT_SHEET_PRESET_KEY + kind, JSON.stringify(preset));
+  } catch (error) {
+    throw new Error('このブラウザに印刷設定を保存できませんでした。');
+  }
+}
+
 function openLabelSheet(orders, initialKind = 'seal') {
   const lines = printSheetLines(orders);
-  const fields = Object.keys(PRINT_SHEET_CONTENT).filter(field => lines.some(line => printSheetText(line, field)));
   const dialog = document.createElement('dialog');
   dialog.className = 'sheet-dialog';
   dialog.setAttribute('aria-label', 'シール・サンクスカードの面付け印刷');
@@ -218,30 +258,35 @@ function openLabelSheet(orders, initialKind = 'seal') {
       paper => paper + '（' + PRINT_SHEET_PAPERS[paper].join(' × ') + 'mm）') + '</select></label>' +
     '<label>書体<select name="family" required></select></label>' +
     '<label>印刷する内容<select name="field" required>' +
-    options(fields, field => PRINT_SHEET_CONTENT[field]) + '</select></label>' +
+    options(Object.keys(PRINT_SHEET_CONTENT), field => PRINT_SHEET_CONTENT[field]) + '</select></label>' +
     '<label>枚数<select name="copies"><option value="quantity">明細の数量分</option><option value="line">明細ごとに1枚</option></select></label>' +
     inputs(PRINT_SHEET_FIELDS.slice(0, 3)) +
     '<label data-sheet-heading hidden>カード共通の見出し<input name="heading" value="THANK YOU" maxlength="100"></label>' +
     '<details><summary>1面の寸法と余白</summary><div class="sheet-dimensions">' + inputs(PRINT_SHEET_FIELDS.slice(3)) + '</div></details>' +
     '<p>確認文や選択条件は印刷しません。選んだ内容が空の明細は省きます。<br><span data-sheet-count aria-live="polite"></span></p>' +
-    '<div class="sheet-buttons"><button type="submit">プレビューを開く</button><button type="button" data-sheet-close>閉じる</button></div>' +
+    '<p>シールとサンクスカードの設定を、このブラウザに別々に保存できます。</p>' +
+    '<div class="sheet-buttons"><button type="submit">プレビューを開く</button>' +
+    '<button type="button" data-sheet-save>この設定を保存</button>' +
+    '<button type="button" data-sheet-load disabled>保存した設定を呼び出す</button>' +
+    '<button type="button" data-sheet-close>閉じる</button></div>' +
     '<p role="status"></p></form>';
   const form = dialog.querySelector('form');
   const controls = form.elements;
   const status = form.querySelector('[role="status"]');
-  function applyKind() {
-    const kind = controls.kind.value;
-    const previous = controls.family.value;
-    const fonts = state.nameRules.fonts.filter(font =>
-      PRINT_FONT_FAMILIES.includes(font.family) && font.uses?.[kind] !== false);
-    controls.family.innerHTML = options(Object.keys(PRINT_SHEET_BASIC_FONTS), key => PRINT_SHEET_BASIC_FONTS[key].label) +
-      fonts.map(font => '<option value="' + escapeHtml(font.family) + '">' +
-        escapeHtml(font.name + ' — ' + font.family) + '</option>').join('');
-    if ([...controls.family.options].some(option => option.value === previous)) controls.family.value = previous;
-    PRINT_SHEET_FIELDS.forEach(([key]) => { controls[key].value = PRINT_SHEET_TYPES[kind][key]; });
-    dialog.querySelector('[data-sheet-heading]').hidden = kind !== 'card';
+
+  const loadButton = form.querySelector('[data-sheet-load]');
+  const saveButton = form.querySelector('[data-sheet-save]');
+
+  function readSettings() {
+    const data = new FormData(form);
+    const { paper, family, field, copies, heading } = Object.fromEntries(data);
+    const values = Object.fromEntries(PRINT_SHEET_FIELDS.map(([key]) => {
+      const value = data.get(key);
+      return [key, value === '' || value === null ? NaN : Number(value)];
+    }));
+    return { paper, family, field, copies, heading, values };
   }
-  controls.kind.value = initialKind;
+
   function updateCount() {
     const matching = lines.filter(line => printSheetText(line, controls.field.value));
     const skipped = lines.length - matching.length;
@@ -251,22 +296,69 @@ function openLabelSheet(orders, initialKind = 'seal') {
       ? '印刷対象 ' + matching.length + '明細・' + count + '枚' + (skipped ? '（指定した内容がない明細 ' + skipped + '件）' : '')
       : '選んだ注文で印刷できる内容が見つかりません。名入れ詳細を確認してください。';
     form.querySelector('button[type="submit"]').disabled = !matching.length;
-    status.textContent = '';
   }
+
+  function indicateSaved(preset) {
+    loadButton.disabled = !preset;
+    saveButton.textContent = preset ? 'この設定で上書き保存' : 'この設定を保存';
+  }
+
+  function applyKind() {
+    const kind = controls.kind.value;
+    const saved = readPrintSheetPreset(kind);
+    const settings = saved || {
+      paper: 'A4', family: 'serif', field: 'combined', copies: 'quantity',
+      heading: kind === 'card' ? 'THANK YOU' : '', values: PRINT_SHEET_TYPES[kind]
+    };
+    const fonts = state.nameRules.fonts.filter(font =>
+      PRINT_FONT_FAMILIES.includes(font.family) && font.uses?.[kind] !== false);
+    controls.family.innerHTML = options(Object.keys(PRINT_SHEET_BASIC_FONTS), key => PRINT_SHEET_BASIC_FONTS[key].label) +
+      fonts.map(font => '<option value="' + escapeHtml(font.family) + '">' +
+        escapeHtml(font.name + ' — ' + font.family) + '</option>').join('');
+    if (![...controls.family.options].some(option => option.value === settings.family)) {
+      controls.family.add(new Option('保存済み — ' + settings.family, settings.family));
+    }
+    for (const key of ['paper', 'family', 'field', 'copies', 'heading']) {
+      controls[key].value = settings[key];
+    }
+    PRINT_SHEET_FIELDS.forEach(([key]) => { controls[key].value = settings.values[key]; });
+    dialog.querySelector('[data-sheet-heading]').hidden = kind !== 'card';
+    indicateSaved(saved);
+    updateCount();
+    status.textContent = saved ? PRINT_SHEET_TYPES[kind].label + 'の保存した設定を読み込みました。' : '';
+  }
+
+  form.addEventListener('input', () => { status.textContent = ''; });
   controls.field.addEventListener('change', updateCount);
   controls.copies.addEventListener('change', updateCount);
-  applyKind();
-  updateCount();
   controls.kind.addEventListener('change', applyKind);
+  loadButton.addEventListener('click', applyKind);
+  saveButton.addEventListener('click', () => {
+    if (!form.checkValidity()) {
+      const details = form.querySelector(':invalid')?.closest('details');
+      if (details) details.open = true;
+      form.reportValidity();
+      return;
+    }
+    try {
+      const kind = controls.kind.value;
+      savePrintSheetPreset(kind, readSettings());
+      indicateSaved(true);
+      status.textContent = PRINT_SHEET_TYPES[kind].label + 'の印刷設定をこのブラウザに保存しました。';
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
+  controls.kind.value = initialKind;
+  applyKind();
   dialog.querySelector('[data-sheet-close]').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
   form.addEventListener('submit', event => {
     event.preventDefault();
-    const data = new FormData(form);
-    const values = Object.fromEntries(PRINT_SHEET_FIELDS.map(([key]) => [key, Number(data.get(key))]));
+    const { values, ...settings } = readSettings();
     try {
-      const text = printSheetCopies(lines, data.get('field'), data.get('copies'));
-      const layout = printSheetLayout(values, text, Object.fromEntries(data));
+      const text = printSheetCopies(lines, settings.field, settings.copies);
+      const layout = printSheetLayout(values, text, { ...settings, kind: controls.kind.value });
       printSheetPreview(layout);
       status.textContent = text.length + '枚・' + layout.pageCount + 'ページのプレビューを開きました。';
     } catch (error) { status.textContent = error.message; }
