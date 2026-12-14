@@ -17,9 +17,9 @@ let js = fs.readFileSync(script, 'utf8').replace(/\r\n/g, '\n');
 js = replaceOnce(js, '  function prepare(rows, order) {', String.raw`  function inheritedEmbroideryLine(product, row) {
     const sku = product.skus[row.sku];
     const profile = product.orderFields;
-    const details = OrderForm.evaluate(product, row);
+    const details = OrderForm.evaluate(product, {...row, enabled: true});
     if (!/^wc[1-9]\d*$/.test(product.id) || !sku || sku.soldout || sku.code !== row.skuCode ||
-        !Number.isInteger(row.qty) || row.qty < profile.minimum || !row.enabled ||
+        !Number.isInteger(row.qty) || row.qty < profile.minimum ||
         !/^[a-f0-9]{16}$/.test(profile.version) || details.need.length || details.bad.length) {
       throw Error(product.title + 'の数量・タイプ・必須の指定を確認してください。');
     }
@@ -94,6 +94,6 @@ js = replaceOnce(js, '    return found;', String.raw`    const orderFieldsFees =
     return found;`);
 const page = replaceOnce(fs.readFileSync(html, 'utf8'),
   '<script src="welcart-cart-handoff.js?v=109.7"></script>',
-  '<script src="welcart-cart-handoff.js?v=109.8"></script>');
+  '<script src="welcart-cart-handoff.js?v=109.9"></script>');
 fs.writeFileSync(script, js);
 fs.writeFileSync(html, page);
