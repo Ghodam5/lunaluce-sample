@@ -389,6 +389,7 @@ async function printPresets(req, res, me, named, shared) {
 
 const printQueueLifetime = 60 * 60 * 1000;
 const printAssignmentsFile = path.join(DATA, 'print-assignments.json');
+const printOrderEditsFile = path.join(DATA, 'print-order-edits.json');
 const printOrderNumber = /^\d{1,20}$/;
 
 function printWorkers() {
@@ -396,7 +397,11 @@ function printWorkers() {
 }
 
 function readPrintAssignments() {
-  try { return JSON.parse(fs.readFileSync(printAssignmentsFile, 'utf8')); }
+  return readPrintOrderData(printAssignmentsFile);
+}
+
+function readPrintOrderData(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (error) {
     if (error.code === 'ENOENT') return {};
     throw error;
@@ -428,13 +433,60 @@ function cleanPrintOrders(orders) {
   });
 }
 
+async function printOrderEdits(req, res, me, selected) {
+  if (!['admin', 'staff'].includes(me.role)) {
+    return send(res, 403, { ok: false, error: '制作内容を管理できるのは管理者とスタッフです。' });
+  }
+  if (req.method === 'GET') {
+    const numbers = selected?.split(',') || [];
+    if (numbers.length > 100 || numbers.some(number => !printOrderNumber.test(number))) {
+      return send(res, 400, { ok: false, error: '注文番号を確認してください。' });
+    }
+    const saved = readPrintOrderData(printOrderEditsFile);
+    return send(res, 200, { ok: true, edits: numbers.map(number => saved[number] || { number, version: 0 }) });
+  }
+  if (req.method !== 'POST') return send(res, 405, { ok: false, error: 'できません。' });
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '') || !req.headers.origin || !sameOrigin(req)) {
+    return send(res, 415, { ok: false, error: 'OMSの画面から送ってください。' });
+  }
+  const data = await body(req);
+  const { number, action, version } = data || {};
+  if (typeof number !== 'string' || !printOrderNumber.test(number) || !['save', 'reset'].includes(action) ||
+      !Number.isSafeInteger(version) || version < 0) {
+    return send(res, 400, { ok: false, error: '注文番号と修正の版を確認してください。' });
+  }
+  let order, lineIds, changed;
+  if (action === 'save') {
+    [order] = cleanPrintOrders([{ number, lines: data.lines }]);
+    lineIds = data.lines.map(line => line.id);
+    changed = data.changed;
+    if (lineIds.some(id => typeof id !== 'string' || !ID_RE.test(id)) || new Set(lineIds).size !== lineIds.length ||
+        !Array.isArray(changed) || !changed.length || new Set(changed).size !== changed.length ||
+        changed.some(id => !lineIds.includes(id))) {
+      return send(res, 400, { ok: false, error: '修正する明細を確認してください。' });
+    }
+  }
+  const saved = readPrintOrderData(printOrderEditsFile);
+  const previous = saved[number] || { number, version: 0 };
+  if (previous.version !== version) {
+    return send(res, 409, { ok: false, error: '別の画面で制作内容が変わりました。名入れ詳細を開き直してください。' });
+  }
+  if (!order && !previous.order) return send(res, 200, { ok: true, edit: previous });
+  const edit = { number, version: version + 1, updatedAt: new Date().toISOString(), ...(order ? { order, lineIds, changed } : {}) };
+  saved[number] = edit;
+  writeJson(printOrderEditsFile, saved);
+  return send(res, 200, { ok: true, edit });
+}
+
 async function printAssignments(req, res, me, selected) {
   const admin = me.role === 'admin';
   if (req.method === 'GET' && me.role === 'worker') {
     const worker = printWorkers().find(user => user.name === me.user);
+    const edits = readPrintOrderData(printOrderEditsFile);
     const orders = worker ? Object.values(readPrintAssignments())
       .filter(record => record.worker === me.user && record.createdAt === (worker.createdAt || ''))
-      .map(record => record.order).sort((a, b) => a.number === b.number ? 0 : BigInt(a.number) < BigInt(b.number) ? 1 : -1) : [];
+      .map(record => edits[record.order.number]?.order || record.order)
+      .sort((a, b) => a.number === b.number ? 0 : BigInt(a.number) < BigInt(b.number) ? 1 : -1) : [];
     return send(res, 200, { ok: true, orders });
   }
   if (!admin || !['GET','POST'].includes(req.method)) return send(res, 403, { ok: false, error: '管理者だけが担当を指定できます。' });
@@ -517,6 +569,7 @@ async function handle(req, res) {
   if (!me) return send(res, 401, { ok: false, error: 'ログインしていません', login: true });
   if (p === '/print-queue') return printQueue(req, res, me);
   if (p === '/print-assignments') return printAssignments(req, res, me, url.searchParams.get('orders'));
+  if (p === '/print-order-edits') return printOrderEdits(req, res, me, url.searchParams.get('orders'));
   if (p === '/print-presets') {
     const shared = url.searchParams.get('scope') === 'team';
     return printPresets(req, res, me, shared || url.searchParams.get('format') === 'named', shared);

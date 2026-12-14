@@ -170,6 +170,54 @@ test('Welcartの印刷担当は注文ごとに保持し、再割当と解除で�
   } finally { s.p.kill(); }
 });
 
+test('OMSの明細修正は担当を変えずに作業員の印刷へ反映し、原本へ戻せる', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-print-edits-'));
+  let s = await start(dir);
+  const number = '00001004';
+  const assignments = '/print-assignments';
+  const endpoint = '/print-order-edits';
+  const original = [
+    {quantity:2,parts:[{kind:'name',text:'試験 花子'}]},
+    {quantity:1,parts:[{kind:'name',text:'試験 太郎'}]}
+  ];
+  const modified = [
+    {id:'12',quantity:3,parts:[{kind:'name',text:'検証更新 花子'}],address:'入れない住所'},
+    {id:'19',...original[1]}
+  ];
+  try {
+    const admin = as(s.url,'boss','admin');
+    let worker = as(s.url,'tanaka','worker');
+    const other = as(s.url,'sato','worker');
+    const metadata = assignments + '?orders=' + number;
+    a.equal((await admin.post(assignments,{action:'assign',worker:'tanaka',expected:[{number,revision:null}],orders:[{number,lines:original}]})).status,200);
+    const assigned = (await admin.get(metadata)).body.assignments;
+    const draft = {number,action:'save',version:0,lines:modified,changed:['12']};
+    a.equal((await worker.get(endpoint+'?orders='+number)).status,403);
+    a.equal((await worker.post(endpoint,draft)).status,403);
+    a.equal((await admin.post(endpoint,{...draft,changed:['13']})).status,400);
+    const edit = (await admin.post(endpoint,draft)).body.edit;
+    a.equal(edit.version,1);
+    a.deepEqual(edit.lineIds,['12','19']);
+    a.deepEqual(edit.changed,['12']);
+    a.doesNotMatch(JSON.stringify(edit), /入れない住所|address/);
+    const printed = (await worker.get(assignments)).body.orders[0];
+    a.deepEqual(printed.lines,[
+      {quantity:3,parts:[{kind:'name',text:'検証更新 花子'}]},original[1]
+    ]);
+    a.deepEqual((await other.get(assignments)).body.orders,[]);
+    a.deepEqual((await admin.get(metadata)).body.assignments,assigned);
+    a.equal((await admin.post(endpoint,{number,action:'reset',version:0})).status,409);
+    s.p.kill();
+    s = await start(dir);
+    const reopened = as(s.url,'boss','admin');
+    worker = as(s.url,'tanaka','worker');
+    a.deepEqual((await worker.get(assignments)).body.orders[0],printed);
+    a.equal((await reopened.post(endpoint,{number,action:'reset',version:1})).body.edit.version,2);
+    a.deepEqual((await worker.get(assignments)).body.orders[0].lines,original);
+    a.deepEqual((await reopened.get(metadata)).body.assignments,assigned);
+  } finally { s.p.kill(); }
+});
+
 test('5年より古い月の作業ログを消す', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-work-prune-'));
   const log = path.join(dir, 'work', 'log');
