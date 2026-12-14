@@ -233,6 +233,7 @@ function cleanPrintPreset(kind, preset) {
 const printPresetKinds = ['seal', 'card'];
 const printPresetId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const maxPrintPresets = 30;
+const printPresetConflict = '別の画面で印刷設定が更新されました。OMSの設定を読み直してください。';
 
 function namedPrintPresets(presets, kind) {
   const first = presets[kind];
@@ -248,31 +249,69 @@ function printPresetResponse(presets, named) {
     [kind, named ? namedPrintPresets(presets, kind) : presets[kind]]));
 }
 
-function updateNamedPrintPreset(presets, update, settings) {
-  const { kind, id, revision, requireEmpty } = update;
-  const name = typeof update.name === 'string' ? update.name.trim() : '';
-  if ((id !== 'previous' && (typeof id !== 'string' || !printPresetId.test(id))) ||
-      !name || name.length > 60 || /\p{Cc}/u.test(name)) {
-    return [400, '設定名は1〜60文字で入力してください。'];
+function writeNamedPrintPresets(presets, kind, list, archived, preferred) {
+  const [primary, ...extra] = list;
+  const named = { extra, archived, preferred };
+  if (primary) {
+    presets[kind] = { revision: primary.revision, settings: primary.settings };
+    named.primary = { id: primary.id, name: primary.name };
+  } else {
+    delete presets[kind];
   }
+  // 旧画面は引き続き先頭の有効な設定を従来どおり読める。
+  (presets.named ||= {})[kind] = named;
+}
+
+function updateNamedPrintPreset(presets, update) {
+  const { kind, id, revision, requireEmpty, action = 'save' } = update;
+  if ((id !== 'previous' && (typeof id !== 'string' || !printPresetId.test(id))) ||
+      !['save', 'rename', 'archive', 'restore', 'prefer'].includes(action)) {
+    return [400, '印刷設定と操作を確認してください。'];
+  }
+  const named = presets.named?.[kind];
+  const archived = named?.archived || [];
+  let preferred = named?.preferred || null;
   const list = namedPrintPresets(presets, kind);
   const index = list.findIndex(record => record.id === id);
-  const stored = list[index];
-  if (stored?.name === name && JSON.stringify(stored.settings) === JSON.stringify(settings)) return [200];
-  if ((stored?.revision || null) !== revision || (id === 'previous' && !stored) || (requireEmpty && list.length)) {
-    return [409, '別の画面で印刷設定が更新されました。OMSの設定を読み直してください。'];
+  const archivedIndex = archived.findIndex(record => record.id === id);
+  const active = list[index];
+  const inactive = archived[archivedIndex];
+  const stored = action === 'restore' ? inactive : active;
+  if ((action === 'archive' && inactive) || (action === 'restore' && active)) return [200];
+  if ((!stored && (action !== 'save' || id === 'previous' || inactive)) || (requireEmpty && (list.length || archived.length))) {
+    return [409, printPresetConflict];
   }
-  if (list.some(record => record.id !== id && record.name.normalize('NFKC').toLowerCase() === name.normalize('NFKC').toLowerCase())) {
-    return [409, '同じ名前の設定があります。別の名前を入力してください。'];
+  const name = ['save', 'rename'].includes(action) ? (typeof update.name === 'string' ? update.name.trim() : '') : stored.name;
+  if (!name || name.length > 60 || /\p{Cc}/u.test(name)) return [400, '設定名は1〜60文字で入力してください。'];
+  const settings = action === 'save' ? cleanPrintPreset(kind, update.settings) : stored.settings;
+  if ((['save', 'rename'].includes(action) && stored?.name === name &&
+       JSON.stringify(stored.settings) === JSON.stringify(settings)) || (action === 'prefer' && preferred === id)) return [200];
+  if ((stored?.revision || null) !== revision || (action === 'prefer' && preferred !== update.expectedPreferred)) {
+    return [409, printPresetConflict];
   }
-  if (!stored && list.length >= maxPrintPresets) return [409, '保存できる設定は種類ごとに30件までです。'];
+  if (action === 'prefer') {
+    writeNamedPrintPresets(presets, kind, list, archived, id);
+    return [200, '', true];
+  }
+  const addsActive = !stored || action === 'restore';
+  if (addsActive && list.length >= maxPrintPresets) return [409, '保存できる設定は種類ごとに30件までです。'];
+  if (['save', 'rename', 'restore'].includes(action)) {
+    const foldedName = name.normalize('NFKC').toLowerCase();
+    if (list.some(record => record.id !== id && record.name.normalize('NFKC').toLowerCase() === foldedName)) {
+      return [409, '同じ名前の設定があります。名前を変更してから試してください。'];
+    }
+  }
   const record = { id, name, revision: randomUUID(), settings };
-  if (stored) list[index] = record;
+  if (action === 'archive') {
+    list.splice(index, 1);
+    archived.unshift(record);
+    if (preferred === id) preferred = null;
+  } else if (action === 'restore') {
+    archived.splice(archivedIndex, 1);
+    list.push(record);
+  } else if (active) list[index] = record;
   else list.push(record);
-  const [primary, ...extra] = list;
-  presets[kind] = { revision: primary.revision, settings: primary.settings };
-  // 旧画面・旧版のサービスも先頭設定をこれまでと同じ場所で読み書きできる。
-  (presets.named ||= {})[kind] = { primary: { id: primary.id, name: primary.name }, extra };
+  writeNamedPrintPresets(presets, kind, list, archived, preferred);
   return [200, '', true];
 }
 
@@ -294,22 +333,27 @@ async function printPresets(req, res, me, named) {
     if (error.code !== 'ENOENT') return send(res, 500, { ok: false, error: '保存した印刷設定を読めません' });
     presets = {};
   }
-  const respond = () => send(res, 200, { ok: true, presets: printPresetResponse(presets, named) });
+  const respond = () => send(res, 200, {
+    ok: true, presets: printPresetResponse(presets, named),
+    ...(named ? { management: Object.fromEntries(printPresetKinds.map(kind => [kind, {
+      archived: presets.named?.[kind]?.archived || [], preferred: presets.named?.[kind]?.preferred || null
+    }])) } : {})
+  });
   if (req.method === 'GET') return respond();
   if (!update || !printPresetKinds.includes(update.kind) ||
     (update.revision !== null && (typeof update.revision !== 'string' || !printPresetId.test(update.revision)))) {
     return send(res, 400, { ok: false, error: '印刷設定の種類と版を確認してください' });
   }
-  const settings = cleanPrintPreset(update.kind, update.settings);
   if (named) {
-    const [code, error, changed] = updateNamedPrintPreset(presets, update, settings);
+    const [code, error, changed] = updateNamedPrintPreset(presets, update);
     if (code !== 200) return send(res, code, { ok: false, error });
     if (!changed) return respond();
   } else {
+    const settings = cleanPrintPreset(update.kind, update.settings);
     const stored = presets[update.kind];
     if (stored && JSON.stringify(settings) === JSON.stringify(stored.settings)) return respond();
     if ((stored?.revision || null) !== update.revision) {
-      return send(res, 409, { ok: false, error: '別の画面で印刷設定が更新されました。OMSの設定を読み直してください。' });
+      return send(res, 409, { ok: false, error: printPresetConflict });
     }
     presets[update.kind] = { settings, revision: randomUUID() };
   }

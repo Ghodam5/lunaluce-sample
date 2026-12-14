@@ -154,14 +154,53 @@ test('印刷設定はログインごとに保存し、同時上書きを止め�
     const oldChange = { kind:'seal', revision:saved.body.presets.seal.revision, settings:{...preset, family:'serif'} };
     a.equal((await owner.post(endpoint, oldChange)).status, 200);
     a.equal((await owner.get(named)).body.presets.seal[1].settings.field, 'name', '古い画面で更新しても追加の設定は残る');
+    let current = (await owner.get(named)).body;
+    const seal = current.presets.seal[1];
+    const cardAddition = current.presets.card[1];
+    const command = (kind, record, action, extra = {}) =>
+      owner.post(named, { kind, id:record.id, revision:record.revision, action, ...extra });
+    a.equal((await command('seal', seal, 'rename', {name:current.presets.seal[0].name})).status, 409);
+    const renamed = (await command('seal', seal, 'rename', {name:'A5 よく使う台紙'})).body.presets.seal[1];
+    a.equal(renamed.name, 'A5 よく使う台紙');
+    a.deepEqual(renamed.settings, seal.settings);
+    a.equal((await command('seal', seal, 'archive')).status, 409, '古い版で削除しない');
+    a.equal((await command('seal', renamed, 'prefer', {expectedPreferred:null})).body.management.seal.preferred, seal.id);
+    a.equal((await command('card', cardAddition, 'prefer', {expectedPreferred:null})).body.management.card.preferred, cardAddition.id);
+    a.equal((await command('seal', current.presets.seal[0], 'prefer', {expectedPreferred:null})).status, 409);
+    const removed = (await command('seal', renamed, 'archive')).body;
+    a.equal(removed.presets.seal.length, 1);
+    a.equal(removed.management.seal.preferred, null);
+    a.equal(removed.management.card.preferred, cardAddition.id);
+    a.equal(removed.management.seal.archived[0].id, seal.id);
+    a.equal((await command('seal', renamed, 'archive')).status, 200);
+    a.equal((await owner.post(named, { ...secondSeal, name:'古い再送' })).status, 409);
+    const restored = (await command('seal', removed.management.seal.archived[0], 'restore')).body;
+    a.equal(restored.management.seal.archived.length, 0);
+    a.equal(restored.presets.seal[1].name, renamed.name);
+    a.deepEqual(restored.presets.seal[1].settings, renamed.settings);
+    a.equal((await command('seal', restored.presets.seal[1], 'prefer', {expectedPreferred:null})).status, 200);
+    const deletedPrimary = (await command('card', current.presets.card[0], 'archive')).body;
+    a.deepEqual(deletedPrimary.presets.card.map(record => record.id), [cardAddition.id]);
+    a.deepEqual((await owner.get(endpoint)).body.presets.card.settings, secondCard.settings);
+    const deletedLast = (await command('card', cardAddition, 'archive')).body;
+    a.equal(deletedLast.presets.card.length, 0);
+    a.equal(deletedLast.management.card.archived.length, 2);
+    a.equal((await owner.get(endpoint)).body.presets.card, undefined);
+    for (const record of deletedLast.management.card.archived.slice().reverse()) {
+      a.equal((await command('card', record, 'restore')).status, 200);
+    }
+    a.equal((await command('card', (await owner.get(named)).body.presets.card[1], 'prefer', {expectedPreferred:null})).status, 200);
+    a.equal((await other.get(named)).body.management.seal.preferred, null);
     s.p.kill();
     s = await start(dir);
     const reopened = await as(s.url, 'boss', 'admin').get(endpoint);
     a.deepEqual(reopened.body.presets.card.settings, card);
     a.deepEqual(reopened.body.presets.seal.settings, oldChange.settings);
-    const reopenedNamed = (await as(s.url, 'boss', 'admin').get(named)).body.presets;
-    a.deepEqual(reopenedNamed.card.map(record => record.settings), [card, secondCard.settings]);
-    a.deepEqual(reopenedNamed.seal.map(record => record.settings), [oldChange.settings, change.settings]);
+    const reopenedNamed = (await as(s.url, 'boss', 'admin').get(named)).body;
+    a.deepEqual(reopenedNamed.presets.card.map(record => record.settings), [card, secondCard.settings]);
+    a.deepEqual(reopenedNamed.presets.seal.map(record => record.settings), [oldChange.settings, change.settings]);
+    a.equal(reopenedNamed.management.seal.preferred, seal.id);
+    a.equal(reopenedNamed.management.card.preferred, cardAddition.id);
   } finally {
     s.p.kill();
   }
