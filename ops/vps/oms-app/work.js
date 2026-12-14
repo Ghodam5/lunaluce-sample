@@ -315,10 +315,13 @@ function updateNamedPrintPreset(presets, update) {
   return [200, '', true];
 }
 
-async function printPresets(req, res, me, named) {
+async function printPresets(req, res, me, named, shared) {
   if (!['GET', 'POST'].includes(req.method)) return send(res, 405, { ok: false, error: 'できません' });
   let update;
   if (req.method === 'POST') {
+    if (shared && me.role !== 'admin') {
+      return send(res, 403, { ok: false, error: 'みんなの用紙設定を変更できるのは管理者です。' });
+    }
     if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '') ||
       !req.headers.origin || !sameOrigin(req)) {
       return send(res, 415, { ok: false, error: 'OMSの画面から送ってください' });
@@ -326,7 +329,8 @@ async function printPresets(req, res, me, named) {
     update = await body(req);
   }
   const accountKey = createHash('sha256').update(me.user).digest('hex');
-  const file = path.join(DATA, 'print-presets', accountKey + '.json');
+  const personalFile = path.join(DATA, 'print-presets', accountKey + '.json');
+  const file = shared ? path.join(DATA, 'print-presets', 'team.json') : personalFile;
   let presets;
   try { presets = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (error) {
@@ -336,15 +340,36 @@ async function printPresets(req, res, me, named) {
   const respond = () => send(res, 200, {
     ok: true, presets: printPresetResponse(presets, named),
     ...(named ? { management: Object.fromEntries(printPresetKinds.map(kind => [kind, {
-      archived: presets.named?.[kind]?.archived || [], preferred: presets.named?.[kind]?.preferred || null
-    }])) } : {})
+      archived: !shared || me.role === 'admin' ? presets.named?.[kind]?.archived || [] : [],
+      preferred: presets.named?.[kind]?.preferred || null,
+      initialized: Boolean(presets[kind] || presets.named?.[kind])
+    }])) } : {}),
+    ...(shared ? { scope: 'team', writable: me.role === 'admin' } : {})
   });
   if (req.method === 'GET') return respond();
   if (!update || !printPresetKinds.includes(update.kind) ||
     (update.revision !== null && (typeof update.revision !== 'string' || !printPresetId.test(update.revision)))) {
     return send(res, 400, { ok: false, error: '印刷設定の種類と版を確認してください' });
   }
-  if (named) {
+  if (shared && update.action === 'import') {
+    const { kind } = update;
+    if (presets.imported?.[kind]) return respond();
+    if (presets[kind] || presets.named?.[kind]) {
+      return send(res, 409, { ok: false, error: 'みんなの用紙設定が作成済みです。' });
+    }
+    let personal;
+    try { personal = JSON.parse(fs.readFileSync(personalFile, 'utf8')); }
+    catch (error) {
+      if (error.code !== 'ENOENT') return send(res, 500, { ok: false, error: '自分の用紙設定を読めませんでした。' });
+      personal = {};
+    }
+    const list = namedPrintPresets(personal, kind).map(record =>
+      ({ ...record, settings: cleanPrintPreset(kind, record.settings), revision: randomUUID() }));
+    if (!list.length) return send(res, 409, { ok: false, error: '引き継ぐ自分の用紙設定がありません。' });
+    const preferred = personal.named?.[kind]?.preferred;
+    writeNamedPrintPresets(presets, kind, list, [], list.some(record => record.id === preferred) ? preferred : null);
+    (presets.imported ||= {})[kind] = true;
+  } else if (named) {
     const [code, error, changed] = updateNamedPrintPreset(presets, update);
     if (code !== 200) return send(res, code, { ok: false, error });
     if (!changed) return respond();
@@ -368,7 +393,10 @@ async function handle(req, res) {
   const p = url.pathname.replace(/^\/work-api/, '');
   const me = who(req);
   if (!me) return send(res, 401, { ok: false, error: 'ログインしていません', login: true });
-  if (p === '/print-presets') return printPresets(req, res, me, url.searchParams.get('format') === 'named');
+  if (p === '/print-presets') {
+    const shared = url.searchParams.get('scope') === 'team';
+    return printPresets(req, res, me, shared || url.searchParams.get('format') === 'named', shared);
+  }
 
   if (req.method === 'GET') {
     if (p === '/me') return send(res, 200, { ok: true, me });

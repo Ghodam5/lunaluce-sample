@@ -191,6 +191,32 @@ test('印刷設定はログインごとに保存し、同時上書きを止め�
     }
     a.equal((await command('card', (await owner.get(named)).body.presets.card[1], 'prefer', {expectedPreferred:null})).status, 200);
     a.equal((await other.get(named)).body.management.seal.preferred, null);
+    const team = named + '&scope=team';
+    a.equal((await fetch(s.url + '/work-api' + team)).status, 401);
+    const importSeal = {kind:'seal', revision:null, action:'import'};
+    a.equal((await other.post(team, importSeal)).status, 403);
+    a.equal((await owner.post(team, importSeal)).status, 200);
+    a.equal((await owner.post(team, {...importSeal,kind:'card'})).status, 200);
+    const publicView = (await other.get(team)).body;
+    a.equal(publicView.scope,'team');
+    a.equal(publicView.writable,false);
+    a.equal(publicView.management.seal.preferred,seal.id);
+    a.equal(publicView.management.card.preferred,cardAddition.id);
+    a.equal(publicView.presets.seal[1].name,renamed.name);
+    a.deepEqual(publicView.presets.card[1].settings,secondCard.settings);
+    a.deepEqual((await other.get(named)).body.presets, {seal:[],card:[]},'担当者の自分用設定は空のまま');
+    const teamRename = {kind:'seal',action:'rename',id:seal.id,revision:publicView.presets.seal[1].revision,
+      name:'チームの A5 台紙'};
+    a.equal((await other.post(team, teamRename)).status,403);
+    a.equal((await owner.post(team, teamRename)).status,200);
+    a.equal((await owner.post(team, importSeal)).body.presets.seal[1].name,teamRename.name,'再送で共有設定を上書きしない');
+    a.equal((await owner.get(named)).body.presets.seal[1].name,renamed.name,'個人設定と共通設定は独立');
+    const teamCard = publicView.presets.card[0];
+    const removedTeamCard = (await owner.post(team,{kind:'card',action:'archive',id:teamCard.id,revision:teamCard.revision})).body;
+    a.equal(removedTeamCard.management.card.archived.length,1);
+    a.equal((await other.get(team)).body.management.card.archived.length,0);
+    const archivedTeamCard = removedTeamCard.management.card.archived[0];
+    a.equal((await owner.post(team,{kind:'card',action:'restore',id:archivedTeamCard.id,revision:archivedTeamCard.revision})).status,200);
     s.p.kill();
     s = await start(dir);
     const reopened = await as(s.url, 'boss', 'admin').get(endpoint);
@@ -201,6 +227,10 @@ test('印刷設定はログインごとに保存し、同時上書きを止め�
     a.deepEqual(reopenedNamed.presets.seal.map(record => record.settings), [oldChange.settings, change.settings]);
     a.equal(reopenedNamed.management.seal.preferred, seal.id);
     a.equal(reopenedNamed.management.card.preferred, cardAddition.id);
+    const reopenedTeam = (await as(s.url, 'tanaka', 'worker').get(team)).body;
+    a.equal(reopenedTeam.presets.seal[1].name, teamRename.name);
+    a.equal(reopenedTeam.management.seal.preferred, seal.id);
+    a.equal(reopenedTeam.management.card.preferred, cardAddition.id);
   } finally {
     s.p.kill();
   }
