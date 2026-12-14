@@ -75,29 +75,96 @@ function printSheetLayout(values, text, { paper, kind, family, heading }) {
   return { html, pageCount };
 }
 
+const PRINT_SHEET_CONTENT = {
+  combined: '名前と自由文（入力のある項目）',
+  name: '名前だけ',
+  message: '自由文だけ',
+  other: '指定の文面だけ'
+};
+
+function printSheetFieldKind(label) {
+  if (/^(?:名前|お名前|おなまえ|お名入れ|名入れ|名入れのお名前|新郎新婦のお名前)(?:[（(][^）)\r\n]+[）)])?(?:\s*※[0-9０-９]+文字まで)?$/.test(label)) {
+    return 'name';
+  }
+  if (!/メッセージ[（(].*(?:選択|確認|同意|定型)/.test(label) && /^(?:自由文(?:をお選びの方)?|自由メッセージ|自由入力|メッセージ(?:本文)?)(?:[（(][^）)\r\n]+[）)])?$/.test(label)) {
+    return 'message';
+  }
+  return '';
+}
+
+function printSheetLegacyContent(value) {
+  const text = value.replace(/\r\n?/g, '\n');
+  const header = /^([^：:\n]{1,200})[：:](.*)$/;
+  const control = /確認|同意|料金|手数料|送料|選択|納期|お急ぎ|お届け|配送|表書き|デザイン|個以上|数量|四字熟語|生年月日|イニシャル|体重|身長|カラー|色|包装|のし|フォント|書体|書式|条件|サイズ|希望|刺繍受付版/;
+  // The previous single-line checkout used a spaced full-width slash between labeled fields.
+  const records = text.split('\n').flatMap(line => {
+    const segments = line.split(/[ \t　]+／[ \t　]+/);
+    const labels = segments.map(segment => header.exec(segment)?.[1].trim() || '');
+    const startsWithMeasurement = /^(?:イニシャル|生年月日|体重|身長)/.test(labels[0]);
+    return segments.length > 1 && startsWithMeasurement &&
+      labels.every(label => printSheetFieldKind(label) || control.test(label)) ? segments : [line];
+  });
+  const parts = [];
+  let current = null;
+  let hasHeader = false;
+  for (const record of records) {
+    const field = header.exec(record);
+    const label = field?.[1].trim() || '';
+    const kind = printSheetFieldKind(label);
+    if (kind) {
+      current = { kind, text: field[2] };
+      parts.push(current);
+      hasHeader = true;
+    } else if (control.test(label) || (field && !current && records.length === 1)) {
+      current = null;
+      hasHeader = true;
+    } else if (current) {
+      current.text += '\n' + record;
+    }
+  }
+  if (!hasHeader && !records.some(record => header.test(record) || /^(?:確認した|同意した|同意する|同意して注文)(?:$|[。／/])/.test(record.trim()))) {
+    parts.push({ kind: 'name', text });
+  }
+  return parts.filter(part => part.text.trim());
+}
+
 function printSheetLines(orders) {
   return orders.flatMap(order => {
-    if (Array.isArray(order.lines)) {
-      return order.lines.map(line => {
-        const options = new Map(Object.entries(line.options || {}).filter(([key, value]) =>
-          key !== '刺繍受付版' && typeof value === 'string' && value.trim()));
-        if (!options.has('名入れのお名前') && typeof line.personalization === 'string' && line.personalization.trim()) {
-          options.set('名入れのお名前', line.personalization);
-        }
-        return { quantity: line.quantity, options };
-      });
+    if (!Array.isArray(order.lines)) {
+      const parts = [
+        { kind: 'name', text: order.coupleNames }, { kind: 'message', text: order.headerMsg }
+      ].filter(part => typeof part.text === 'string' && part.text.trim());
+      return [{ quantity: order.qty, parts }];
     }
-    const options = new Map([
-      ['名入れのお名前', order.coupleNames], ['メッセージ', order.headerMsg], ['挙式日', order.weddingDate]
-    ].filter(([, value]) => typeof value === 'string' && value.trim()));
-    return [{ quantity: order.qty, options }];
+    return order.lines.map(line => {
+      const options = line.options || {};
+      const saved = options['名入れのお名前'];
+      const compound = typeof saved === 'string' && saved.trim() ? saved : line.personalization;
+      const parts = Object.entries(options)
+        .filter(([key, value]) => key !== '名入れのお名前' && typeof value === 'string' && value.trim())
+        .map(([key, text]) => ({ kind: printSheetFieldKind(key.trim()), text }))
+        .filter(part => part.kind);
+      if (typeof compound === 'string' && compound.trim()) {
+        // Managed embroidery stores the raw input with a version, but the snapshot has no mode.
+        const legacy = typeof options['刺繍受付版'] === 'string' && /^[a-f0-9]{16}$/.test(options['刺繍受付版'])
+          ? [{ kind: 'other', text: compound }] : printSheetLegacyContent(compound);
+        const standaloneKinds = new Set(parts.map(part => part.kind));
+        parts.push(...legacy.filter(part => !standaloneKinds.has(part.kind)));
+      }
+      return { quantity: line.quantity, parts };
+    });
   });
+}
+
+function printSheetText(line, field) {
+  const kinds = field === 'combined' ? ['name', 'message', 'other'] : [field];
+  return kinds.flatMap(kind => line.parts.filter(part => part.kind === kind).map(part => part.text)).join('\n');
 }
 
 function printSheetCopies(lines, field, copies) {
   const text = [];
   for (const line of lines) {
-    const value = line.options.get(field);
+    const value = printSheetText(line, field);
     if (!value) continue;
     const count = copies === 'line' ? 1 : Number(line.quantity);
     if (!Number.isInteger(count) || count < 1 || count + text.length > 5000) {
@@ -135,7 +202,7 @@ function printSheetPreview(layout) {
 
 function openLabelSheet(orders, initialKind = 'seal') {
   const lines = printSheetLines(orders);
-  const fields = [...new Set(lines.flatMap(line => [...line.options.keys()]))];
+  const fields = Object.keys(PRINT_SHEET_CONTENT).filter(field => lines.some(line => printSheetText(line, field)));
   const dialog = document.createElement('dialog');
   dialog.className = 'sheet-dialog';
   dialog.setAttribute('aria-label', 'シール・サンクスカードの面付け印刷');
@@ -150,13 +217,13 @@ function openLabelSheet(orders, initialKind = 'seal') {
     '<label>用紙サイズ<select name="paper">' + options(Object.keys(PRINT_SHEET_PAPERS),
       paper => paper + '（' + PRINT_SHEET_PAPERS[paper].join(' × ') + 'mm）') + '</select></label>' +
     '<label>書体<select name="family" required></select></label>' +
-    '<label>印刷する入力欄<select name="field" required><option value="">選んでください</option>' +
-    options(fields, field => field) + '</select></label>' +
+    '<label>印刷する内容<select name="field" required>' +
+    options(fields, field => PRINT_SHEET_CONTENT[field]) + '</select></label>' +
     '<label>枚数<select name="copies"><option value="quantity">明細の数量分</option><option value="line">明細ごとに1枚</option></select></label>' +
     inputs(PRINT_SHEET_FIELDS.slice(0, 3)) +
     '<label data-sheet-heading hidden>カード共通の見出し<input name="heading" value="THANK YOU" maxlength="100"></label>' +
     '<details><summary>1面の寸法と余白</summary><div class="sheet-dimensions">' + inputs(PRINT_SHEET_FIELDS.slice(3)) + '</div></details>' +
-    '<p>入力欄が空の明細は印刷を省きます。枠の配置と文字をプレビューで確認してください。</p>' +
+    '<p>確認文や選択条件は印刷しません。選んだ内容が空の明細は省きます。<br><span data-sheet-count aria-live="polite"></span></p>' +
     '<div class="sheet-buttons"><button type="submit">プレビューを開く</button><button type="button" data-sheet-close>閉じる</button></div>' +
     '<p role="status"></p></form>';
   const form = dialog.querySelector('form');
@@ -173,11 +240,23 @@ function openLabelSheet(orders, initialKind = 'seal') {
     if ([...controls.family.options].some(option => option.value === previous)) controls.family.value = previous;
     PRINT_SHEET_FIELDS.forEach(([key]) => { controls[key].value = PRINT_SHEET_TYPES[kind][key]; });
     dialog.querySelector('[data-sheet-heading]').hidden = kind !== 'card';
-    status.textContent = fields.length ? '' : '選んだ注文に印刷できる入力欄がありません。';
   }
   controls.kind.value = initialKind;
-  if (fields.length === 1) controls.field.value = fields[0];
+  function updateCount() {
+    const matching = lines.filter(line => printSheetText(line, controls.field.value));
+    const skipped = lines.length - matching.length;
+    const count = controls.copies.value === 'line' ? matching.length :
+      matching.reduce((sum, line) => sum + Number(line.quantity), 0);
+    form.querySelector('[data-sheet-count]').textContent = matching.length
+      ? '印刷対象 ' + matching.length + '明細・' + count + '枚' + (skipped ? '（指定した内容がない明細 ' + skipped + '件）' : '')
+      : '選んだ注文で印刷できる内容が見つかりません。名入れ詳細を確認してください。';
+    form.querySelector('button[type="submit"]').disabled = !matching.length;
+    status.textContent = '';
+  }
+  controls.field.addEventListener('change', updateCount);
+  controls.copies.addEventListener('change', updateCount);
   applyKind();
+  updateCount();
   controls.kind.addEventListener('change', applyKind);
   dialog.querySelector('[data-sheet-close]').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
