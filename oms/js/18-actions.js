@@ -60,7 +60,7 @@
     }
     function toggleSelectAll(el) {
       const imported = visibleWelcartOrders();
-      if (imported.length) {
+      if (imported.length || assignedWelcartOnly()) {
         selectWelcartOrders(imported, el.checked);
         return;
       }
@@ -389,7 +389,7 @@
       else if (name === 'schema') selectSchemaTable(el.dataset.index);
       else if (name === 'copy-ddl') copySqlDdl();
       else if (name === 'open-print-sheet') {
-        const orders = state.orders.filter(order => order.selected).concat(selectedWelcartOrders());
+        const orders = (assignedWelcartOnly() ? [] : state.orders.filter(order => order.selected)).concat(selectedWelcartOrders());
         if (orders.length) openLabelSheet(orders);
       }
       else if (name === 'open-simulator') goToSimulatorWithSelected();

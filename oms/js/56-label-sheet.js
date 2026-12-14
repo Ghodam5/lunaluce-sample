@@ -324,10 +324,12 @@ function openLabelSheet(orders, initialKind = 'seal') {
     '<label>削除した設定<select name="archivedPreset"></select></label><button type="button" data-sheet-restore>一覧に戻す</button></div>' +
     '</details>' +
     (state.me?.role === 'admin' && orders.every(order => Array.isArray(order.lines) && !order.printOnly) ?
-      '<details class="sheet-save-panel"><summary>作業員に印刷用の注文を渡す</summary>' +
-      '<p>選択中の注文の番号・数量・印刷する文字を、この作業員の受注一覧に1時間表示します。</p>' +
-      '<div class="sheet-new-preset"><label>作業員のログイン名<input name="printWorker" maxlength="32" autocomplete="off"></label>' +
-      '<button type="button" data-sheet-queue>印刷用の注文を渡す</button></div></details>' : '') +
+      '<details class="sheet-save-panel" data-sheet-assignment><summary>担当作業員を設定</summary>' +
+      '<p>ここで担当を登録すると、作業員が受注一覧から選んで印刷できます。</p>' +
+      '<p data-sheet-assignment-note aria-live="polite"></p>' +
+      '<div class="sheet-new-preset"><label>担当作業員<select name="printWorker"></select></label>' +
+      '<button type="button" data-sheet-assign disabled>担当を登録</button></div>' +
+      '<div class="sheet-buttons"><button type="button" data-sheet-release disabled>選択中の注文の担当を解除</button></div></details>' : '') +
     '<div class="sheet-buttons"><button type="submit">プレビューを開く</button>' +
     '<button type="button" data-sheet-close>閉じる</button></div>' +
     '<p role="status"></p></form>';
@@ -350,12 +352,16 @@ function openLabelSheet(orders, initialKind = 'seal') {
   const deleteNo = form.querySelector('[data-sheet-delete-no]');
   const restoreButton = form.querySelector('[data-sheet-restore]');
   const importButton = form.querySelector('[data-sheet-import]');
-  const queueButton = form.querySelector('[data-sheet-queue]');
+  const assignmentPanel = form.querySelector('[data-sheet-assignment]');
+  const assignButton = form.querySelector('[data-sheet-assign]');
+  const releaseButton = form.querySelector('[data-sheet-release]');
+  const assignmentNote = form.querySelector('[data-sheet-assignment-note]');
   const editable = form.querySelectorAll('input, select');
   const libraries = { personal: null, team: null };
   const ready = { personal: false, team: false };
   let busy = false;
   let pendingAddition;
+  let assignmentState;
 
   const scope = () => controls.scope.value;
   const currentLibrary = () => libraries[scope()];
@@ -400,7 +406,11 @@ function openLabelSheet(orders, initialKind = 'seal') {
     form.querySelector('[data-sheet-import-box]').hidden = !shared || !writable || data?.initialized ||
       !libraries.personal?.[kind].length;
     importButton.disabled = busy;
-    if (queueButton) queueButton.disabled = busy;
+    if (assignmentPanel) {
+      controls.printWorker.disabled = busy || !assignmentState;
+      assignButton.disabled = busy || !assignmentState || !controls.printWorker.value;
+      releaseButton.disabled = busy || !assignmentState?.assignments.some(order => order.worker);
+    }
     loadButton.disabled = busy;
     saveButton.hidden = shared && !libraries.team?.writable;
     saveButton.disabled = busy || !writable || !saved;
@@ -537,25 +547,48 @@ function openLabelSheet(orders, initialKind = 'seal') {
   }
 
   form.addEventListener('input', () => { status.textContent = ''; });
-  queueButton?.addEventListener('click', async () => {
-    const worker = controls.printWorker.value.trim().toLowerCase();
-    if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(worker)) {
-      status.textContent = '作業員のログイン名を入力してください。';
-      controls.printWorker.focus();
-      return;
-    }
+  async function readAssignments() {
+    const numbers = orders.map(order => order.number).join(',');
+    assignmentState = await workApi('GET', '/print-assignments?orders=' + encodeURIComponent(numbers));
+    const { assignments, workers } = assignmentState;
+    const assigned = new Set(assignments.map(order => order.worker));
+    const uniform = assigned.size === 1 ? assignments[0].worker : null;
+    controls.printWorker.replaceChildren(new Option('作業員を選ぶ', ''), ...workers.map(worker =>
+      new Option(worker.display + '（' + worker.name + '）', worker.name)));
+    controls.printWorker.value = workers.some(worker => worker.name === uniform) ? uniform : '';
+    assignmentNote.textContent = uniform ?
+      '現在の担当は「' + (workers.find(worker => worker.name === uniform)?.display || uniform) + '」です。' :
+      assigned.size > 1 ? '選んだ注文の担当設定はそれぞれ異なります。' : '選んだ注文には担当が登録されていません。';
+  }
+  assignmentPanel?.addEventListener('toggle', async () => {
+    if (!assignmentPanel.open || busy) return;
+    setBusy(true);
+    assignmentNote.textContent = '担当を読み込んでいます。';
+    try { await readAssignments(); }
+    catch (error) {
+      assignmentState = null;
+      assignmentNote.textContent = error.message;
+    } finally { setBusy(false); }
+  });
+  controls.printWorker?.addEventListener('change', updateActions);
+  async function changeAssignment(action) {
+    if (!assignmentState || busy) return;
     setBusy(true);
     try {
-      const result = await workApi('POST', '/print-queue', {
-        worker, orders: orders.map(order => ({ number: order.number, lines: printSheetLines([order]) }))
+      const result = await workApi('POST', '/print-assignments', {
+        action, worker: controls.printWorker.value, expected: assignmentState.assignments,
+        orders: action === 'assign' ? orders.map(order => ({ number: order.number, lines: printSheetLines([order]) })) : []
       });
-      status.textContent = '「' + worker + '」の受注一覧に印刷用の注文を' + result.count + '件渡しました。';
+      await readAssignments();
+      status.textContent = result.count + '件の注文の担当を' + (action === 'assign' ? '登録しました。' : '解除しました。');
     } catch (error) {
       status.textContent = error.message;
     } finally {
       setBusy(false);
     }
-  });
+  }
+  assignButton?.addEventListener('click', () => changeAssignment('assign'));
+  releaseButton?.addEventListener('click', () => changeAssignment('release'));
   controls.field.addEventListener('change', updateCount);
   controls.copies.addEventListener('change', updateCount);
   controls.kind.addEventListener('change', () => {
