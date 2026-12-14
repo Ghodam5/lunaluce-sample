@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce 検証受注 → OMS v2
  * Description: Hostinger検証店で確定した注文をOMS v2に送信します。
- * Version: 0.4.0
+ * Version: 0.4.1
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -57,7 +57,9 @@ function luna_oms_intake_order( $id ) {
 
 	$delivery_date = trim( (string) $row['order_delivery_date'] );
 	$delivery_time = (string) $row['order_delivery_time'];
-	$no_preference = array( '', 'Non-request', __( 'Non-request', 'usces_dual' ) );
+	// Welcart stores this placeholder when the chosen delivery method has no schedule choices.
+	$no_preference = array( '', 'Non-request', __( 'Non-request', 'usces_dual' ), 'There is not a choice.',
+		'指定できません', __( 'There is not a choice.', 'usces' ) );
 	$ship_to = function_exists( 'wel_safe_unserialize' ) ? wel_safe_unserialize( $row['order_delivery'] ) : null;
 	$shipment = null;
 	if ( is_array( $ship_to ) && in_array( $ship_to['country'] ?? 'JP', array( '', 'JP' ), true ) ) {
