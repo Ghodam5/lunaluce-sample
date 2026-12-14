@@ -135,6 +135,7 @@ function printSheetLegacyContent(value) {
 
 function printSheetLines(orders) {
   return orders.flatMap(order => {
+    if (order.printOnly === true) return order.lines;
     if (!Array.isArray(order.lines)) {
       const parts = [
         { kind: 'name', text: order.coupleNames }, { kind: 'message', text: order.headerMsg }
@@ -322,6 +323,11 @@ function openLabelSheet(orders, initialKind = 'seal') {
     '<div class="sheet-new-preset sheet-manage-preset" data-sheet-recovery hidden>' +
     '<label>削除した設定<select name="archivedPreset"></select></label><button type="button" data-sheet-restore>一覧に戻す</button></div>' +
     '</details>' +
+    (state.me?.role === 'admin' && orders.every(order => Array.isArray(order.lines) && !order.printOnly) ?
+      '<details class="sheet-save-panel"><summary>作業員に印刷用の注文を渡す</summary>' +
+      '<p>選択中の注文の番号・数量・印刷する文字を、この作業員の受注一覧に1時間表示します。</p>' +
+      '<div class="sheet-new-preset"><label>作業員のログイン名<input name="printWorker" maxlength="32" autocomplete="off"></label>' +
+      '<button type="button" data-sheet-queue>印刷用の注文を渡す</button></div></details>' : '') +
     '<div class="sheet-buttons"><button type="submit">プレビューを開く</button>' +
     '<button type="button" data-sheet-close>閉じる</button></div>' +
     '<p role="status"></p></form>';
@@ -344,6 +350,7 @@ function openLabelSheet(orders, initialKind = 'seal') {
   const deleteNo = form.querySelector('[data-sheet-delete-no]');
   const restoreButton = form.querySelector('[data-sheet-restore]');
   const importButton = form.querySelector('[data-sheet-import]');
+  const queueButton = form.querySelector('[data-sheet-queue]');
   const editable = form.querySelectorAll('input, select');
   const libraries = { personal: null, team: null };
   const ready = { personal: false, team: false };
@@ -393,6 +400,7 @@ function openLabelSheet(orders, initialKind = 'seal') {
     form.querySelector('[data-sheet-import-box]').hidden = !shared || !writable || data?.initialized ||
       !libraries.personal?.[kind].length;
     importButton.disabled = busy;
+    if (queueButton) queueButton.disabled = busy;
     loadButton.disabled = busy;
     saveButton.hidden = shared && !libraries.team?.writable;
     saveButton.disabled = busy || !writable || !saved;
@@ -529,6 +537,25 @@ function openLabelSheet(orders, initialKind = 'seal') {
   }
 
   form.addEventListener('input', () => { status.textContent = ''; });
+  queueButton?.addEventListener('click', async () => {
+    const worker = controls.printWorker.value.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(worker)) {
+      status.textContent = '作業員のログイン名を入力してください。';
+      controls.printWorker.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await workApi('POST', '/print-queue', {
+        worker, orders: orders.map(order => ({ number: order.number, lines: printSheetLines([order]) }))
+      });
+      status.textContent = '「' + worker + '」の受注一覧に印刷用の注文を' + result.count + '件渡しました。';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      setBusy(false);
+    }
+  });
   controls.field.addEventListener('change', updateCount);
   controls.copies.addEventListener('change', updateCount);
   controls.kind.addEventListener('change', () => {
