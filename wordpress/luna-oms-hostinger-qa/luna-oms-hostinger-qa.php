@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce OMS 商品反映（Hostinger検証店）
  * Description: 管理者が確認したOMSの商品を検証用Welcartに反映する。
- * Version: 1.1.0
+ * Version: 1.1.1
  */
 defined( 'ABSPATH' ) || exit;
 
@@ -207,6 +207,18 @@ function luna_hq_reflect( $draft, $dry ) {
 		if ( ! $embroidery && ! empty( $managed['embroidery'] ) ) {
 			throw new RuntimeException( 'この商品は刺繍の受付中です。商品に割り当てる刺繍の種類を確認してください。' );
 		}
+		$shipping = array();
+		if ( $embroidery && ( ! $post_id || empty( wel_get_item( $post_id, false )['itemDeliveryMethod'] ) ) ) {
+			// Reuse the delivery settings of the ordinary SKU already verified at this test shop.
+			$template_id = (int) wel_get_id_by_item_code( 'hf61404', false );
+			$template = $template_id ? (array) wel_get_item( $template_id, false ) : array();
+			if ( empty( $template['itemDeliveryMethod'] ) || ! is_array( $template['itemDeliveryMethod'] ) ) {
+				throw new RuntimeException( '検証店の通常商品の配送方法を確認できません。' );
+			}
+			$shipping = array_intersect_key( $template, array_flip( array(
+				'itemDeliveryMethod', 'itemShipping', 'itemShippingCharge', 'itemIndividualSCharge',
+			) ) );
+		}
 		$current = array_column( (array) ( $post_id ? wel_get_skus( $post_id, 'sort', false ) : array() ), null, 'code' );
 		if ( array_diff_key( $current, $desired ) || ( ! empty( $managed['skuCodes'] ) && $managed['skuCodes'] !== array_keys( $desired ) ) ) {
 			throw new RuntimeException( 'Welcartに登録済みのSKUと一致しません。SKUを照合してください。' );
@@ -216,6 +228,9 @@ function luna_hq_reflect( $draft, $dry ) {
 		if ( $embroidery ) {
 			$result['message'] .= '・刺繍：' . $embroidery['name'] . ( 'free' === $embroidery['mode'] ?
 				'（基本価格に' . $embroidery['included'] . '文字、上限' . $embroidery['max'] . '文字、超過1文字' . $embroidery['fee'] . '円／個）' : '' );
+		}
+		if ( $shipping ) {
+			$result['message'] .= '・検証店の通常商品の配送設定を使用';
 		}
 		if ( $dry ) {
 			return $result;
@@ -249,7 +264,10 @@ function luna_hq_reflect( $draft, $dry ) {
 		$attachments = luna_hq_photos( $post_id, $code, $photos, $draft['uploads'] ?? array() );
 		$item = (array) wel_get_item( $post_id, false );
 		unset( $item['post_id'] );
-		wel_update_item_data( array_merge( $item, array( 'itemCode' => $code, 'itemName' => $title, 'itemPicts' => $attachments ) ), $post_id );
+		wel_update_item_data( array_merge( $item, $shipping, array( 'itemCode' => $code, 'itemName' => $title, 'itemPicts' => $attachments ) ), $post_id );
+		if ( $embroidery && empty( wel_get_item( $post_id, false )['itemDeliveryMethod'] ) ) {
+			throw new RuntimeException( '検証店の配送設定を保存できませんでした。' );
+		}
 		foreach ( $desired as $key => $sku ) {
 			if ( isset( $current[ $key ] ) ) {
 				$old = $current[ $key ];
