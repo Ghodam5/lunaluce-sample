@@ -1,7 +1,12 @@
 // Read the committed Welcart order snapshots through the authenticated OMS API.
 state.welcartOrders = [];
 state.welcartNotice = '';
+state.assignedWelcart = false;
 const welcartSelection = new Set();
+
+function assignedWelcartOnly() {
+  return state.assignedWelcart || (location.hostname === 'oms-v2.srv2050136.hstgr.cloud' && piiHidden());
+}
 
 function selectedWelcartOrders() {
   return state.welcartOrders.filter(order => welcartSelection.has(order.id));
@@ -213,12 +218,21 @@ async function startWelcartOrders() {
         credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000)
       });
       if (response.status === 403) {
-        const queued = piiHidden() ? (await workApi('GET', '/print-queue')).orders : [];
-        state.welcartOrders = queued;
-        const ids = new Set(queued.map(order => order.id));
-        for (const id of welcartSelection) if (!ids.has(id)) welcartSelection.delete(id);
-        state.welcartNotice = piiHidden() ?
-          '<p class="hint">管理者から渡されたWelcart受注を面付け印刷できます。</p>' : '';
+        // サーバーの認証で担当分だけ読む。ヘッダーのログイン表示が完了するまで待たない。
+        const assigned = await fetch('/work-api/print-assignments', {
+          credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000)
+        });
+        if (assigned.status === 403 && !piiHidden()) {
+          state.welcartOrders = [];
+          state.welcartNotice = '';
+        } else {
+          if (!assigned.ok) throw new Error('Cannot load assignments');
+          const result = await assigned.json();
+          if (result.ok !== true || !Array.isArray(result.orders)) throw new Error('Invalid assignment response');
+          state.assignedWelcart = true;
+          state.welcartOrders = result.orders;
+          state.welcartNotice = '<p class="hint">担当のWelcart受注です。注文を選ぶと共通用紙で面付け印刷できます。</p>';
+        }
       } else {
         if (!response.ok) throw new Error('Cannot load Welcart orders');
         const result = await response.json();
@@ -231,6 +245,8 @@ async function startWelcartOrders() {
       state.welcartOrders = [];
       state.welcartNotice = '<p class="hint" role="status">Welcartの受注を読み込めません。再試行しています。</p>';
     }
+    const ids = new Set(state.welcartOrders.map(order => order.id));
+    for (const id of welcartSelection) if (!ids.has(id)) welcartSelection.delete(id);
     emit('oms:list');
     setTimeout(load, 30000);
   }

@@ -88,12 +88,16 @@
         return '<article class="card' + (order.warning ? ' is-warn' : '') + '" data-action="open-order" data-id="' + escapeHtml(order.id) + '"><div class="card-bar"><label class="check">選択<input type="checkbox" data-action="toggle-one" data-id="' + escapeHtml(order.id) + '"' + (order.selected ? ' checked' : '') + '></label><button type="button" class="open" data-action="open-order" data-id="' + escapeHtml(order.id) + '">名入れ詳細</button></div><div class="fields">' + fields + '</div></article>';
       }
       function paint() {
-        const rows = visibleOrders();
+        const assignedOnly = assignedWelcartOnly();
+        const rows = assignedOnly ? [] : visibleOrders();
         const imported = visibleWelcartOrders();
-        const selected = state.orders.filter(function (order) { return order.selected; }).length + selectedWelcartOrders().length;
+        const selected = (assignedOnly ? 0 : state.orders.filter(function (order) { return order.selected; }).length) +
+          selectedWelcartOrders().length;
+        const total = (assignedOnly ? 0 : state.orders.length) + state.welcartOrders.length;
         const allOn = imported.length ? imported.every(order => welcartSelection.has(order.id))
           : state.orders.length > 0 && selected === state.orders.length;
-        const selectLabel = imported.length ? '表示中のWelcart受注をすべて選択' : 'すべて選択';
+        const selectLabel = assignedOnly ? '表示中の担当注文をすべて選択' :
+          imported.length ? '表示中のWelcart受注をすべて選択' : 'すべて選択';
         const sortKey = state.orderSort === 'wedding' || state.orderSort === 'ordered' ? state.orderSort : 'due';
         const sortTitle = sortKey === 'wedding' ? '受注一覧（挙式日が近い順）' : (sortKey === 'ordered' ? '受注一覧（受注日が近い順）' : '受注一覧（納期が近い順）');
         const sorts = [
@@ -104,7 +108,7 @@
           const onSort = sortKey === item[0];
           return '<button type="button" data-action="sort-orders" data-sort="' + item[0] + '" class="' + (onSort ? 'is-on' : '') + '" aria-pressed="' + (onSort ? 'true' : 'false') + '">' + item[1] + '</button>';
         }).join('');
-        host.innerHTML = '<div class="list-head"><h2>' + sortTitle + '</h2><div class="sort" role="group" aria-label="並び順"><span class="cap">並び:</span>' + sorts + '</div><p class="hint">納期は納品日、挙式日は挙式の日付です。近い日付が上です。行を開くと、内訳・図柄の見本・受注管理表が出ます</p><label class="select-all"><input id="select-all" type="checkbox" data-action="toggle-all"' + (allOn ? ' checked' : '') + '>' + selectLabel + '</label><p class="count">表示: ' + (rows.length + imported.length) + '件 / 全' + (state.orders.length + state.welcartOrders.length) + '件</p><p class="count">選択中: ' + selected + '件</p><button type="button" class="batch sheet-open" data-action="open-print-sheet"' + (selected ? '' : ' disabled') + '><span class="sheet-open-icon" aria-hidden="true">🖨︎</span><span><strong>面付け印刷</strong><small>シール・サンクスカード</small></span></button>' + (selectedWelcartOrders().some(order => order.printOnly) ? '' : '<button type="button" class="batch" data-action="open-simulator">選択注文の加工・送り状CSVを生成</button><button type="button" class="batch ds-open" data-action="day-sheet">作業QR表（PDF印刷）</button>') + '</div>' + state.welcartNotice + imported.map(renderWelcartOrder).join('') + (rows.length ? rows.map(card).join('') : (imported.length ? '' : '<p class="empty">該当する注文はありません</p>'));
+        host.innerHTML = '<div class="list-head"><h2>' + (assignedOnly ? '担当受注一覧' : sortTitle) + '</h2>' + (assignedOnly ? '' : '<div class="sort" role="group" aria-label="並び順"><span class="cap">並び:</span>' + sorts + '</div><p class="hint">納期は納品日、挙式日は挙式の日付です。近い日付が上です。行を開くと、内訳・図柄の見本・受注管理表が出ます</p>') + '<label class="select-all"><input id="select-all" type="checkbox" data-action="toggle-all"' + (allOn ? ' checked' : '') + '>' + selectLabel + '</label><p class="count">表示: ' + (rows.length + imported.length) + '件 / 全' + total + '件</p><p class="count">選択中: ' + selected + '件</p><button type="button" class="batch sheet-open" data-action="open-print-sheet"' + (selected ? '' : ' disabled') + '><span class="sheet-open-icon" aria-hidden="true">🖨︎</span><span><strong>面付け印刷</strong><small>シール・サンクスカード</small></span></button>' + (assignedOnly || selectedWelcartOrders().some(order => order.printOnly) ? '' : '<button type="button" class="batch" data-action="open-simulator">選択注文の加工・送り状CSVを生成</button><button type="button" class="batch ds-open" data-action="day-sheet">作業QR表（PDF印刷）</button>') + '</div>' + state.welcartNotice + imported.map(renderWelcartOrder).join('') + (rows.length ? rows.map(card).join('') : (imported.length ? '' : '<p class="empty">該当する注文はありません</p>'));
       }
       paint();
       on('oms:list', paint);
