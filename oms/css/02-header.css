@@ -185,7 +185,27 @@
     }
     [data-part="header-tabs"] button:not([aria-selected="true"]) { background: #2c3b37; }
     [data-part="header-tabs"] button[aria-selected="true"] { border-color: var(--champagne-light); font-weight: 700; }
+    .system-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .system-tabs button {
+      min-height: 44px;
+      padding: 8px 16px;
+      border: 1px solid var(--forest);
+      border-radius: 10px;
+      background: #fff;
+      color: var(--forest);
+      font-weight: 700;
+    }
+    .system-tabs button[aria-selected="true"] {
+      background: var(--forest);
+      color: #fff;
+    }
     @media (hover: hover) and (pointer: fine) {
+      .system-tabs button:hover:not([aria-selected="true"]) { background: var(--champagne-light); }
       #app button:not(:disabled):hover:not([role="tab"]) {
         box-shadow: 0 3px 9px rgba(31, 42, 39, .24);
         transform: translateY(-1px);

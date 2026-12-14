@@ -13,14 +13,21 @@
       paint();
       on('oms:sync', paint);
     }
-    function renderHeaderTabs(host) {
+    function renderOmsTabList(host, label, availableTabs, selectedTab) {
+      host.setAttribute('role', 'tablist');
+      host.setAttribute('aria-label', label);
+      function selectActiveTab() {
+        host.querySelectorAll('[role="tab"]').forEach(function (button) {
+          const selected = button.dataset.tab === selectedTab();
+          button.tabIndex = selected ? 0 : -1;
+          button.setAttribute('aria-selected', String(selected));
+        });
+      }
       function paint() {
-        host.setAttribute('role', 'tablist');
-        // 作業員は「1 統合受注」と「9 作業ログ」だけ（お客様の声・販路などに住所やメールが混じるため。js/52-work-log）
-        host.innerHTML = HEADER_TABS.filter(function (tab) { return !piiHidden() || WORKER_TABS.indexOf(tab.id) >= 0; }).map(function (tab) {
-          const onTab = state.activeTab === tab.id;
-          return '<button type="button" role="tab" id="oms-tab-' + tab.id + '" aria-controls="oms-panel-' + tab.id + '" data-action="switch-tab" data-tab="' + tab.id + '" tabindex="' + (onTab ? '0' : '-1') + '" aria-selected="' + (onTab ? 'true' : 'false') + '">' + escapeHtml(tab.label) + '</button>';
+        host.innerHTML = availableTabs().map(function (tab) {
+          return '<button type="button" role="tab" id="oms-tab-' + tab.id + '" aria-controls="oms-panel-' + tab.id + '" data-action="switch-tab" data-tab="' + tab.id + '">' + escapeHtml(tab.label) + '</button>';
         }).join('');
+        selectActiveTab();
       }
       host.addEventListener('keydown', function (event) {
         const tabs = [...host.querySelectorAll('[role="tab"]')];
@@ -34,8 +41,17 @@
         host.querySelector('[aria-selected="true"]')?.focus();
       });
       paint();
-      on('oms:tab', paint);
+      on('oms:tab', selectActiveTab);
       on('oms:me', paint);
+    }
+    function renderHeaderTabs(host) {
+      renderOmsTabList(host, 'OMSのメニュー', function () {
+        return HEADER_TABS.filter(function (tab) {
+          return !piiHidden() || tab.id === 'system' || WORKER_TABS.includes(tab.id);
+        });
+      }, function () {
+        return isSystemTab(state.activeTab) ? 'system' : state.activeTab;
+      });
     }
     const HEADER_PARTS = [
       { name: 'header-brand', render: renderHeaderBrand },

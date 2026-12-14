@@ -1,5 +1,8 @@
 // Luna Luce OMS 部品JS: 18-actions（元は luna_luce_oms_ui_v2.html の <script>。並び順どおりに読み込む）
     function switchTab(tabName) {
+      if (tabName === 'system') {
+        tabName = isSystemTab(state.activeTab) ? state.activeTab : (piiHidden() ? 'worklog' : 'reference');
+      }
       if (tabName === 'schema' || tabName === 'architecture') tabName = 'reference';
       if (piiHidden() && WORKER_TABS.indexOf(tabName) < 0) tabName = 'dashboard'; // 作業員が開けるタブ（js/52-work-log）
       state.activeTab = tabName;
@@ -7,6 +10,7 @@
       document.querySelectorAll('[data-tab-panel]').forEach(function (panel) {
         panel.hidden = panel.dataset.tabPanel !== tabName;
       });
+      document.getElementById('oms-panel-system').hidden = !isSystemTab(tabName);
       emit('oms:tab', tabName);
       if (tabName === 'simulator') emit('oms:simulator');
       if (tabName === 'reference') emit('oms:schema');
