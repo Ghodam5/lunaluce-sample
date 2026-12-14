@@ -115,3 +115,18 @@ test('a rejected server update does not return a successful preset', async () =>
   }), /用紙に収まる/);
 });
 
+test('the team selector reads the shared library and identifies read-only accounts', async () => {
+  const calls = [];
+  const printPresets = presetRuntime({ fetch: async (url, request) => {
+    calls.push([url, request.credentials]);
+    return {ok:true, json:async () => ({ok:true, scope:'team', writable:false,
+      presets:{seal:[],card:[{id:'previous',name:'共通 A5',revision:'8d73588a-77b4-4876-92be-61b7854e750d',settings:storedSettings}]},
+      management:{seal:{preferred:null,archived:[]},card:{preferred:'previous',archived:[],initialized:true}}})};
+  }});
+  const team = await printPresets.requestPrintPresets(null, 'team');
+  assert.deepEqual(calls,[['/work-api/print-presets?format=named&scope=team','same-origin']]);
+  assert.equal(team.writable,false);
+  assert.equal(team.card[0].name,'共通 A5');
+  assert.equal(team.management.card.preferred,'previous');
+});
+

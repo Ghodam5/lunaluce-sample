@@ -234,19 +234,22 @@ function readBrowserPrintPreset(kind) {
 }
 
 
-async function requestPrintPresets(update) {
+async function requestPrintPresets(update, scope = 'personal') {
   const request = { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(8000) };
   if (update) {
     request.method = 'POST';
     request.headers = { 'Content-Type': 'application/json' };
     request.body = JSON.stringify(update);
   }
-  const response = await fetch('/work-api/print-presets?format=named', request);
+  const response = await fetch('/work-api/print-presets?format=named' + (scope === 'team' ? '&scope=team' : ''), request);
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.ok || !payload.presets) {
     throw new Error(payload?.error || 'OMSの印刷設定を読み書きできません。');
   }
-  const presets = { management: payload.management ? {} : null };
+  if (scope === 'team' && payload.scope !== 'team') {
+    throw new Error('みんなの用紙設定を読み込めません。');
+  }
+  const presets = { management: payload.management ? {} : null, writable: scope === 'personal' || payload.writable === true };
   for (const kind of Object.keys(PRINT_SHEET_TYPES)) {
     const parseRecords = records => {
       if (!Array.isArray(records)) {
@@ -264,7 +267,8 @@ async function requestPrintPresets(update) {
     if (presets.management) {
       const management = payload.management[kind];
       const preferred = presets[kind].some(record => record.id === management?.preferred) ? management.preferred : null;
-      presets.management[kind] = { preferred, archived: parseRecords(management?.archived) };
+      presets.management[kind] = { preferred, archived: parseRecords(management?.archived),
+        initialized: management?.initialized === true };
     }
   }
   return presets;
@@ -283,7 +287,9 @@ function openLabelSheet(orders, initialKind = 'seal') {
   dialog.innerHTML = '<h2>シール・サンクスカードの面付け印刷</h2><p>選択中の注文 ' + orders.length + '件</p>' +
     '<form class="sheet-form"><div class="sheet-presets"><label>印刷するもの<select name="kind">' +
     options(Object.keys(PRINT_SHEET_TYPES), kind => PRINT_SHEET_TYPES[kind].label) + '</select></label>' +
-    '<label>使う用紙設定<select name="preset"></select></label></div>' +
+    '<label data-sheet-scope hidden>設定の範囲<select name="scope"><option value="team">みんなの設定</option>' +
+    '<option value="personal" selected>自分の設定</option></select></label>' +
+    '<label data-sheet-preset-picker>使う用紙設定<select name="preset"></select></label></div>' +
     '<label>用紙サイズ<select name="paper">' + options(Object.keys(PRINT_SHEET_PAPERS),
       paper => paper + '（' + PRINT_SHEET_PAPERS[paper].join(' × ') + 'mm）') + '</select></label>' +
     '<label>書体<select name="family" required></select></label>' +
@@ -295,8 +301,12 @@ function openLabelSheet(orders, initialKind = 'seal') {
     '<details><summary>1面の寸法と余白</summary><div class="sheet-dimensions">' + inputs(PRINT_SHEET_FIELDS.slice(3)) + '</div></details>' +
     '<p>確認文や選択条件は印刷しません。選んだ内容が空の明細は省きます。<br><span data-sheet-count aria-live="polite"></span></p>' +
     '<details class="sheet-save-panel"><summary>用紙設定を保存・管理</summary>' +
+    '<p data-sheet-shared-note hidden>みんなの設定は管理者が保存しています。担当者はこの設定を選んで印刷できます。</p>' +
+    '<div class="sheet-buttons" data-sheet-import-box hidden>' +
+    '<button type="button" data-sheet-import>自分の設定を共通へ引き継ぐ</button></div>' +
+    '<div data-sheet-save-choices>' +
     '<div class="sheet-new-preset"><label>新しい設定名<input name="presetName" maxlength="60" placeholder="例　A4 マットシール"></label>' +
-    '<button type="button" data-sheet-add>名前を付けて追加</button></div>' +
+    '<button type="button" data-sheet-add>名前を付けて追加</button></div></div>' +
     '<div class="sheet-buttons"><button type="button" data-sheet-save>選択中の設定を上書き</button>' +
     '<button type="button" data-sheet-load>OMSから設定を読み直す</button>' +
     '<button type="button" data-sheet-migrate hidden>このブラウザの設定を引き継ぐ</button></div>' +
@@ -333,15 +343,19 @@ function openLabelSheet(orders, initialKind = 'seal') {
   const deleteYes = form.querySelector('[data-sheet-delete-yes]');
   const deleteNo = form.querySelector('[data-sheet-delete-no]');
   const restoreButton = form.querySelector('[data-sheet-restore]');
+  const importButton = form.querySelector('[data-sheet-import]');
   const editable = form.querySelectorAll('input, select');
-  let presets = {};
-  let serverReady = false;
+  const libraries = { personal: null, team: null };
+  const ready = { personal: false, team: false };
   let busy = false;
   let pendingAddition;
 
-  const presetsForKind = () => presets[controls.kind.value] || [];
+  const scope = () => controls.scope.value;
+  const currentLibrary = () => libraries[scope()];
+  const canWrite = () => !!currentLibrary()?.writable && ready[scope()];
+  const presetsForKind = () => currentLibrary()?.[controls.kind.value] || [];
   const selectedPreset = () => presetsForKind().find(record => record.id === controls.preset.value);
-  const management = () => presets.management?.[controls.kind.value];
+  const management = () => currentLibrary()?.management?.[controls.kind.value];
 
   function readSettings() {
     const data = new FormData(form);
@@ -369,18 +383,29 @@ function openLabelSheet(orders, initialKind = 'seal') {
     const kind = controls.kind.value;
     const saved = selectedPreset();
     const data = management();
+    const shared = scope() === 'team';
+    const writable = canWrite();
+    const hasTeam = !!libraries.team && (libraries.team.writable || Object.keys(PRINT_SHEET_TYPES).some(key => libraries.team[key].length));
+    form.querySelector('[data-sheet-scope]').hidden = !hasTeam;
+    form.querySelector('.sheet-presets').classList.toggle('has-scope', hasTeam);
+    form.querySelector('[data-sheet-shared-note]').hidden = !shared || !!libraries.team?.writable;
+    form.querySelector('[data-sheet-save-choices]').hidden = shared && !libraries.team?.writable;
+    form.querySelector('[data-sheet-import-box]').hidden = !shared || !writable || data?.initialized ||
+      !libraries.personal?.[kind].length;
+    importButton.disabled = busy;
     loadButton.disabled = busy;
-    saveButton.disabled = busy || !serverReady || !selectedPreset();
-    addButton.disabled = busy || !serverReady;
+    saveButton.hidden = shared && !libraries.team?.writable;
+    saveButton.disabled = busy || !writable || !saved;
+    addButton.disabled = busy || !writable;
     controls.preset.disabled = busy || !presetsForKind().length;
-    migrateButton.hidden = !serverReady || !!presetsForKind().length || !!data?.archived.length || !readBrowserPrintPreset(kind);
+    migrateButton.hidden = shared || !writable || !!presetsForKind().length || !!data?.archived.length || !readBrowserPrintPreset(kind);
     migrateButton.disabled = busy;
-    manage.hidden = !data || !saved;
-    recovery.hidden = !data?.archived.length;
+    manage.hidden = !data || !saved || !writable;
+    recovery.hidden = !data?.archived.length || !writable;
     const isPreferred = !!saved && data?.preferred === saved.id;
-    renameButton.disabled = deleteButton.disabled = deleteYes.disabled = busy || !serverReady || !saved;
-    restoreButton.disabled = busy || !serverReady;
-    preferButton.disabled = busy || !serverReady || !saved || isPreferred;
+    renameButton.disabled = deleteButton.disabled = deleteYes.disabled = busy || !writable || !saved;
+    restoreButton.disabled = busy || !writable;
+    preferButton.disabled = busy || !writable || !saved || isPreferred;
     preferButton.textContent = isPreferred ? '最初に表示する設定です' : '最初に表示する';
   }
 
@@ -439,18 +464,24 @@ function openLabelSheet(orders, initialKind = 'seal') {
     setBusy(true);
     status.textContent = 'OMSの印刷設定を読み込んでいます。';
     try {
-      presets = await requestPrintPresets();
-      serverReady = true;
-      showPresets(id);
-      if (showEmpty && !presetsForKind().length) status.textContent = 'この種類の設定はOMSにまだ保存されていません。';
-    } catch (error) {
-      serverReady = false;
-      status.textContent = error.message;
+      const keys = ['personal', 'team'];
+      const results = await Promise.allSettled(keys.map(key => requestPrintPresets(null, key)));
+      results.forEach((result, index) => {
+        const key = keys[index];
+        ready[key] = result.status === 'fulfilled';
+        if (ready[key]) libraries[key] = result.value;
+      });
+      if (!showEmpty && libraries.team?.[controls.kind.value].length) controls.scope.value = 'team';
+      showPresets(showEmpty ? id : undefined);
+      const failed = results.find(result => result.status === 'rejected');
+      if (failed) status.textContent = failed.reason.message;
+      else if (showEmpty && !presetsForKind().length) status.textContent = 'この種類の設定はOMSにまだ保存されていません。';
     } finally { setBusy(false); }
   }
 
   async function storePreset(settings, mode) {
     const kind = controls.kind.value;
+    const selectedScope = scope();
     try {
       const cleaned = validatePrintSheetPreset(kind, settings);
       const migrate = mode === 'migrate';
@@ -462,13 +493,13 @@ function openLabelSheet(orders, initialKind = 'seal') {
         controls.presetName.focus();
         return;
       }
-      const key = kind + ':' + name;
+      const key = selectedScope + ':' + kind + ':' + name;
       if (mode !== 'update' && pendingAddition?.key !== key) pendingAddition = { key, id: crypto.randomUUID() };
       const id = mode === 'update' ? saved.id : pendingAddition.id;
       setBusy(true);
       status.textContent = '印刷設定をOMSに保存しています。';
-      presets = await requestPrintPresets({ kind, id, name, revision: mode === 'update' ? saved.revision : null,
-        requireEmpty: migrate, settings: cleaned });
+      libraries[selectedScope] = await requestPrintPresets({ kind, id, name, revision: mode === 'update' ? saved.revision : null,
+        requireEmpty: migrate, settings: cleaned }, selectedScope);
       if (mode !== 'update') {
         pendingAddition = null;
         controls.presetName.value = '';
@@ -481,12 +512,13 @@ function openLabelSheet(orders, initialKind = 'seal') {
   }
 
   async function managePreset(action, record, extra, message) {
-    if (!record || !serverReady || busy) return;
+    if (!record || !canWrite() || busy) return;
     const kind = controls.kind.value;
+    const selectedScope = scope();
     setBusy(true);
     status.textContent = '用紙設定を更新しています。';
     try {
-      presets = await requestPrintPresets({ kind, action, id: record.id, revision: record.revision, ...extra });
+      libraries[selectedScope] = await requestPrintPresets({ kind, action, id: record.id, revision: record.revision, ...extra }, selectedScope);
       showPresets(action === 'archive' ? undefined : record.id);
       status.textContent = message;
     } catch (error) {
@@ -502,6 +534,21 @@ function openLabelSheet(orders, initialKind = 'seal') {
   controls.kind.addEventListener('change', () => {
     controls.presetName.value = '';
     showPresets();
+  });
+  controls.scope.addEventListener('change', () => {
+    controls.presetName.value = '';
+    showPresets();
+  });
+  importButton.addEventListener('click', async () => {
+    if (scope() !== 'team' || !canWrite() || busy) return;
+    setBusy(true);
+    try {
+      libraries.team = await requestPrintPresets({ kind: controls.kind.value, revision: null, action: 'import' }, 'team');
+      showPresets();
+      status.textContent = '自分の用紙設定と最初に表示する設定を、みんなの設定へ引き継ぎました。';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally { setBusy(false); }
   });
   controls.preset.addEventListener('change', applyPreset);
   renameButton.addEventListener('click', () => {
