@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Luna Luce OMS 検証店の刺繍
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -19,6 +19,10 @@ function luna_emb_profile( $input ) {
 		throw new RuntimeException( 'OMSで刺繍の種類を確認してください。' );
 	}
 	$mode = $input['mode'];
+	$charset = $input['charset'] ?? '';
+	if ( ! in_array( $charset, array( '', 'latin' ), true ) || ( 'phrase' === $mode && '' !== $charset ) ) {
+		throw new RuntimeException( '刺繍に使える文字の範囲を確認してください。' );
+	}
 	$included = $input['included'] ?? null;
 	$max = $input['max'] ?? null;
 	$fee = $input['fee'] ?? null;
@@ -44,8 +48,12 @@ function luna_emb_profile( $input ) {
 	if ( ( 'letter' === $mode && ( 1 !== $max || 1 !== $included || 0 !== $fee ) ) || ( 'phrase' !== $mode && $phrases ) ) {
 		throw new RuntimeException( '刺繍の入力形式と条件を確認してください。' );
 	}
-	return array( 'id' => $input['id'], 'name' => sanitize_text_field( $input['name'] ), 'mode' => $mode,
+	$rule = array( 'id' => $input['id'], 'name' => sanitize_text_field( $input['name'] ), 'mode' => $mode,
 		'included' => $included, 'max' => $max, 'fee' => $fee, 'phrases' => array_values( $phrases ) );
+	if ( 'latin' === $charset ) {
+		$rule['charset'] = $charset;
+	}
+	return $rule;
 }
 
 function luna_emb_save_options( $post_id, $profile ) {
@@ -85,6 +93,9 @@ function luna_emb_quote( $rule, $sku, $text, $version ) {
 		return null;
 	}
 	$chars = mb_strlen( $text, 'UTF-8' );
+	if ( 'latin' === ( $rule['charset'] ?? '' ) && ! preg_match( '/\A[A-Za-z]+\z/', $text ) ) {
+		return null;
+	}
 	if ( $chars > $rule['max'] || ( 'letter' === $rule['mode'] && 1 !== $chars ) ||
 		( 'phrase' === $rule['mode'] && ! in_array( $text, $rule['phrases'], true ) ) ) {
 		return null;
@@ -121,6 +132,9 @@ add_filter( 'usces_filter_the_itemOption', static function ( $html, $options, $n
 		$html .= '<small>基本価格に' . (int) $rule['included'] . '文字・上限' . (int) $rule['max'] .
 			'文字・超過1文字につき1個あたり' . (int) $rule['fee'] . '円。追加料金はカートでご確認ください。</small>';
 	}
+	if ( LUNA_EMB_TEXT === $name && 'latin' === ( $rule['charset'] ?? '' ) ) {
+		$html .= '<small>半角英字（A–Z、a–z）だけで入力してください。</small>';
+	}
 	return $html;
 }, 10, 6 );
 
@@ -134,8 +148,10 @@ add_filter( 'usces_filter_incart_check', static function ( $messages, $id, $sku 
 	$version = $values[ urlencode( LUNA_EMB_VERSION ) ] ?? null;
 	$text = is_string( $text ) ? str_replace( array( "\r\n", "\r" ), "\n", wp_unslash( $text ) ) : null;
 	if ( null === luna_emb_quote( $rule, urldecode( $sku ), $text, $version ) ) {
+		$hint = 'latin' === ( $rule['charset'] ?? '' ) ? '半角英字（A–Z、a–z）と文字数を確認してください。' :
+			'刺繍内容と文字数を確認してください。';
 		$messages[ $id ][ $sku ] = ( $messages[ $id ][ $sku ] ?? '' ) .
-			'商品を開き直し、刺繍内容と文字数を確認してください。<br />';
+			'商品を開き直し、' . $hint . '<br />';
 	}
 	return $messages;
 }, 10, 3 );

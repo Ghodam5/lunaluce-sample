@@ -349,7 +349,8 @@
         '</select></label><p class="muted">選んだ時点のルールを商品に保存します。変更したルールを使うときは選び直してください。</p>' +
         (embroidery ? '<p class="muted">選択中：' + escapeHtml(embroidery.name) + ' ／ ' +
           (embroidery.mode === 'letter' ? '一文字' : embroidery.mode === 'free' ? '自由文・基本価格に' + escapeHtml(embroidery.limit ?? 20) + '文字、上限' + escapeHtml(embroidery.max ?? embroidery.limit ?? 20) + '文字、超過1文字' + escapeHtml(embroidery.fee ?? 0) + '円' :
-            '定型文：' + escapeHtml(embroidery.phrases || '未登録')) + '</p>' : '') +
+            '定型文：' + escapeHtml(embroidery.phrases || '未登録')) +
+          (embroidery.mode !== 'phrase' && embroidery.charset === 'latin' ? ' ／ 半角英字のみ' : '') + '</p>' : '') +
         '<h3>販売期間（いつから・いつまで出すか）</h3>' + builderSalePeriodBlock(p) +
         '<div data-jump="price"><h3>種類と価格（税込）</h3><ol class="skus">' + p.skus.map(function (s, i) {
           return '<li class="row">' + builderField(p.skus.length > 1 ? '種類' + (i + 1) + 'の名前' : '種類の名前（1つだけなら空でよい）', 'skus.' + i + '.t', s.t, { placeholder: '例: Sサイズ / 白' }) + builderField('価格（円）', 'skus.' + i + '.price', String(s.price || ''), { type: 'number' }) + (p.skus.length > 1 ? '<span class="tools"><button type="button" data-b="sku-remove" data-index="' + i + '">外す</button></span>' : '') + '</li>';
