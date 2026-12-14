@@ -19,9 +19,20 @@
         // 作業員は「1 統合受注」と「9 作業ログ」だけ（お客様の声・販路などに住所やメールが混じるため。js/52-work-log）
         host.innerHTML = HEADER_TABS.filter(function (tab) { return !piiHidden() || WORKER_TABS.indexOf(tab.id) >= 0; }).map(function (tab) {
           const onTab = state.activeTab === tab.id;
-          return '<button type="button" role="tab" data-action="switch-tab" data-tab="' + tab.id + '" aria-selected="' + (onTab ? 'true' : 'false') + '">' + escapeHtml(tab.label) + '</button>';
+          return '<button type="button" role="tab" id="oms-tab-' + tab.id + '" aria-controls="oms-panel-' + tab.id + '" data-action="switch-tab" data-tab="' + tab.id + '" tabindex="' + (onTab ? '0' : '-1') + '" aria-selected="' + (onTab ? 'true' : 'false') + '">' + escapeHtml(tab.label) + '</button>';
         }).join('');
       }
+      host.addEventListener('keydown', function (event) {
+        const tabs = [...host.querySelectorAll('[role="tab"]')];
+        const index = tabs.indexOf(event.target);
+        const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+        if (index < 0 || !keys.includes(event.key)) return;
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+          (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+        event.preventDefault();
+        switchTab(tabs[next].dataset.tab);
+        host.querySelector('[aria-selected="true"]')?.focus();
+      });
       paint();
       on('oms:tab', paint);
       on('oms:me', paint);

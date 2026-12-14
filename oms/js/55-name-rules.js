@@ -21,9 +21,25 @@
     function embroideryDefaults() {
       return [
         { id: 'emb-letter', name: '一文字刺繍', mode: 'letter', limit: 1, phrases: '' },
-        { id: 'emb-free', name: '自由文刺繍', mode: 'free', limit: 20, phrases: '' },
+        { id: 'emb-free', name: '自由文刺繍', mode: 'free', limit: 20, max: 20, fee: 0, phrases: '' },
         { id: 'emb-phrase', name: '定型文刺繍', mode: 'phrase', limit: 0, phrases: '' }
       ];
+    }
+    function embroideryRuleOf(item) {
+      if (!item || !['letter', 'free', 'phrase'].includes(item.mode)) return null;
+      const max = Number(item.max ?? item.limit ?? 20);
+      const included = Number(item.limit ?? 20);
+      const fee = Number(item.fee ?? 0);
+      const phrases = String(item.phrases || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      if (!item.id || !String(item.name || '').trim() ||
+          (item.mode === 'free' && (!Number.isInteger(max) || !Number.isInteger(included) || !Number.isInteger(fee) ||
+            max < 1 || max > 200 || included < 0 || included > max || fee < 0 || fee > 10000)) ||
+          (item.mode === 'phrase' && (!phrases.length || phrases.length > 30 ||
+            new Set(phrases).size !== phrases.length || phrases.some(line => Array.from(line).length > 100)))) return null;
+      return { id: item.id, name: item.name.trim(), mode: item.mode,
+        included: item.mode === 'letter' ? 1 : item.mode === 'free' ? included : 0,
+        max: item.mode === 'letter' ? 1 : item.mode === 'free' ? max : 100,
+        fee: item.mode === 'free' ? fee : 0, phrases: item.mode === 'phrase' ? phrases : [] };
     }
     function nameRulesLoad() {
       let saved = null;
@@ -157,7 +173,9 @@
             '<label>種類の名前<input maxlength="50" data-emb="name" data-index="' + i + '" value="' + escapeHtml(item.name) + '"></label>' +
             '<label>入力形式<select data-emb="mode" data-index="' + i + '">' +
               [['letter', '一文字'], ['free', '自由文'], ['phrase', '定型文']].map(([id, label]) => '<option value="' + id + '"' + (item.mode === id ? ' selected' : '') + '>' + label + '</option>').join('') +
-            '</select></label>' + (item.mode === 'free' ? '<label>上限文字数<input type="number" min="1" max="500" data-emb="limit" data-index="' + i + '" value="' + Number(item.limit) + '"></label>' : '') +
+            '</select></label>' + (item.mode === 'free' ? '<label>基本価格に含む文字数<input type="number" min="0" max="200" data-emb="limit" data-index="' + i + '" value="' + Number(item.limit ?? 20) + '"></label>' +
+             '<label>入力できる上限<input type="number" min="1" max="200" data-emb="max" data-index="' + i + '" value="' + Number(item.max ?? item.limit ?? 20) + '"></label>' +
+             '<label>超過1文字・1個あたり（円）<input type="number" min="0" max="10000" data-emb="fee" data-index="' + i + '" value="' + Number(item.fee ?? 0) + '"></label>' : '') +
             (item.mode === 'phrase' ? '<label>選べる文（1行に1つ）<textarea data-emb="phrases" data-index="' + i + '">' + escapeHtml(item.phrases) + '</textarea></label>' : '') + '</div></div>').join('') +
           '<button type="button" class="nr-add" data-emb-add>＋ 刺繍の種類を足す</button></section>' +
           '<section class="nr-sec"><h3>文字数超過の料金</h3><p class="sub">商品や加工（シール・のし・レーザー彫刻など）ごとに決まりを作ります。注文に当てはまる決まりを全部計算して足します（決まりごとに1注文1回）。</p>' + ruleRows +
@@ -174,7 +192,8 @@
           if (!item) return;
           if (field === 'name') item.name = el.value.trim() || item.name;
           if (field === 'mode' && ['letter', 'free', 'phrase'].includes(el.value)) item.mode = el.value;
-          if (field === 'limit' || (field === 'mode' && item.mode === 'free')) item.limit = Math.min(500, Math.max(1, Math.floor(Number(field === 'limit' ? el.value : item.limit) || 20)));
+          if (['limit', 'max', 'fee'].includes(field) && el.value !== '' && el.checkValidity()) item[field] = Number(el.value);
+          if (field === 'mode' && item.mode === 'free' && !item.limit) { item.limit = 20; item.max = 20; item.fee = 0; }
           if (field === 'phrases') item.phrases = el.value.slice(0, 5000);
           nameRulesSave(); paint(); return;
         }
@@ -197,7 +216,7 @@
       });
       host.addEventListener('click', function (e) {
         if (e.target.closest('[data-emb-add]')) {
-          state.nameRules.embroidery.push({ id: crypto.randomUUID(), name: '新しい刺繍', mode: 'free', limit: 20, phrases: '' });
+          state.nameRules.embroidery.push({ id: crypto.randomUUID(), name: '新しい刺繍', mode: 'free', limit: 20, max: 20, fee: 0, phrases: '' });
           nameRulesSave(); paint(); return;
         }
         const el = e.target.closest('button[data-nr]');
