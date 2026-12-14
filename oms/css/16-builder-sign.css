@@ -10,7 +10,7 @@
 .sign-styles { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .sign-style { min-height: 40px; padding: 6px 12px; border-radius: 999px; font-size: 13px; cursor: pointer; }
 .sign-style.main { background: #fff; border: 2px solid #f07b6a; color: #b4503f; }
-.sign-style.main.is-on { background: #f07b6a; color: #fff; }
+.sign-style.main.is-on { background: #f07b6a; color: #32221f; }
 .sign-style.sub { background: #fff; border: 2px solid #2a9d8f; color: #1f7a6f; }
 .sign-style.sub.is-on { background: #e3f4f1; box-shadow: inset 0 0 0 1px #2a9d8f; }
 .sign-anchors { align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -21,13 +21,13 @@
 .pv-sign-ph { height: 120px; overflow: hidden; background: #f3efe8; display: flex; align-items: center; justify-content: center; }
 .pv-sign-ph img { width: 100%; height: 100%; object-fit: cover; }
 .pv-sign-tx { padding: 12px 12px 14px; }
-.pv-pill { display: inline-block; background: #f07b6a; color: #fff; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
+.pv-pill { display: inline-block; background: #f07b6a; color: #32221f; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
 .pv-sign h4 { font-size: 19px; font-weight: 900; line-height: 1.45; margin: 10px 0 6px; color: #2b2624; }
 .pv-sign h4 span { color: #d9654f; }
 .pv-sign p { font-size: 12px; line-height: 1.7; color: #6b625e; margin: 0 0 10px; }
 .pv-sign-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .pv-sign-btns span { display: flex; align-items: center; justify-content: center; min-height: 36px; border-radius: 999px; font-size: 11px; font-weight: 700; text-align: center; padding: 4px 6px; }
-.pv-sign-btns .co { background: #f07b6a; color: #fff; box-shadow: 0 3px 0 #d9654f; }
+.pv-sign-btns .co { background: #f07b6a; color: #32221f; box-shadow: 0 3px 0 #d9654f; }
 .pv-sign-btns .wh { background: #fff; border: 2px solid #2a9d8f; color: #1f7a6f; }
 .pv-sign-btns span:only-child { grid-column: 1 / -1; }
 /* 写真の上の演出の選択と、見本での動き（サイトの home-promos.css・50-campaign-patterns.css と同じ動き） */

@@ -1,5 +1,5 @@
 // Luna Luce OMS 部品JS: 49-voice-tab（「8 お客様の声」タブ: 受信箱・よくある質問の候補・よくある質問・口コミのまとめ・受け口・設定。計算は 48-voice-model）
-    state.voice = { data: null, view: 'inbox', kind: '', src: '', status: 'open', q: '', open: '', adding: false, page: 0 };
+    state.voice = { data: null, hostingerReviewsReady: false, hostingerReviewsChecked: false, view: 'inbox', kind: '', src: '', status: 'open', q: '', open: '', adding: false, page: 0 };
 
     function voiceLoad() {
       let saved = null;
@@ -112,6 +112,26 @@
         (s.lowOpen.length ? '<ul class="vo-low">' + s.lowOpen.map(function (x) { return '<li><button type="button" data-v="goto" data-id="' + x.id + '">' + voiceStars(x.rating) + ' ' + escapeHtml(voiceSrcName(x.src)) + '・' + escapeHtml(String(x.at).slice(0, 10)) + '：' + escapeHtml(String(x.text).slice(0, 80)) + '</button></li>'; }).join('') + '</ul>' : '') + '</section>' +
         (s.total ? '<section class="vo-box"><h3>受け口ごと</h3>' + table(s.bySource, '受け口') + '</section><section class="vo-box"><h3>商品ごと（件数の多い順）</h3>' + table(s.byProduct, '商品コード') + '</section>' : '');
     }
+    function voicePublicationView() {
+      const data = state.voice.data, config = data.publication;
+      const items = data.items.filter(item => item.kind === 'review' && !item.sample);
+      const voice = state.voice;
+      if (!voice.hostingerReviewsChecked) {
+        voice.hostingerReviewsChecked = true;
+        fetch('https://methodic-ivory-capybara-47.hostingersite.com/?luna_oms_hostinger_reviews_ready=1',
+          { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+          .then(response => response.ok ? response.json() : null)
+          .then(status => {
+            if (status?.ready === true) { voice.hostingerReviewsReady = true; emit('oms:voice'); }
+          }).catch(() => {});
+      }
+      return '<section class="vo-box"><h3>新ホームページへの掲載候補</h3><p>掲載許可を確認した口コミだけを選んでください。サイト上の見出しは「お店が選んだお客様の声」です。</p>' +
+        '<p><label><input type="checkbox" data-v="publish-visible"' + (config.enabled ? ' checked' : '') + '> 口コミ欄を表示</label>　' +
+        '<label><input type="checkbox" data-v="publish-frame"' + (config.frame ? ' checked' : '') + '> 枠を表示</label></p>' +
+        (items.length ? '<ul>' + items.map(item => '<li><label><input type="checkbox" data-v="publish-pick" data-id="' + escapeHtml(item.id) + '"' +
+          (config.selected.includes(item.id) ? ' checked' : '') + '> 掲載候補　' + escapeHtml(voiceMask(item.text)) + '</label></li>').join('') + '</ul>' : '<p>掲載候補にできる口コミはまだありません。</p>') +
+        '<div class="vo-acts">' + (voice.hostingerReviewsReady ? '<button type="button" data-v="publish-hostinger">Hostingerで掲載内容を確認する</button>' : '') + '<button type="button" data-v="publish-export">掲載候補をJSONで保存</button></div><p>候補の保存先はこのブラウザです。' + (voice.hostingerReviewsReady ? '' : ' Hostingerの掲載受付を確認できていません。') + '</p></section>';
+    }
     function voiceSourcesView() {
       const d = state.voice.data;
       return '<section class="vo-box"><h3>受け口</h3><p class="muted">お客様の声が来る場所です。いつでも足せます（LINE公式アカウント・SMSなど）。「つなぎ方」は、いまは手で入れるかCSVです。APIでつながったら「自動で取り込む」にします。</p>' +
@@ -153,16 +173,50 @@
         const d = v.data;
         const open = d.items.filter(function (x) { return x.status !== 'done'; }).length;
         const cands = voiceCandidates(d).length;
-        const tabs = [['inbox', '受信箱（未対応 ' + open + '）'], ['cands', 'よくある質問の候補（' + cands + '）'], ['faq', 'よくある質問'], ['reviews', '口コミのまとめ'], ['sources', '受け口'], ['settings', '設定']];
+        const tabs = [['inbox', '受信箱（未対応 ' + open + '）'], ['cands', 'よくある質問の候補（' + cands + '）'], ['faq', 'よくある質問'], ['reviews', '口コミのまとめ'], ['publication', 'ホームページ掲載候補'], ['sources', '受け口'], ['settings', '設定']];
         host.innerHTML = '<div class="vo-head"><div><p class="kicker">Customer voice</p><h2>お客様の声</h2><p class="lead">口コミ・質問・意見・苦情を、楽天・Yahoo・本店・メール・LINE・SMS・電話から1か所に集めます。いまはこのブラウザに保存しています。</p></div>' +
           '<nav class="vo-nav">' + tabs.map(function (t) { return '<button type="button" data-v="view" data-to="' + t[0] + '" aria-pressed="' + (v.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div>' +
-          (v.view === 'cands' ? voiceCandidatesView() : v.view === 'faq' ? voiceFaqView() : v.view === 'reviews' ? voiceReviewsView() : v.view === 'sources' ? voiceSourcesView() : v.view === 'settings' ? voiceSettingsView() : voiceInboxView());
+          (v.view === 'cands' ? voiceCandidatesView() : v.view === 'faq' ? voiceFaqView() : v.view === 'reviews' ? voiceReviewsView() : v.view === 'publication' ? voicePublicationView() : v.view === 'sources' ? voiceSourcesView() : v.view === 'settings' ? voiceSettingsView() : voiceInboxView());
       }
       function item(id) { return state.voice.data.items.filter(function (x) { return x.id === id; })[0]; }
       function topic(id) { return state.voice.data.topics.filter(function (x) { return x.id === id; })[0]; }
       function src(id) { return state.voice.data.sources.filter(function (x) { return x.id === id; })[0]; }
       function act(el) {
         const v = state.voice, d = v.data, k = el.dataset.v;
+        if (k === 'publish-visible' || k === 'publish-frame') {
+          d.publication[k === 'publish-visible' ? 'enabled' : 'frame'] = el.checked; voiceSave(); return;
+        }
+        if (k === 'publish-pick') {
+          const selected = new Set(d.publication.selected);
+          if (el.checked) selected.add(el.dataset.id); else selected.delete(el.dataset.id);
+          d.publication.selected = [...selected]; voiceSave(); return;
+        }
+        if (k === 'publish-export' || k === 'publish-hostinger') {
+          const config = d.publication;
+          const items = d.items.filter(item => item.kind === 'review' && !item.sample && config.selected.includes(item.id))
+            .map(item => {
+              const product = state.ch.products.find(p => p.code === item.product);
+              return { text: voiceMask(item.text), item: product?.title || '', cat: product?.category || '', rating: item.rating };
+            });
+          if (items.length > 100 || items.some(item => Array.from(item.text).length > 1500 || !item.text.trim())) {
+            showToast('口コミは100件までで、本文は1件1,500文字以内にしてください。'); return;
+          }
+          const output = { kind: 'luna-selected-reviews-v1', title: 'お店が選んだお客様の声', visible: config.enabled && items.length > 0, frame: config.frame, items };
+          if (k === 'publish-hostinger') {
+            const origin = 'https://methodic-ivory-capybara-47.hostingersite.com';
+            const target = window.open(origin + '/wp-admin/tools.php?page=luna-oms-hostinger-reviews', '_blank');
+            if (!target) { showToast('検証店を開けませんでした。'); return; }
+            const receive = event => {
+              if (event.origin !== origin || event.source !== target || event.data?.type !== 'luna-hostinger-reviews-ready') return;
+              target.postMessage({type: 'luna-hostinger-reviews', data: output}, origin);
+            };
+            window.addEventListener('message', receive);
+            setTimeout(() => window.removeEventListener('message', receive), 10 * 60 * 1000);
+            return;
+          }
+          downloadOrderFile(new Blob([JSON.stringify(output, null, 2)], {type: 'application/json'}), 'luna-selected-reviews.json');
+          return;
+        }
         if (k === 'view') { v.view = el.dataset.to; paint(); return; }
         if (k === 'q') { v.q = el.value; v.page = 0; paint(); const i = host.querySelector('[data-v="q"]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } return; }
         if (k === 'kind' || k === 'src' || k === 'status') { v[k] = el.value; v.page = 0; paint(); return; }

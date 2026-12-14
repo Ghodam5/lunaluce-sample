@@ -24,7 +24,12 @@
         builderSelected()[field] = value;
       } else {
         const card = builderSelected();
-        if (field === 'useImage') {
+        if (field === 'embroideryId' && b.sel.type === 'product') {
+          const embroidery = state.nameRules.embroidery.find(item => item.id === value);
+          card.embroideryId = embroidery?.id || '';
+          card.embroidery = embroidery ? cloneData(embroidery) : null;
+          if (embroidery) card.hasName = true;
+        } else if (field === 'useImage') {
           if (!value) card.image = '';
           else if (!card.image) card.image = (b.images.find(function (src) { return /main|xmas|feature/.test(src); }) || b.images[0] || '');
         } else {

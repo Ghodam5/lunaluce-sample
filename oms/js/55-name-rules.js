@@ -15,7 +15,15 @@
         if (color && colors.indexOf(color) < 0) colors.push(color);
       });
       const row = function (name, i) { return { id: 'r' + i + '-' + Date.now().toString(36), name: name, uses: { seal: true, noshi: true, card: true } }; };
-      return { kinds: NAME_KINDS.map(function (k) { return { id: k.id, name: k.label }; }), feeRules: [nameRuleNew('名入れ（全商品・仮）')], fonts: fonts.map(row), colors: colors.map(row), note: '最初の値はダミー注文の見本から作った仮のもの。お店の決まりに直してください' };
+      return { embroidery: embroideryDefaults(), kinds: NAME_KINDS.map(function (k) { return { id: k.id, name: k.label }; }), feeRules: [nameRuleNew('名入れ（全商品・仮）')], fonts: fonts.map(row), colors: colors.map(row), note: '最初の値はダミー注文の見本から作った仮のもの。お店の決まりに直してください' };
+    }
+    const PRINT_FONT_FAMILIES = ['Yu Mincho', 'Yu Gothic', 'Meiryo', 'Hiragino Mincho ProN', 'Hiragino Sans', 'Segoe Script', 'Georgia', 'Arial', 'Noto Serif JP', 'Noto Sans JP'];
+    function embroideryDefaults() {
+      return [
+        { id: 'emb-letter', name: '一文字刺繍', mode: 'letter', limit: 1, phrases: '' },
+        { id: 'emb-free', name: '自由文刺繍', mode: 'free', limit: 20, phrases: '' },
+        { id: 'emb-phrase', name: '定型文刺繍', mode: 'phrase', limit: 0, phrases: '' }
+      ];
     }
     function nameRulesLoad() {
       let saved = null;
@@ -24,8 +32,14 @@
       if (!saved || typeof saved !== 'object') return d;
       // 2.56 の1つだけの決まり（extra）は、全商品に当てる決まり1つとして読む
       const old = saved.extra ? [Object.assign(nameRuleNew('名入れ（全商品）'), { limit: saved.extra.limit, base: saved.extra.base, per: saved.extra.per, skipSpaces: saved.extra.skipSpaces !== false })] : null;
+      const kinds = Array.isArray(saved.kinds) && saved.kinds.length ? saved.kinds.slice() : d.kinds;
+      if (!kinds.some(kind => kind.id === 'embroidery')) {
+        const previous = kinds.find(kind => kind.name === '刺繍');
+        if (!previous) kinds.push({ id: 'embroidery', name: '刺繍' });
+      }
       return {
-        kinds: Array.isArray(saved.kinds) && saved.kinds.length ? saved.kinds : d.kinds,
+        kinds,
+        embroidery: Array.isArray(saved.embroidery) ? saved.embroidery : d.embroidery,
         feeRules: Array.isArray(saved.feeRules) ? saved.feeRules : old || d.feeRules,
         fonts: Array.isArray(saved.fonts) ? saved.fonts : d.fonts,
         colors: Array.isArray(saved.colors) ? saved.colors : d.colors,
@@ -39,7 +53,7 @@
       { id: 'noshiName', label: 'のしの下のお名前', get: function (o) { return o.noshiName; } },
       { id: 'noshiUpper', label: 'のしの上（表書き）', get: function (o) { return o.noshiUpper; } }
     ];
-    const NAME_KINDS = [{ id: 'seal', label: 'シール' }, { id: 'noshi', label: 'のし' }, { id: 'card', label: 'カード' }, { id: 'laser', label: 'レーザー彫刻' }, { id: 'print', label: '印刷（その他）' }];
+    const NAME_KINDS = [{ id: 'seal', label: 'シール' }, { id: 'noshi', label: 'のし' }, { id: 'card', label: 'カード' }, { id: 'laser', label: 'レーザー彫刻' }, { id: 'print', label: '印刷（その他）' }, { id: 'embroidery', label: '刺繍' }];
     function nameRuleNew(name) {
       return { id: 'f' + Math.random().toString(36).slice(2, 8), name: name || '新しい決まり', kind: 'seal', match: '', field: 'couple', limit: 12, base: 500, per: 20, skipSpaces: true, on: true };
     }
@@ -96,9 +110,11 @@
     function renderNameRulesTab(host) {
       function listHtml(kind, title, lead) {
         const list = state.nameRules[kind];
-        return '<section class="nr-sec"><h3>' + title + '</h3><p class="sub">' + lead + '</p><div class="nr-table-scroll" tabindex="0" role="region" aria-label="' + title + 'の一覧"><table class="nr-table"><thead><tr><th>名前</th>' + state.nameRules.kinds.map(function (u) { return '<th>' + escapeHtml(u.name) + '</th>'; }).join('') + '<th>並び</th><th></th></tr></thead><tbody>' +
+        return '<section class="nr-sec"><h3>' + title + '</h3><p class="sub">' + lead + '</p><div class="nr-table-scroll" tabindex="0" role="region" aria-label="' + title + 'の一覧"><table class="nr-table"><thead><tr><th>名前</th>' + (kind === 'fonts' ? '<th>実際に使うフォント</th>' : '') + state.nameRules.kinds.map(function (u) { return '<th>' + escapeHtml(u.name) + '</th>'; }).join('') + '<th>並び</th><th></th></tr></thead><tbody>' +
           list.map(function (r, i) {
             return '<tr><td><input type="text" maxlength="40" value="' + escapeHtml(r.name) + '" data-nr="name" data-kind="' + kind + '" data-i="' + i + '"></td>' +
+              (kind === 'fonts' ? '<td><select data-nr="family" data-i="' + i + '" aria-label="' + escapeHtml(r.name) + 'のフォント"><option value="">選んでください</option>' +
+                PRINT_FONT_FAMILIES.map(family => '<option' + (r.family === family ? ' selected' : '') + '>' + escapeHtml(family) + '</option>').join('') + '</select></td>' : '') +
               state.nameRules.kinds.map(function (u) { return '<td class="nr-c"><input type="checkbox" data-nr="use" data-use="' + u.id + '" data-kind="' + kind + '" data-i="' + i + '"' + (!r.uses || r.uses[u.id] !== false ? ' checked' : '') + ' aria-label="' + escapeHtml(u.name) + 'に使う"></td>'; }).join('') +
               '<td class="nr-c"><button type="button" data-nr="up" data-kind="' + kind + '" data-i="' + i + '"' + (i ? '' : ' disabled') + '>↑</button><button type="button" data-nr="down" data-kind="' + kind + '" data-i="' + i + '"' + (i < list.length - 1 ? '' : ' disabled') + '>↓</button></td>' +
               '<td class="nr-c"><button type="button" class="nr-del" data-nr="del" data-kind="' + kind + '" data-i="' + i + '">消す</button></td></tr>';
@@ -111,7 +127,7 @@
             const used = state.nameRules.feeRules.filter(function (r) { return r.kind === k.id; }).length;
             return '<tr><td><input type="text" maxlength="30" value="' + escapeHtml(k.name) + '" data-nr="kname" data-i="' + i + '" aria-label="加工の種類の名前"></td><td class="nr-c">' + used + '件</td>' +
               '<td class="nr-c"><button type="button" data-nr="kup" data-i="' + i + '"' + (i ? '' : ' disabled') + '>↑</button><button type="button" data-nr="kdown" data-i="' + i + '"' + (i < ks.length - 1 ? '' : ' disabled') + '>↓</button></td>' +
-              '<td class="nr-c"><button type="button" class="nr-del" data-nr="kdel" data-i="' + i + '"' + (used || ks.length < 2 ? ' disabled title="料金の決まりで使っている間は消せません"' : '') + '>消す</button></td></tr>';
+              '<td class="nr-c"><button type="button" class="nr-del" data-nr="kdel" data-i="' + i + '"' + (used || k.name === '刺繍' || k.id === 'embroidery' || ks.length < 2 ? ' disabled title="料金の決まりで使っている間は消せません"' : '') + '>消す</button></td></tr>';
           }).join('') + '</tbody></table></div><button type="button" class="nr-add" data-nr="kadd">＋ 加工の種類を足す</button></section>';
       }
       function paint() {
@@ -136,6 +152,14 @@
         host.innerHTML = '<section class="nr-tab"><h2>名入れの決まり</h2><p class="sub">ここで決めたことが、受注明細の「文字数超過」の計算と、「書体」「色」の選択肢になります。直すとすぐ反映されます（いまはこのブラウザに保存）。</p>' +
           (state.nameRules.note ? '<p class="nr-note">' + escapeHtml(state.nameRules.note) + '</p>' : '') +
           kindsHtml() +
+          '<section class="nr-sec"><h3>刺繍の種類</h3><p>商品登録で使う刺繍の入力形式を登録します。変更は今後選ぶ下書きに適用されます。</p>' +
+          state.nameRules.embroidery.map((item, i) => '<div class="nr-rule"><div class="nr-grid">' +
+            '<label>種類の名前<input maxlength="50" data-emb="name" data-index="' + i + '" value="' + escapeHtml(item.name) + '"></label>' +
+            '<label>入力形式<select data-emb="mode" data-index="' + i + '">' +
+              [['letter', '一文字'], ['free', '自由文'], ['phrase', '定型文']].map(([id, label]) => '<option value="' + id + '"' + (item.mode === id ? ' selected' : '') + '>' + label + '</option>').join('') +
+            '</select></label>' + (item.mode === 'free' ? '<label>上限文字数<input type="number" min="1" max="500" data-emb="limit" data-index="' + i + '" value="' + Number(item.limit) + '"></label>' : '') +
+            (item.mode === 'phrase' ? '<label>選べる文（1行に1つ）<textarea data-emb="phrases" data-index="' + i + '">' + escapeHtml(item.phrases) + '</textarea></label>' : '') + '</div></div>').join('') +
+          '<button type="button" class="nr-add" data-emb-add>＋ 刺繍の種類を足す</button></section>' +
           '<section class="nr-sec"><h3>文字数超過の料金</h3><p class="sub">商品や加工（シール・のし・レーザー彫刻など）ごとに決まりを作ります。注文に当てはまる決まりを全部計算して足します（決まりごとに1注文1回）。</p>' + ruleRows +
           '<button type="button" class="nr-add" data-nr="radd">＋ 料金の決まりを足す</button></section>' +
           listHtml('fonts', '書体', 'シール・のし・カードに入れる文字の書体。使う所にチェックを入れると、受注明細の選択肢に出ます。') +
@@ -144,6 +168,16 @@
       }
       host.addEventListener('change', function (e) {
         const el = e.target, nr = el.dataset.nr;
+        if (el.dataset.emb) {
+          const item = state.nameRules.embroidery[Number(el.dataset.index)];
+          const field = el.dataset.emb;
+          if (!item) return;
+          if (field === 'name') item.name = el.value.trim() || item.name;
+          if (field === 'mode' && ['letter', 'free', 'phrase'].includes(el.value)) item.mode = el.value;
+          if (field === 'limit' || (field === 'mode' && item.mode === 'free')) item.limit = Math.min(500, Math.max(1, Math.floor(Number(field === 'limit' ? el.value : item.limit) || 20)));
+          if (field === 'phrases') item.phrases = el.value.slice(0, 5000);
+          nameRulesSave(); paint(); return;
+        }
         if (!nr) return;
         const r = state.nameRules;
         if (nr === 'rule') {
@@ -155,12 +189,17 @@
         }
         else if (nr === 'kname') { const v = el.value.trim(); if (!v) { el.value = r.kinds[el.dataset.i].name; showToast('名前を入れてください'); return; } r.kinds[el.dataset.i].name = v; }
         else if (nr === 'name') { const v = el.value.trim(); if (!v) { el.value = r[el.dataset.kind][el.dataset.i].name; showToast('名前を入れてください'); return; } r[el.dataset.kind][el.dataset.i].name = v; }
-        else if (nr === 'use') r[el.dataset.kind][el.dataset.i].uses[el.dataset.use] = el.checked;
+        else if (nr === 'family') r.fonts[el.dataset.i].family = PRINT_FONT_FAMILIES.includes(el.value) ? el.value : '';
+        else if (nr === 'use') (r[el.dataset.kind][el.dataset.i].uses ||= {})[el.dataset.use] = el.checked;
         else return;
         r.note = '';
         nameRulesSave(); paint();
       });
       host.addEventListener('click', function (e) {
+        if (e.target.closest('[data-emb-add]')) {
+          state.nameRules.embroidery.push({ id: crypto.randomUUID(), name: '新しい刺繍', mode: 'free', limit: 20, phrases: '' });
+          nameRulesSave(); paint(); return;
+        }
         const el = e.target.closest('button[data-nr]');
         if (!el) return;
         if (/^k(add|del|up|down)$/.test(el.dataset.nr)) {

@@ -1,5 +1,6 @@
 // Luna Luce OMS 部品JS: 18-actions（元は luna_luce_oms_ui_v2.html の <script>。並び順どおりに読み込む）
     function switchTab(tabName) {
+      if (tabName === 'schema' || tabName === 'architecture') tabName = 'reference';
       if (piiHidden() && WORKER_TABS.indexOf(tabName) < 0) tabName = 'dashboard'; // 作業員が開けるタブ（js/52-work-log）
       state.activeTab = tabName;
       if (tabName === 'worklog') emit('oms:worklog');
@@ -8,7 +9,7 @@
       });
       emit('oms:tab', tabName);
       if (tabName === 'simulator') emit('oms:simulator');
-      if (tabName === 'schema') emit('oms:schema');
+      if (tabName === 'reference') emit('oms:schema');
       if (tabName === 'carrier') emit('oms:carrier');
     }
     function triggerManualSync() {

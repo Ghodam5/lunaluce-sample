@@ -330,6 +330,7 @@
         return html + '</li>';
       }).join('');
       const st = p.stock;
+      const embroidery = p.embroidery || state.nameRules.embroidery.find(item => item.id === p.embroideryId);
       builderSyncPhotos(p);
       const head = p.edit ? '<h2>商品の編集</h2><p class="lead">いまの商品の内容を写しました。直したところは、書き出すとサイト（Welcart）と楽天・Yahoo用の一括登録ファイルに入ります。</p>' :
         '<h2>単品商品の登録</h2>' + (t ? '<p class="lead">お手本: ' + escapeHtml(t.title) + '（ここから写しました）</p>' : '<p class="lead">白紙から作っています。</p>');
@@ -343,6 +344,12 @@
         '<div data-jump="code"><h3>商品コード</h3>' + builderCodeBlock(p) + '</div>' +
         '<div class="row">' + builderField('最低数量', 'minq', String(p.minq), { type: 'number' }) + '</div>' +
         '<p class="muted">' + (p.edit ? '商品番号 ' + escapeHtml(p.id) + '（変わりません）' : '商品番号は自動で ' + escapeHtml(p.id) + ' になります。') + '</p>' +
+        '<h3>刺繍の種類</h3><label class="fld"><span>この商品の刺繍</span><select data-f="embroideryId"><option value="">選ばない</option>' +
+        state.nameRules.embroidery.map(item => '<option value="' + escapeHtml(item.id) + '"' + (p.embroideryId === item.id ? ' selected' : '') + '>' + escapeHtml(item.name) + '</option>').join('') +
+        '</select></label><p class="muted">「名入れの決まり」で種類を登録できます。ここでの選択はOMSの下書きです。</p>' +
+        (embroidery ? '<p class="muted">選択中：' + escapeHtml(embroidery.name) + ' ／ ' +
+          (embroidery.mode === 'letter' ? '一文字' : embroidery.mode === 'free' ? '自由文・上限' + escapeHtml(embroidery.limit) + '文字' :
+            '定型文：' + escapeHtml(embroidery.phrases || '未登録')) + '</p>' : '') +
         '<h3>販売期間（いつから・いつまで出すか）</h3>' + builderSalePeriodBlock(p) +
         '<div data-jump="price"><h3>種類と価格（税込）</h3><ol class="skus">' + p.skus.map(function (s, i) {
           return '<li class="row">' + builderField(p.skus.length > 1 ? '種類' + (i + 1) + 'の名前' : '種類の名前（1つだけなら空でよい）', 'skus.' + i + '.t', s.t, { placeholder: '例: Sサイズ / 白' }) + builderField('価格（円）', 'skus.' + i + '.price', String(s.price || ''), { type: 'number' }) + (p.skus.length > 1 ? '<span class="tools"><button type="button" data-b="sku-remove" data-index="' + i + '">外す</button></span>' : '') + '</li>';
@@ -360,6 +367,10 @@
         '<h3>楽天・Yahooへ</h3><p class="muted">左の一覧の「楽天・Yahoo用に書き出す」で、この下書きの商品（新しい商品と編集した商品）を各店の一括登録ファイル（CSV）にします。</p>';
     }
     function builderHostingerProduct(p) {
+      if (p?.embroideryId) {
+        showToast('刺繍付き商品の反映には、Welcartの入力・料金の照合が必要です。下書きはOMSに保存されます。');
+        return;
+      }
       if (!p || !p.code || !p.title.trim() || !builderSyncPhotos(p).length ||
           p.skus.some(sku => !(Number(sku.price) > 0))) {
         showToast('商品コード・商品名・写真・SKUの価格を入力してください。');

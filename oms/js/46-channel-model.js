@@ -26,7 +26,7 @@
     const CH_ROUNDS = [1, 10, 100];
 
     function chEmpty() {
-      return { channels: CH_DEFAULT_CHANNELS.map(function (c) { return Object.assign({}, c); }), defaults: {}, items: {}, rules: [], history: [], pick: 'site' };
+      return { channels: CH_DEFAULT_CHANNELS.map(function (c) { return Object.assign({}, c); }), defaults: {}, categories: {}, items: {}, rules: [], history: [], pick: 'site' };
     }
     function chNorm(data) {
       const d = chEmpty();
@@ -36,6 +36,7 @@
         if (!d.channels.some(function (c) { return c.base; })) d.channels[0].base = true;
       }
       if (data.defaults && typeof data.defaults === 'object') d.defaults = data.defaults;
+      if (data.categories && typeof data.categories === 'object' && !Array.isArray(data.categories)) d.categories = data.categories;
       if (data.items && typeof data.items === 'object') d.items = data.items;
       if (Array.isArray(data.rules)) d.rules = data.rules.filter(function (r) { return r && r.id && r.ch && r.kind; });
       if (Array.isArray(data.history)) d.history = data.history.slice(-500);
@@ -59,11 +60,19 @@
       return product.onSite === true;
     }
     // 商品×販路の決め方（商品ごとの上書きがあればそれ、無ければ販路の標準）
-    function chRuleOf(d, productId, chId) {
+    function chRuleOf(d, productId, chId, category) {
       const it = d.items[productId];
       const own = it && it.ch && it.ch[chId];
-      const def = chDefaultRule(d, chId);
-      if (!own || !own.mode) return Object.assign({ own: false, list: own ? own.list !== false : true, yen: {} }, def);
+      const channel = chDefaultRule(d, chId);
+      const categoryRules = d.categories && d.categories[chId];
+      const categoryRule = category && categoryRules && Object.hasOwn(categoryRules, category) ? categoryRules[category] : null;
+      const hasCategory = categoryRule && ['base', 'up'].includes(categoryRule.mode);
+      const def = hasCategory ? {
+        mode: categoryRule.mode,
+        pct: Math.max(0, Math.min(200, Number(categoryRule.pct) || 0)),
+        round: CH_ROUNDS.includes(Number(categoryRule.round)) ? Number(categoryRule.round) : channel.round
+      } : channel;
+      if (!own || !own.mode) return Object.assign({ own: false, category: !!hasCategory, list: own ? own.list !== false : true, yen: {} }, def);
       return { own: true, mode: own.mode, pct: own.mode === 'up' ? Number(own.pct) || 0 : def.pct, round: CH_ROUNDS.indexOf(Number(own.round)) >= 0 ? Number(own.round) : def.round, yen: own.yen || {}, list: own.list !== false };
     }
     function chRoundUp(yen, unit) {
@@ -74,7 +83,7 @@
       const base = Number(sku ? sku.price : product.price) || 0;
       const ch = d.channels.filter(function (c) { return c.id === chId; })[0];
       if (!ch || ch.base) return base;
-      const r = chRuleOf(d, product.id, chId);
+      const r = chRuleOf(d, product.id, chId, product.category);
       if (r.mode === 'up') return chRoundUp(base * (1 + r.pct / 100), r.round);
       if (r.mode === 'fixed') {
         const key = sku ? sku.code : product.code;
@@ -91,7 +100,7 @@
       const out = [];
       const ch = d.channels.filter(function (c) { return c.id === chId; })[0];
       if (!ch || !ch.on) return out;
-      const r = chRuleOf(d, product.id, chId);
+      const r = chRuleOf(d, product.id, chId, product.category);
       if (!r.list) return out;
       d.rules.filter(function (x) { return x.ch === chId && x.on !== false; }).forEach(function (rule) {
         const v = rule.kind === 'ng-words' ? String(rule.value || '') : Number(rule.value);
@@ -142,10 +151,10 @@
       const head = ['商品コード', '種類コード', '種類', '基準の値段', '値段', '決め方', '出す'];
       const rows = [head];
       products.filter(function (p) { return chPicked(d, p); }).forEach(function (p) {
-        const r = chRuleOf(d, p.id, chId);
+        const r = chRuleOf(d, p.id, chId, p.category);
         const label = r.mode === 'up' ? '基準の' + r.pct + '%上げ（' + r.round + '円単位）' : r.mode === 'fixed' ? '固定' : '基準のまま';
         chSkus(p).forEach(function (s) {
-          rows.push([p.code, s.code, s.t || '', String(s.price), String(chPrice(d, p, s, chId)), label + (r.own ? '' : '（販路の標準）'), r.list ? '出す' : '出さない']);
+          rows.push([p.code, s.code, s.t || '', String(s.price), String(chPrice(d, p, s, chId)), label + (r.own ? '（商品別）' : r.category ? '（カテゴリー別）' : '（販路の標準）'), r.list ? '出す' : '出さない']);
         });
       });
       return rows;

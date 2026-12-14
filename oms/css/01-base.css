@@ -6,10 +6,13 @@
       --ivory-warm: #f3efe8;
       --white: #ffffff;
       --champagne: #b8965c;
+      --gold-text: #795a2d;
+      --green-text: #146456;
+      --red-text: #a33230;
       --champagne-light: #e8dec8;
       --champagne-soft: #f7f3ea;
       --taupe: #5e514d;
-      --taupe-light: #8a7b76;
+      --taupe-light: #6f615c;
       --urgent: #d9534f;
       --sage: #2a9d8f;
       --ink: #2b2624;
@@ -30,7 +33,7 @@
     [hidden] { display: none !important; }
     button, input, select, textarea { font: inherit; color: inherit; }
     button { cursor: pointer; }
-    button:disabled { cursor: not-allowed; opacity: 0.45; }
+    button:disabled { cursor: not-allowed; opacity: 0.72; }
     button:focus-visible, input:focus-visible, select:focus-visible {
       outline: 2px solid var(--champagne);
       outline-offset: 2px;

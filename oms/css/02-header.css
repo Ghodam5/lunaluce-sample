@@ -84,7 +84,7 @@
       padding: 2px 7px;
       border-radius: 6px;
       background: var(--champagne);
-      color: #fff;
+      color: var(--forest);
       font-family: "Noto Sans JP", sans-serif;
       font-size: 12px;
       font-weight: 700;
@@ -155,7 +155,7 @@
     }
     [data-part="header-tabs"] button[aria-selected="true"] {
       background: var(--champagne);
-      color: #fff;
+      color: var(--forest);
       box-shadow: 0 2px 8px rgba(184, 150, 92, 0.35);
     }
     @media (min-width: 834px) {
@@ -164,11 +164,12 @@
 
 
     /* 新OMS（v2）の見分け（js/07-header の OMS_EDITION で文言・色を変える） */
+    [data-part="header-brand"] .badge.edition { color: #fff; }
     [data-part="header-brand"] .badge.edition small {
       margin-left: 5px;
       font-size: 10px;
       font-weight: 500;
-      opacity: 0.9;
+      opacity: 1;
     }
     [data-part="header"] .edition-line {
       position: absolute;
