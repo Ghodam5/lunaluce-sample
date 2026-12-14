@@ -388,16 +388,31 @@ async function printPresets(req, res, me, named, shared) {
 }
 
 const printQueueLifetime = 60 * 60 * 1000;
+const printAssignmentsFile = path.join(DATA, 'print-assignments.json');
+const printOrderNumber = /^\d{1,20}$/;
+
+function printWorkers() {
+  return (readJson(AUTH_FILE, {}).users || []).filter(user => user.role === 'worker' && user.active !== false);
+}
+
+function readPrintAssignments() {
+  try { return JSON.parse(fs.readFileSync(printAssignmentsFile, 'utf8')); }
+  catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error;
+  }
+}
+
 function printQueueFile(user) {
   return path.join(DATA, 'print-queue', createHash('sha256').update(user).digest('hex') + '.json');
 }
 
-function cleanPrintQueue(orders) {
+function cleanPrintOrders(orders) {
   if (!Array.isArray(orders) || orders.length < 1 || orders.length > 20) throw Error('注文を1〜20件選んでください。');
   const seen = new Set();
   let lineCount = 0;
   return orders.map(order => {
-    if (typeof order?.number !== 'string' || !/^\d{1,20}$/.test(order.number) || seen.has(order.number) ||
+    if (typeof order?.number !== 'string' || !printOrderNumber.test(order.number) || seen.has(order.number) ||
         !Array.isArray(order.lines) || !order.lines.length) throw Error('共有する注文番号と明細を確認してください。');
     seen.add(order.number);
     return { id: order.number, number: order.number, printOnly: true, lines: order.lines.map(line => {
@@ -413,6 +428,59 @@ function cleanPrintQueue(orders) {
   });
 }
 
+async function printAssignments(req, res, me, selected) {
+  const admin = me.role === 'admin';
+  if (req.method === 'GET' && me.role === 'worker') {
+    const worker = printWorkers().find(user => user.name === me.user);
+    const orders = worker ? Object.values(readPrintAssignments())
+      .filter(record => record.worker === me.user && record.createdAt === (worker.createdAt || ''))
+      .map(record => record.order).sort((a, b) => a.number === b.number ? 0 : BigInt(a.number) < BigInt(b.number) ? 1 : -1) : [];
+    return send(res, 200, { ok: true, orders });
+  }
+  if (!admin || !['GET','POST'].includes(req.method)) return send(res, 403, { ok: false, error: '管理者だけが担当を指定できます。' });
+  if (req.method === 'GET') {
+    const numbers = selected?.split(',') || [];
+    if (numbers.length > 20 || numbers.some(number => !printOrderNumber.test(number))) {
+      return send(res, 400, { ok: false, error: '担当を確認する注文番号が不正です。' });
+    }
+    const workers = printWorkers().map(({ name, display }) => ({ name, display: display || name }));
+    const saved = readPrintAssignments();
+    const assignments = numbers.map(number => ({ number, worker: saved[number]?.worker || null, revision: saved[number]?.revision || null }));
+    return send(res, 200, { ok: true, workers, assignments });
+  }
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '') || !req.headers.origin || !sameOrigin(req)) {
+    return send(res, 415, { ok: false, error: 'OMSの画面から送ってください。' });
+  }
+  const data = await body(req);
+  const { action, expected, worker } = data || {};
+  if (!['assign', 'release'].includes(action) || !Array.isArray(expected) || expected.length < 1 || expected.length > 20 ||
+      expected.some(item => typeof item?.number !== 'string' || !printOrderNumber.test(item.number)) ||
+      new Set(expected.map(item => item.number)).size !== expected.length) {
+    return send(res, 400, { ok: false, error: '担当を変更する注文を確認してください。' });
+  }
+  const assignee = action === 'assign' ? printWorkers().find(user => user.name === worker) : null;
+  if (action === 'assign' && !assignee) return send(res, 400, { ok: false, error: '利用できる作業員を選んでください。' });
+  const orders = new Map((assignee ? cleanPrintOrders(data.orders) : []).map(order => [order.number, order]));
+  if (assignee && (orders.size !== expected.length || expected.some(item => !orders.has(item.number)))) {
+    return send(res, 400, { ok: false, error: '選択した注文と印刷内容が一致しません。' });
+  }
+  const assignments = readPrintAssignments();
+  const changes = expected.filter(({ number }) => {
+    const existing = assignments[number];
+    return assignee ? existing?.worker !== assignee.name || existing.createdAt !== (assignee.createdAt || '') ||
+      JSON.stringify(existing.order) !== JSON.stringify(orders.get(number)) : !!existing?.worker;
+  });
+  if (changes.some(({ number, revision }) => (assignments[number]?.revision || null) !== revision)) {
+    return send(res, 409, { ok: false, error: '別の画面で担当が変更されました。管理欄を開き直してください。' });
+  }
+  for (const { number } of changes) {
+    assignments[number] = assignee ? { worker: assignee.name, createdAt: assignee.createdAt || '',
+      order: orders.get(number), revision: randomUUID() } : { worker: null, revision: randomUUID() };
+  }
+  if (changes.length) writeJson(printAssignmentsFile, assignments);
+  return send(res, 200, { ok: true, count: expected.length });
+}
+
 async function printQueue(req, res, me) {
   if (req.method === 'GET' && me.role === 'worker') {
     const file = printQueueFile(me.user);
@@ -422,7 +490,8 @@ async function printQueue(req, res, me) {
       if (queued) fs.rmSync(file, { force: true });
       return send(res, 200, { ok: true, orders: [] });
     }
-    return send(res, 200, { ok: true, orders: queued.orders });
+    const assignments = readPrintAssignments();
+    return send(res, 200, { ok: true, orders: queued.orders.filter(order => !Object.hasOwn(assignments, order.number)) });
   }
   if (req.method !== 'POST' || me.role !== 'admin') return send(res, 403, { ok: false, error: 'この操作は許可されていません。' });
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '') || !req.headers.origin || !sameOrigin(req)) {
@@ -435,7 +504,7 @@ async function printQueue(req, res, me) {
   if (!account || account.role !== 'worker' || account.active === false) {
     return send(res, 400, { ok: false, error: '利用できる作業員のログイン名を入力してください。' });
   }
-  const orders = cleanPrintQueue(data.orders);
+  const orders = cleanPrintOrders(data.orders);
   writeJson(printQueueFile(worker), { expiresAt: Date.now() + printQueueLifetime, workerCreatedAt: account.createdAt || '', orders });
   return send(res, 200, { ok: true, count: orders.length });
 }
@@ -447,6 +516,7 @@ async function handle(req, res) {
   const me = who(req);
   if (!me) return send(res, 401, { ok: false, error: 'ログインしていません', login: true });
   if (p === '/print-queue') return printQueue(req, res, me);
+  if (p === '/print-assignments') return printAssignments(req, res, me, url.searchParams.get('orders'));
   if (p === '/print-presets') {
     const shared = url.searchParams.get('scope') === 'team';
     return printPresets(req, res, me, shared || url.searchParams.get('format') === 'named', shared);

@@ -122,6 +122,54 @@ test('管理者から指定した作業員へ印刷に必要な情報だけを�
   } finally { s.p.kill(); }
 });
 
+test('Welcartの印刷担当は注文ごとに保持し、再割当と解除で元の作業員には出さない', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-print-assigned-'));
+  let s = await start(dir);
+  const order = (number, text) => ({number, address:'住所を渡さない', lines:[
+    {quantity:2,phone:'電話を渡さない',parts:[{kind:'name',text}]}
+  ]});
+  const route = '/print-assignments';
+  const a1 = order('00001009','試験 A');
+  const a2 = order('00001004','試験 B');
+  const selected = orders => route + '?orders=' + orders.map(item => item.number).join(',');
+  try {
+    const owner = as(s.url,'boss','admin');
+    let worker = as(s.url,'tanaka','worker');
+    const other = as(s.url,'sato','worker');
+    const expected = async orders => (await owner.get(selected(orders))).body.assignments;
+    const assign = async (worker,orders) => owner.post(route,{action:'assign',worker,orders,expected:await expected(orders)});
+    a.equal((await fetch(s.url+'/work-api'+route)).status,401);
+    a.equal((await worker.post(route,{action:'assign',worker:'tanaka'})).status,403);
+    a.deepEqual((await worker.get(route)).body.orders,[]);
+    a.equal((await owner.post('/print-queue',{worker:'tanaka',orders:[a1]})).status,200);
+    const first = {action:'assign',worker:'tanaka',orders:[a1],expected:await expected([a1])};
+    a.equal((await owner.post(route,first)).status,200);
+    a.equal((await owner.post(route,first)).status,200,'同じ割当の再送で重複しない');
+    a.equal((await assign('tanaka',[a2])).status,200);
+    a.deepEqual((await worker.get(route)).body.orders.map(item=>item.number),[a1.number,a2.number]);
+    a.equal((await worker.get(route)).body.orders[0].lines[0].parts[0].text,'試験 A');
+    a.doesNotMatch(JSON.stringify((await worker.get(route)).body), /住所|電話|address|phone/);
+    a.deepEqual((await other.get(route)).body.orders,[]);
+    a.deepEqual((await worker.get('/print-queue')).body.orders,[]);
+    a.equal((await assign('sato',[a1])).status,200);
+    a.equal((await owner.post(route,first)).status,409,'古い管理画面からの再割当を止める');
+    a.deepEqual((await worker.get(route)).body.orders.map(item=>item.number),[a2.number]);
+    a.deepEqual((await other.get(route)).body.orders.map(item=>item.number),[a1.number]);
+    a.equal((await owner.post(route,{action:'release',expected:await expected([a1])})).status,200);
+    a.deepEqual((await other.get(route)).body.orders,[]);
+    a.deepEqual((await worker.get('/print-queue')).body.orders,[],'解除後も以前の1時間共有は復活しない');
+    s.p.kill();
+    s = await start(dir);
+    worker = as(s.url,'tanaka','worker');
+    a.deepEqual((await worker.get(route)).body.orders.map(item=>item.number),[a2.number],'サービス再起動後も割当を保持');
+    const file = path.join(dir,'auth.json');
+    const auth = JSON.parse(fs.readFileSync(file,'utf8'));
+    auth.users.find(user=>user.name==='tanaka').createdAt='2026-12-15T00:00:00Z';
+    fs.writeFileSync(file,JSON.stringify(auth));
+    a.deepEqual((await worker.get(route)).body.orders,[],'同じ名前で再作成したアカウントへは引き継がない');
+  } finally { s.p.kill(); }
+});
+
 test('5年より古い月の作業ログを消す', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-work-prune-'));
   const log = path.join(dir, 'work', 'log');
