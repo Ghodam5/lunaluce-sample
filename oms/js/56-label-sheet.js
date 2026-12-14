@@ -206,6 +206,7 @@ function printSheetPreview(layout) {
 }
 
 const PRINT_SHEET_PRESET_KEY = 'luna-oms-print-sheet-v1:';
+const PRINT_SHEET_PRESET_ID = /^(?:previous|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
 
 function validatePrintSheetPreset(kind, settings) {
   if (!Object.hasOwn(PRINT_SHEET_TYPES, kind) || !settings?.values ||
@@ -240,19 +241,24 @@ async function requestPrintPresets(update) {
     request.headers = { 'Content-Type': 'application/json' };
     request.body = JSON.stringify(update);
   }
-  const response = await fetch('/work-api/print-presets', request);
+  const response = await fetch('/work-api/print-presets?format=named', request);
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.ok || !payload.presets) {
     throw new Error(payload?.error || 'OMSの印刷設定を読み書きできません。');
   }
   const presets = {};
   for (const kind of Object.keys(PRINT_SHEET_TYPES)) {
-    const record = payload.presets[kind];
-    if (!record) continue;
-    if (typeof record.revision !== 'string' || !/^[a-f0-9-]{36}$/.test(record.revision)) {
+    const records = payload.presets[kind];
+    if (!Array.isArray(records)) {
       throw new Error('OMSに保存した印刷設定を読めません。');
     }
-    presets[kind] = { revision: record.revision, settings: validatePrintSheetPreset(kind, record.settings) };
+    presets[kind] = records.map(record => {
+      if (!PRINT_SHEET_PRESET_ID.test(record?.id) || typeof record?.name !== 'string' ||
+          !record.name.trim() || typeof record.revision !== 'string' || !/^[a-f0-9-]{36}$/.test(record.revision)) {
+        throw new Error('OMSに保存した印刷設定を読めません。');
+      }
+      return { id: record.id, name: record.name, revision: record.revision, settings: validatePrintSheetPreset(kind, record.settings) };
+    });
   }
   return presets;
 }
@@ -268,8 +274,9 @@ function openLabelSheet(orders, initialKind = 'seal') {
     '<label>' + name + '<input type="number" name="' + key + '" min="' + min +
     '" step="' + (key === 'cols' || key === 'rows' ? 1 : 0.1) + '" required></label>').join('');
   dialog.innerHTML = '<h2>シール・サンクスカードの面付け印刷</h2><p>選択中の注文 ' + orders.length + '件</p>' +
-    '<form class="sheet-form"><label>印刷するもの<select name="kind">' +
+    '<form class="sheet-form"><div class="sheet-presets"><label>印刷するもの<select name="kind">' +
     options(Object.keys(PRINT_SHEET_TYPES), kind => PRINT_SHEET_TYPES[kind].label) + '</select></label>' +
+    '<label>使う用紙設定<select name="preset"></select></label></div>' +
     '<label>用紙サイズ<select name="paper">' + options(Object.keys(PRINT_SHEET_PAPERS),
       paper => paper + '（' + PRINT_SHEET_PAPERS[paper].join(' × ') + 'mm）') + '</select></label>' +
     '<label>書体<select name="family" required></select></label>' +
@@ -280,11 +287,13 @@ function openLabelSheet(orders, initialKind = 'seal') {
     '<label data-sheet-heading hidden>カード共通の見出し<input name="heading" value="THANK YOU" maxlength="100"></label>' +
     '<details><summary>1面の寸法と余白</summary><div class="sheet-dimensions">' + inputs(PRINT_SHEET_FIELDS.slice(3)) + '</div></details>' +
     '<p>確認文や選択条件は印刷しません。選んだ内容が空の明細は省きます。<br><span data-sheet-count aria-live="polite"></span></p>' +
-    '<p>シールとカードの設定は、このOMSアカウントに保存されます。</p>' +
+    '<details class="sheet-save-panel"><summary>用紙設定を保存・管理</summary>' +
+    '<div class="sheet-new-preset"><label>新しい設定名<input name="presetName" maxlength="60" placeholder="例　A4 マットシール"></label>' +
+    '<button type="button" data-sheet-add>名前を付けて追加</button></div>' +
+    '<div class="sheet-buttons"><button type="button" data-sheet-save>選択中の設定を上書き</button>' +
+    '<button type="button" data-sheet-load>OMSから設定を読み直す</button>' +
+    '<button type="button" data-sheet-migrate hidden>このブラウザの設定を引き継ぐ</button></div></details>' +
     '<div class="sheet-buttons"><button type="submit">プレビューを開く</button>' +
-    '<button type="button" data-sheet-save>この設定をOMSに保存</button>' +
-    '<button type="button" data-sheet-load disabled>保存した設定を呼び出す</button>' +
-    '<button type="button" data-sheet-migrate hidden>このブラウザの設定を引き継ぐ</button>' +
     '<button type="button" data-sheet-close>閉じる</button></div>' +
     '<p role="status"></p></form>';
   const form = dialog.querySelector('form');
@@ -294,11 +303,16 @@ function openLabelSheet(orders, initialKind = 'seal') {
 
   const loadButton = form.querySelector('[data-sheet-load]');
   const saveButton = form.querySelector('[data-sheet-save]');
+  const addButton = form.querySelector('[data-sheet-add]');
   const migrateButton = form.querySelector('[data-sheet-migrate]');
   const editable = form.querySelectorAll('input, select');
   let presets = {};
   let serverReady = false;
   let busy = false;
+  let pendingAddition;
+
+  const presetsForKind = () => presets[controls.kind.value] || [];
+  const selectedPreset = () => presetsForKind().find(record => record.id === controls.preset.value);
 
   function readSettings() {
     const data = new FormData(form);
@@ -324,11 +338,11 @@ function openLabelSheet(orders, initialKind = 'seal') {
 
   function updateActions() {
     const kind = controls.kind.value;
-    const saved = presets[kind];
     loadButton.disabled = busy;
-    saveButton.disabled = busy || !serverReady;
-    saveButton.textContent = saved ? 'この設定で上書き保存' : 'この設定をOMSに保存';
-    migrateButton.hidden = !serverReady || !!saved || !readBrowserPrintPreset(kind);
+    saveButton.disabled = busy || !serverReady || !selectedPreset();
+    addButton.disabled = busy || !serverReady;
+    controls.preset.disabled = busy || !presetsForKind().length;
+    migrateButton.hidden = !serverReady || !!presetsForKind().length || !readBrowserPrintPreset(kind);
     migrateButton.disabled = busy;
   }
 
@@ -340,10 +354,20 @@ function openLabelSheet(orders, initialKind = 'seal') {
     updateActions();
   }
 
-  function applyKind() {
+  function showPresets(id) {
+    const list = presetsForKind();
+    controls.preset.replaceChildren(...list.map(record => new Option(
+      record.name + '  ｜  ' + record.settings.paper + '・' + record.settings.values.cols + '列×' +
+        record.settings.values.rows + '行', record.id)));
+    if (!list.length) controls.preset.add(new Option('保存された用紙設定なし', ''));
+    controls.preset.value = list.some(record => record.id === id) ? id : list[0]?.id || '';
+    applyPreset();
+  }
+
+  function applyPreset() {
     const kind = controls.kind.value;
-    const saved = presets[kind]?.settings;
-    const settings = saved || {
+    const saved = selectedPreset();
+    const settings = saved?.settings || {
       paper: 'A4', family: 'serif', field: 'combined', copies: 'quantity',
       heading: kind === 'card' ? 'THANK YOU' : '', values: PRINT_SHEET_TYPES[kind]
     };
@@ -362,33 +386,50 @@ function openLabelSheet(orders, initialKind = 'seal') {
     dialog.querySelector('[data-sheet-heading]').hidden = kind !== 'card';
     updateActions();
     updateCount();
-    status.textContent = saved ? PRINT_SHEET_TYPES[kind].label + 'の設定をOMSから読み込みました。' : '';
+    status.textContent = saved ? '「' + saved.name + '」を読み込みました。' : '';
   }
 
   async function refreshPresets(showEmpty) {
+    const id = controls.preset.value;
     setBusy(true);
     status.textContent = 'OMSの印刷設定を読み込んでいます。';
     try {
       presets = await requestPrintPresets();
       serverReady = true;
-      applyKind();
-      if (showEmpty && !presets[controls.kind.value]) status.textContent = 'この種類の設定はOMSにまだ保存されていません。';
+      showPresets(id);
+      if (showEmpty && !presetsForKind().length) status.textContent = 'この種類の設定はOMSにまだ保存されていません。';
     } catch (error) {
       serverReady = false;
       status.textContent = error.message;
     } finally { setBusy(false); }
   }
 
-  async function storePreset(settings, migrate) {
+  async function storePreset(settings, mode) {
     const kind = controls.kind.value;
     try {
-      const revision = migrate ? null : presets[kind]?.revision || null;
       const cleaned = validatePrintSheetPreset(kind, settings);
+      const migrate = mode === 'migrate';
+      const saved = selectedPreset();
+      const name = migrate ? cleaned.paper + '・' + cleaned.values.cols + '列×' + cleaned.values.rows + '行（引き継ぎ）' :
+        mode === 'update' ? saved.name : controls.presetName.value.trim();
+      if (!name) {
+        status.textContent = '新しい設定名を入力してください。';
+        controls.presetName.focus();
+        return;
+      }
+      const key = kind + ':' + name;
+      if (mode !== 'update' && pendingAddition?.key !== key) pendingAddition = { key, id: crypto.randomUUID() };
+      const id = mode === 'update' ? saved.id : pendingAddition.id;
       setBusy(true);
       status.textContent = '印刷設定をOMSに保存しています。';
-      presets = await requestPrintPresets({ kind, revision, settings: cleaned });
-      applyKind();
-      status.textContent = PRINT_SHEET_TYPES[kind].label + (migrate ? 'の設定をブラウザからOMSに引き継ぎました。' : 'の印刷設定をOMSに保存しました。');
+      presets = await requestPrintPresets({ kind, id, name, revision: mode === 'update' ? saved.revision : null,
+        requireEmpty: migrate, settings: cleaned });
+      if (mode !== 'update') {
+        pendingAddition = null;
+        controls.presetName.value = '';
+      }
+      showPresets(id);
+      status.textContent = '「' + name + '」を' + (migrate ? 'ブラウザからOMSに引き継ぎました。' : 'OMSに保存しました。');
     } catch (error) {
       status.textContent = error.message;
     } finally { setBusy(false); }
@@ -397,23 +438,34 @@ function openLabelSheet(orders, initialKind = 'seal') {
   form.addEventListener('input', () => { status.textContent = ''; });
   controls.field.addEventListener('change', updateCount);
   controls.copies.addEventListener('change', updateCount);
-  controls.kind.addEventListener('change', applyKind);
+  controls.kind.addEventListener('change', () => {
+    controls.presetName.value = '';
+    showPresets();
+  });
+  controls.preset.addEventListener('change', applyPreset);
+  controls.presetName.addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    addButton.click();
+  });
   loadButton.addEventListener('click', () => refreshPresets(true));
   migrateButton.addEventListener('click', () => {
     const previous = readBrowserPrintPreset(controls.kind.value);
-    if (previous) storePreset(previous, true);
+    if (previous) storePreset(previous, 'migrate');
   });
-  saveButton.addEventListener('click', () => {
+  function saveFromForm(mode) {
     if (!form.checkValidity()) {
       const details = form.querySelector(':invalid')?.closest('details');
       if (details) details.open = true;
       form.reportValidity();
       return;
     }
-    storePreset(readSettings(), false);
-  });
+    storePreset(readSettings(), mode);
+  }
+  saveButton.addEventListener('click', () => saveFromForm('update'));
+  addButton.addEventListener('click', () => saveFromForm('add'));
   controls.kind.value = initialKind;
-  applyKind();
+  showPresets();
 
   dialog.querySelector('[data-sheet-close]').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
