@@ -74,11 +74,17 @@ function renderWelcartOrder(order) {
   const delivery = requested ? '<div class="field"><span>到着希望日時</span><strong>' +
     escapeHtml(requested) + '</strong></div>' : '';
   const lines = order.lines.map(function (line) {
+    const revision = '注文欄の受付版';
+    const hasOrderFields = Object.hasOwn(line.options || {}, revision);
+    const hasChoices = hasOrderFields && Object.entries(line.options).some(([label, value]) =>
+      label !== revision && typeof value === 'string' && value.trim() && value !== '#NONE#');
+    const personalization = line.production ? line.production.parts.map(part => part.text).join('\n') :
+      line.personalization || (hasChoices ? '指定あり（名入れ詳細で確認）' : '');
     return '<div class="field"><span>商品・SKU・数量</span><strong>' +
       escapeHtml(line.name) + '<br>' + escapeHtml(line.sku) + ' × ' +
       escapeHtml(line.production?.quantity ?? line.quantity) + '点</strong></div>' +
-      '<div class="field"><span>名入れ</span><strong style="white-space:pre-wrap">' +
-      escapeHtml((line.production ? line.production.parts.map(part => part.text).join('\n') : line.personalization) || '—') +
+      '<div class="field"><span>' + (hasOrderFields ? '名入れ・商品指定' : '名入れ') + '</span><strong style="white-space:pre-wrap">' +
+      escapeHtml(personalization || '—') +
       (line.production ? '<br><small>OMS修正済み</small>' : '') + '</strong></div>';
   }).join('');
   return '<article class="card" data-welcart-order="' + escapeHtml(order.number) + '">' +
