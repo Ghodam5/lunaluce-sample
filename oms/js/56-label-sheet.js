@@ -334,6 +334,12 @@ function openLabelSheet(orders, initialKind = 'seal') {
   controls.kind.addEventListener('change', applyKind);
   loadButton.addEventListener('click', applyKind);
   saveButton.addEventListener('click', () => {
+    if (!form.checkValidity()) {
+      const details = form.querySelector(':invalid')?.closest('details');
+      if (details) details.open = true;
+      form.reportValidity();
+      return;
+    }
     try {
       const kind = controls.kind.value;
       savePrintSheetPreset(kind, readSettings());
