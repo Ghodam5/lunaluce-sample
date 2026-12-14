@@ -88,7 +88,7 @@ test('OMS save goes through a same-origin session and migration uses an empty re
         {id:'previous', name:'A5 台紙', revision:'8d73588a-77b4-4876-92be-61b7854e750d', settings:storedSettings},
         {id:'249a052e-0b82-47df-9cd8-fdb89d79ca3e', name:'A4 台紙', revision:'0a012bc2-864f-4ae6-966d-07d19ac09d34', settings:{...storedSettings, paper:'A4'}}
       ]
-    }})};
+    }, management: {seal:{preferred:null,archived:[]}, card:{preferred:'previous',archived:[]}} })};
   } });
   const settings = printPresets.validatePrintSheetPreset('card', {...storedSettings, orderNumbers:['fixture']});
   const result = await printPresets.requestPrintPresets({kind:'card', revision:null, settings});
@@ -99,6 +99,8 @@ test('OMS save goes through a same-origin session and migration uses an empty re
   assert.ok(!calls[0].request.body.includes('fixture'));
   assert.equal(result.card[0].settings.paper,'A5');
   assert.equal(result.card[1].settings.paper,'A4');
+  assert.equal(result.management.card.preferred,'previous');
+  assert.equal(result.management.card.archived.length,0);
   await printPresets.requestPrintPresets();
   assert.equal(calls[1].request.method,undefined);
 });

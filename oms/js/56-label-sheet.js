@@ -246,19 +246,26 @@ async function requestPrintPresets(update) {
   if (!response.ok || !payload?.ok || !payload.presets) {
     throw new Error(payload?.error || 'OMSの印刷設定を読み書きできません。');
   }
-  const presets = {};
+  const presets = { management: payload.management ? {} : null };
   for (const kind of Object.keys(PRINT_SHEET_TYPES)) {
-    const records = payload.presets[kind];
-    if (!Array.isArray(records)) {
-      throw new Error('OMSに保存した印刷設定を読めません。');
-    }
-    presets[kind] = records.map(record => {
-      if (!PRINT_SHEET_PRESET_ID.test(record?.id) || typeof record?.name !== 'string' ||
-          !record.name.trim() || typeof record.revision !== 'string' || !/^[a-f0-9-]{36}$/.test(record.revision)) {
+    const parseRecords = records => {
+      if (!Array.isArray(records)) {
         throw new Error('OMSに保存した印刷設定を読めません。');
       }
-      return { id: record.id, name: record.name, revision: record.revision, settings: validatePrintSheetPreset(kind, record.settings) };
-    });
+      return records.map(record => {
+        if (!PRINT_SHEET_PRESET_ID.test(record?.id) || typeof record?.name !== 'string' ||
+            !record.name.trim() || typeof record.revision !== 'string' || !/^[a-f0-9-]{36}$/.test(record.revision)) {
+          throw new Error('OMSに保存した印刷設定を読めません。');
+        }
+        return { id: record.id, name: record.name, revision: record.revision, settings: validatePrintSheetPreset(kind, record.settings) };
+      });
+    };
+    presets[kind] = parseRecords(payload.presets[kind]);
+    if (presets.management) {
+      const management = payload.management[kind];
+      const preferred = presets[kind].some(record => record.id === management?.preferred) ? management.preferred : null;
+      presets.management[kind] = { preferred, archived: parseRecords(management?.archived) };
+    }
   }
   return presets;
 }
@@ -292,7 +299,19 @@ function openLabelSheet(orders, initialKind = 'seal') {
     '<button type="button" data-sheet-add>名前を付けて追加</button></div>' +
     '<div class="sheet-buttons"><button type="button" data-sheet-save>選択中の設定を上書き</button>' +
     '<button type="button" data-sheet-load>OMSから設定を読み直す</button>' +
-    '<button type="button" data-sheet-migrate hidden>このブラウザの設定を引き継ぐ</button></div></details>' +
+    '<button type="button" data-sheet-migrate hidden>このブラウザの設定を引き継ぐ</button></div>' +
+    '<section class="sheet-manage-preset" data-sheet-manage hidden aria-label="選択中の用紙設定">' +
+    '<div class="sheet-new-preset"><label>選択中の設定名<input name="renamePreset" maxlength="60"></label>' +
+    '<button type="button" data-sheet-rename>名前を変更</button></div>' +
+    '<div class="sheet-buttons"><button type="button" data-sheet-prefer>最初に表示する</button>' +
+    '<button type="button" data-sheet-delete>一覧から削除</button></div>' +
+    '<div class="sheet-delete-confirm" data-sheet-delete-confirm hidden>' +
+    '<p data-sheet-delete-note></p><div class="sheet-buttons">' +
+    '<button type="button" data-sheet-delete-yes>削除する</button><button type="button" data-sheet-delete-no>戻る</button>' +
+    '</div></div></section>' +
+    '<div class="sheet-new-preset sheet-manage-preset" data-sheet-recovery hidden>' +
+    '<label>削除した設定<select name="archivedPreset"></select></label><button type="button" data-sheet-restore>一覧に戻す</button></div>' +
+    '</details>' +
     '<div class="sheet-buttons"><button type="submit">プレビューを開く</button>' +
     '<button type="button" data-sheet-close>閉じる</button></div>' +
     '<p role="status"></p></form>';
@@ -305,6 +324,15 @@ function openLabelSheet(orders, initialKind = 'seal') {
   const saveButton = form.querySelector('[data-sheet-save]');
   const addButton = form.querySelector('[data-sheet-add]');
   const migrateButton = form.querySelector('[data-sheet-migrate]');
+  const manage = form.querySelector('[data-sheet-manage]');
+  const recovery = form.querySelector('[data-sheet-recovery]');
+  const renameButton = form.querySelector('[data-sheet-rename]');
+  const preferButton = form.querySelector('[data-sheet-prefer]');
+  const deleteButton = form.querySelector('[data-sheet-delete]');
+  const deleteConfirm = form.querySelector('[data-sheet-delete-confirm]');
+  const deleteYes = form.querySelector('[data-sheet-delete-yes]');
+  const deleteNo = form.querySelector('[data-sheet-delete-no]');
+  const restoreButton = form.querySelector('[data-sheet-restore]');
   const editable = form.querySelectorAll('input, select');
   let presets = {};
   let serverReady = false;
@@ -313,6 +341,7 @@ function openLabelSheet(orders, initialKind = 'seal') {
 
   const presetsForKind = () => presets[controls.kind.value] || [];
   const selectedPreset = () => presetsForKind().find(record => record.id === controls.preset.value);
+  const management = () => presets.management?.[controls.kind.value];
 
   function readSettings() {
     const data = new FormData(form);
@@ -338,12 +367,21 @@ function openLabelSheet(orders, initialKind = 'seal') {
 
   function updateActions() {
     const kind = controls.kind.value;
+    const saved = selectedPreset();
+    const data = management();
     loadButton.disabled = busy;
     saveButton.disabled = busy || !serverReady || !selectedPreset();
     addButton.disabled = busy || !serverReady;
     controls.preset.disabled = busy || !presetsForKind().length;
-    migrateButton.hidden = !serverReady || !!presetsForKind().length || !readBrowserPrintPreset(kind);
+    migrateButton.hidden = !serverReady || !!presetsForKind().length || !!data?.archived.length || !readBrowserPrintPreset(kind);
     migrateButton.disabled = busy;
+    manage.hidden = !data || !saved;
+    recovery.hidden = !data?.archived.length;
+    const isPreferred = !!saved && data?.preferred === saved.id;
+    renameButton.disabled = deleteButton.disabled = deleteYes.disabled = busy || !serverReady || !saved;
+    restoreButton.disabled = busy || !serverReady;
+    preferButton.disabled = busy || !serverReady || !saved || isPreferred;
+    preferButton.textContent = isPreferred ? '最初に表示する設定です' : '最初に表示する';
   }
 
   function setBusy(value) {
@@ -355,10 +393,15 @@ function openLabelSheet(orders, initialKind = 'seal') {
   }
 
   function showPresets(id) {
-    const list = presetsForKind();
+    const preferred = management()?.preferred;
+    const first = presetsForKind().find(record => record.id === preferred);
+    const list = first ? [first, ...presetsForKind().filter(record => record !== first)] : presetsForKind();
     controls.preset.replaceChildren(...list.map(record => new Option(
-      record.name + '  ｜  ' + record.settings.paper + '・' + record.settings.values.cols + '列×' +
+      record.name + (record.id === preferred ? '（最初に表示）' : '') + '  ｜  ' +
+        record.settings.paper + '・' + record.settings.values.cols + '列×' +
         record.settings.values.rows + '行', record.id)));
+    controls.archivedPreset.replaceChildren(...(management()?.archived || []).map(record =>
+      new Option(record.name, record.id)));
     if (!list.length) controls.preset.add(new Option('保存された用紙設定なし', ''));
     controls.preset.value = list.some(record => record.id === id) ? id : list[0]?.id || '';
     applyPreset();
@@ -367,6 +410,8 @@ function openLabelSheet(orders, initialKind = 'seal') {
   function applyPreset() {
     const kind = controls.kind.value;
     const saved = selectedPreset();
+    deleteConfirm.hidden = true;
+    controls.renamePreset.value = saved?.name || '';
     const settings = saved?.settings || {
       paper: 'A4', family: 'serif', field: 'combined', copies: 'quantity',
       heading: kind === 'card' ? 'THANK YOU' : '', values: PRINT_SHEET_TYPES[kind]
@@ -435,6 +480,22 @@ function openLabelSheet(orders, initialKind = 'seal') {
     } finally { setBusy(false); }
   }
 
+  async function managePreset(action, record, extra, message) {
+    if (!record || !serverReady || busy) return;
+    const kind = controls.kind.value;
+    setBusy(true);
+    status.textContent = '用紙設定を更新しています。';
+    try {
+      presets = await requestPrintPresets({ kind, action, id: record.id, revision: record.revision, ...extra });
+      showPresets(action === 'archive' ? undefined : record.id);
+      status.textContent = message;
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   form.addEventListener('input', () => { status.textContent = ''; });
   controls.field.addEventListener('change', updateCount);
   controls.copies.addEventListener('change', updateCount);
@@ -443,6 +504,45 @@ function openLabelSheet(orders, initialKind = 'seal') {
     showPresets();
   });
   controls.preset.addEventListener('change', applyPreset);
+  renameButton.addEventListener('click', () => {
+    const name = controls.renamePreset.value.trim();
+    if (!name) {
+      status.textContent = '変更後の設定名を入力してください。';
+      controls.renamePreset.focus();
+      return;
+    }
+    managePreset('rename', selectedPreset(), { name }, '設定名を「' + name + '」に変更しました。');
+  });
+  controls.renamePreset.addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    renameButton.click();
+  });
+  preferButton.addEventListener('click', () => {
+    const saved = selectedPreset();
+    if (saved) managePreset('prefer', saved, { expectedPreferred: management().preferred },
+      '「' + saved.name + '」を最初に表示する設定にしました。');
+  });
+  deleteButton.addEventListener('click', () => {
+    const saved = selectedPreset();
+    if (!saved) return;
+    form.querySelector('[data-sheet-delete-note]').textContent =
+      '「' + saved.name + '」を用紙設定の一覧から削除します。削除した設定は一覧に戻せます。';
+    deleteConfirm.hidden = false;
+    deleteNo.focus();
+  });
+  deleteNo.addEventListener('click', () => {
+    deleteConfirm.hidden = true;
+    deleteButton.focus();
+  });
+  deleteYes.addEventListener('click', () => {
+    const saved = selectedPreset();
+    if (saved) managePreset('archive', saved, {}, '「' + saved.name + '」を一覧から削除しました。');
+  });
+  restoreButton.addEventListener('click', () => {
+    const saved = management()?.archived.find(record => record.id === controls.archivedPreset.value);
+    if (saved) managePreset('restore', saved, {}, '「' + saved.name + '」を一覧に戻しました。');
+  });
   controls.presetName.addEventListener('keydown', event => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
