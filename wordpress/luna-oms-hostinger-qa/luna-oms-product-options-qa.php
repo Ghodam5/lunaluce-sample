@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Luna Luce OMS 検証商品の注文欄
- * Version: 1.0.0
+ * Version: 1.0.1
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -211,6 +211,22 @@ function luna_hqo_quote( $rule, $values ) {
 	return array( 'unit' => $unit, 'line' => $line, 'order' => $order );
 }
 
+function luna_hqo_check_sku( $rule, $values, $sku_name ) {
+	foreach ( $rule['fields'] as $field ) {
+		if ( 'select' !== $field['type'] ) {
+			continue;
+		}
+		// 例: お手本の「自由文（20文字まで・C.タイプのみ）」はCのSKUでのみ受け付ける。
+		$choice = mb_convert_kana( $values[ $field['label'] ] ?? '', 'r', 'UTF-8' );
+		if ( preg_match( '/(?:^|[・／\/（(\s])([A-Z])[.．]?\s*(?:タイプのみ|をご注文の方のみ)/u', $choice, $match ) ) {
+			$name = mb_convert_kana( (string) $sku_name, 'r', 'UTF-8' );
+			if ( ! preg_match( '/(?:^|[）)・\s])' . $match[1] . '[.．:：]/u', $name ) ) {
+				throw new RuntimeException( $field['label'] . 'で選んだ内容は' . $match[1] . 'タイプでご注文ください。' );
+			}
+		}
+	}
+}
+
 add_filter( 'usces_filter_the_itemOption', static function ( $html, $opts, $name, $label, $id, $sku ) {
 	$rule = luna_hqo_rule( $id );
 	if ( $rule && LUNA_HQ_OPTIONS_VERSION === $name ) {
@@ -227,7 +243,10 @@ add_filter( 'usces_filter_incart_check', static function ( $messages, $id, $sku 
 			if ( (int) ( $_POST['quant'][ $id ][ $sku ] ?? 0 ) < $rule['minimum'] ) {
 				throw new RuntimeException( $rule['minimum'] . '個以上でご注文ください。' );
 			}
-			luna_hqo_quote( $rule, luna_hqo_values( $_POST['itemOption'][ $id ][ $sku ] ?? array(), false ) );
+			$values = luna_hqo_values( $_POST['itemOption'][ $id ][ $sku ] ?? array(), false );
+			luna_hqo_quote( $rule, $values );
+			$current = usces_get_sku( $id, urldecode( (string) $sku ) );
+			luna_hqo_check_sku( $rule, $values, $current['name'] ?? '' );
 		} catch ( RuntimeException $error ) {
 			$messages[ $id ][ $sku ] = ( $messages[ $id ][ $sku ] ?? '' ) . esc_html( $error->getMessage() ) . '<br />';
 		}
@@ -311,7 +330,9 @@ function luna_hqo_cart_check( $message, $cart ) {
 		try {
 			$sku = urldecode( (string) $line['sku'] );
 			$current = usces_get_sku( $id, $sku );
-			$quote = luna_hqo_quote( $rule, luna_hqo_values( $line['options'], true ) );
+			$values = luna_hqo_values( $line['options'], true );
+			$quote = luna_hqo_quote( $rule, $values );
+			luna_hqo_check_sku( $rule, $values, $current['name'] ?? '' );
 			$base = function_exists( 'luna_emb_quote_options' ) ? luna_emb_quote_options( $id, $sku, $line['options'] ) : null;
 			$base = $base ?? ( $current['price'] ?? null );
 			if ( (int) $line['quantity'] < $rule['minimum'] || ! is_numeric( $base ) ||
