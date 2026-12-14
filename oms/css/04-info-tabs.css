@@ -12,7 +12,7 @@
       font-family: "Cormorant Garamond", serif;
       letter-spacing: 0.14em;
       text-transform: uppercase;
-      color: var(--champagne);
+      color: var(--gold-text);
       font-size: 13px;
     }
     [data-part="tab-architecture"] h2 {
@@ -64,10 +64,10 @@
     }
     [data-part="tab-architecture"] .tag.green { background: #065f46; }
     [data-part="tab-architecture"] .tag.rose { background: #be123c; }
-    [data-part="tab-architecture"] .tag.amber { background: #d97706; }
+    [data-part="tab-architecture"] .tag.amber { background: #d97706; color: #20180f; }
     [data-part="tab-architecture"] .tag.sky { background: #0369a1; }
-    [data-part="tab-architecture"] .tag.gold { background: var(--champagne); }
-    [data-part="tab-architecture"] .tag.sage { background: var(--sage); }
+    [data-part="tab-architecture"] .tag.gold { background: var(--champagne); color: var(--forest); }
+    [data-part="tab-architecture"] .tag.sage { background: var(--sage); color: #102721; }
     [data-part="tab-architecture"] .tag.taupe { background: var(--taupe); }
     [data-part="tab-architecture"] .tag.forest { background: var(--forest); }
     [data-part="tab-architecture"] code {
@@ -82,7 +82,7 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      color: var(--champagne);
+      color: var(--gold-text);
       font-family: "JetBrains Mono", ui-monospace, monospace;
       font-size: 12px;
       font-weight: 700;
@@ -98,7 +98,7 @@
       gap: 8px;
     }
     [data-part="tab-architecture"] .core-box .card { background: var(--forest-light); border-color: rgba(255,255,255,0.08); }
-    [data-part="tab-architecture"] .core-box h3 { color: var(--champagne); }
+    [data-part="tab-architecture"] .core-box h3 { color: var(--champagne-light); }
     [data-part="tab-architecture"] .core-box p { color: #d6d3d1; }
     [data-part="tab-architecture"] .monitors { display: grid; grid-template-columns: 1fr; gap: 10px; }
     [data-part="tab-architecture"] .monitor {
@@ -146,7 +146,7 @@
       color: var(--forest);
       line-height: 1.35;
     }
-    [data-part="tab-schema"] .kicker { color: var(--champagne); letter-spacing: 0.14em; font-size: 13px; font-family: "Cormorant Garamond", serif; }
+    [data-part="tab-schema"] .kicker { color: var(--gold-text); letter-spacing: 0.14em; font-size: 13px; font-family: "Cormorant Garamond", serif; }
     [data-part="tab-schema"] .lead { margin: 6px 0 0; color: var(--taupe-light); font-size: 14px; }
     [data-part="tab-schema"] .copy {
       min-height: 44px;
@@ -172,7 +172,7 @@
     }
     [data-part="tab-schema"] .tables button.is-on { background: var(--forest); color: #fff; border-color: var(--forest); }
     [data-part="tab-schema"] .tables .name { display: block; font-family: "JetBrains Mono", ui-monospace, monospace; font-weight: 700; overflow-wrap: anywhere; }
-    [data-part="tab-schema"] .tables button.is-on .name { color: var(--champagne); }
+    [data-part="tab-schema"] .tables button.is-on .name { color: var(--champagne-light); }
     [data-part="tab-schema"] .detail {
       background: var(--ivory);
       border: 1px solid var(--line);
@@ -209,7 +209,7 @@
       font-size: 12px;
       font-weight: 700;
     }
-    [data-part="tab-schema"] .key.PK { background: var(--champagne); }
+    [data-part="tab-schema"] .key.PK { background: var(--champagne); color: var(--forest); }
     [data-part="tab-schema"] .key.FK { background: var(--sage); }
     [data-part="tab-schema"] .key.other { background: #e7e5e4; color: var(--forest); }
     @media (min-width: 834px) {
@@ -242,18 +242,20 @@
       color: var(--forest);
       line-height: 1.35;
     }
-    [data-part="tab-simulator"] .kicker { color: var(--champagne); letter-spacing: 0.14em; font-size: 13px; font-family: "Cormorant Garamond", serif; }
+    [data-part="tab-simulator"] .kicker { color: var(--gold-text); letter-spacing: 0.14em; font-size: 13px; font-family: "Cormorant Garamond", serif; }
     [data-part="tab-simulator"] .lead { color: var(--taupe-light); font-size: 14px; }
     [data-part="tab-simulator"] .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     [data-part="tab-simulator"] .actions button {
       flex: 1 1 220px;
       min-height: 48px;
-      border: 0;
+      border: 1px solid var(--line);
       border-radius: 12px;
-      color: #fff;
+      background: var(--ivory-warm);
+      color: var(--forest);
       font-weight: 700;
       font-size: 14px;
     }
+    [data-part="tab-simulator"] .actions .primary { background: var(--forest); color: var(--white); }
     [data-part="tab-simulator"] .laser { background: var(--champagne); }
     [data-part="tab-simulator"] .b2 { background: var(--sage); }
     [data-part="tab-simulator"] .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; }
@@ -294,7 +296,7 @@
       color: var(--forest);
       line-height: 1.35;
     }
-    [data-part="tab-carrier"] .kicker { color: var(--champagne); letter-spacing: 0.14em; font-size: 13px; font-family: "Cormorant Garamond", serif; }
+    [data-part="tab-carrier"] .kicker { color: var(--gold-text); letter-spacing: 0.14em; font-size: 13px; font-family: "Cormorant Garamond", serif; }
     [data-part="tab-carrier"] .lead { color: var(--taupe); font-size: 14px; }
     [data-part="tab-carrier"] .modes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     [data-part="tab-carrier"] .modes button {
@@ -384,3 +386,6 @@
     [data-part="tab-carrier"] .rate-in { width: 76px; min-height: 40px; padding: 6px 8px; border-radius: 8px; border: 1px solid #d6d3d1; font-size: 16px; text-align: right; background: #fff; }
     [data-part="tab-carrier"] td.is-changed { background: #fff6ee; font-weight: 700; }
     [data-part="tab-carrier"] input[type="date"] { min-height: 40px; padding: 6px 8px; border-radius: 8px; border: 1px solid #d6d3d1; font-size: 16px; }
+
+    [data-tab-panel="reference"] > details { margin: 0 0 14px; }
+    [data-tab-panel="reference"] > details > summary { padding: 14px 18px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--ivory-warm); color: var(--forest); font-weight: 700; cursor: pointer; }

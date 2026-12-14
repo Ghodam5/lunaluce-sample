@@ -1,6 +1,6 @@
 // Luna Luce OMS 部品JS: 47-channel-tab（「7 販路と価格」タブ: 値段・モールの決まり・販路・変更の記録。計算は 46-channel-model）
 // 商品の元: builder-products.json（新サイトにある商品）＋ builder-unlisted.json（本店だけの商品）。基準の値段はどちらも本店のバックアップの値段。
-    state.ch = { ready: false, error: '', data: null, products: [], view: 'price', q: '', show: 'picked', page: 0, open: '', ruleDraft: null };
+    state.ch = { ready: false, error: '', data: null, products: [], view: 'price', q: '', show: 'picked', page: 0, category: '', open: '', ruleDraft: null };
 
     function chLoad() {
       let saved = null;
@@ -9,8 +9,8 @@
       Promise.all(['builder-products.json', 'builder-unlisted.json'].map(function (f) {
         return fetch(f).then(function (r) { if (!r.ok) throw new Error(f + ' を読めません'); return r.json(); });
       })).then(function (res) {
-        const site = (res[0].products || []).map(function (p) { return { id: String(p.id), code: p.code, title: p.title, price: p.price, image: p.image, skus: chSkus(p), onSite: true }; });
-        const only = (res[1].products || []).map(function (p) { return { id: String(p.id), code: p.code, title: p.title, price: p.price, skus: chSkus(p), onSite: false, cat: p.cat }; });
+        const site = (res[0].products || []).map(function (p) { return { id: String(p.id), code: p.code, title: p.title, price: p.price, image: p.image, category: p.category || '', skus: chSkus(p), onSite: true }; });
+        const only = (res[1].products || []).map(function (p) { return { id: String(p.id), code: p.code, title: p.title, price: p.price, skus: chSkus(p), onSite: false, category: p.cat || '' }; });
         state.ch.products = site.concat(only);
         state.ch.ready = true;
         emit('oms:ch');
@@ -60,6 +60,20 @@
               '<label>端数 <select data-c="def-round" data-ch="' + ch.id + '">' + CH_ROUNDS.map(function (u) { return '<option value="' + u + '"' + (r.round === u ? ' selected' : '') + '>' + u + '円単位で切り上げ</option>'; }).join('') + '</select></label>' : '') +
             '</div>';
         }).join('') + '</div></section>';
+      const categories = [...new Set(c.products.map(p => p.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja'));
+      const categoryControls = '<section class="ch-box"><h3>カテゴリー別の値段</h3><p>商品別 → カテゴリー別 → 販路の標準の順に適用します。</p>' +
+        '<label>カテゴリー <select data-c="category"><option value="">選んでください</option>' + categories.map(cat => '<option' + (cat === c.category ? ' selected' : '') + '>' + escapeHtml(cat) + '</option>').join('') + '</select></label>' +
+        (c.category ? '<div class="ch-defs">' + sell.filter(ch => ch.on).map(ch => {
+          const saved = d.categories[ch.id]?.[c.category] || {};
+          const round = Number(saved.round) || chDefaultRule(d, ch.id).round;
+          return '<div class="ch-def"><strong>' + escapeHtml(ch.name) + '</strong>' +
+            '<label>決め方 <select data-c="cat-mode" data-ch="' + escapeHtml(ch.id) + '">' +
+              [['default', '販路の標準を使う'], ['base', '基準のまま'], ['up', '基準の○%上げ']].map(([id, title]) =>
+                '<option value="' + id + '"' + ((saved.mode || 'default') === id ? ' selected' : '') + '>' + title + '</option>').join('') +
+            '</select></label>' +
+            (saved.mode === 'up' ? '<label class="unit-in">上げ幅 <input type="number" min="0" max="200" step="0.1" value="' + (Number(saved.pct) || 0) + '" data-c="cat-pct" data-ch="' + escapeHtml(ch.id) + '"><span>%</span></label>' +
+              '<label>端数 <select data-c="cat-round" data-ch="' + escapeHtml(ch.id) + '">' + CH_ROUNDS.map(n => '<option value="' + n + '"' + (round === n ? ' selected' : '') + '>' + n + '円単位で切り上げ</option>').join('') + '</select></label>' : '') + '</div>';
+        }).join('') + '</div>' : '') + '</section>';
       const list = chVisible();
       const per = 20, pages = Math.max(1, Math.ceil(list.length / per));
       if (c.page >= pages) c.page = pages - 1;
@@ -73,9 +87,9 @@
         const picked = chPicked(d, p);
         const warns = picked ? sell.reduce(function (n, ch) { return n + chCheck(d, p, ch.id).length; }, 0) : 0;
         const cells = sell.filter(function (ch) { return ch.on; }).map(function (ch) {
-          const r = chRuleOf(d, p.id, ch.id);
+          const r = chRuleOf(d, p.id, ch.id, p.category);
           const w = picked ? chCheck(d, p, ch.id).length : 0;
-          return '<td class="yen' + (w ? ' is-warn' : '') + '">' + (picked ? chPriceText(d, p, ch.id) + ' ' + chModeBadge(r) + (r.own ? '<span class="own" title="この商品だけの決め方">個別</span>' : '') : '<span class="muted">—</span>') + '</td>';
+          return '<td class="yen' + (w ? ' is-warn' : '') + '">' + (picked ? chPriceText(d, p, ch.id) + ' ' + chModeBadge(r) + (r.own ? '<span class="own">商品別</span>' : r.category ? '<span class="own">カテゴリー別</span>' : '') : '<span class="muted">—</span>') + '</td>';
         }).join('');
         const isOpen = c.open === p.id;
         return '<tr class="' + (picked ? '' : 'is-out') + (isOpen ? ' is-open' : '') + '"><td class="pk"><input type="checkbox" data-c="pick-one" data-id="' + p.id + '"' + (picked ? ' checked' : '') + ' aria-label="扱う"></td>' +
@@ -88,25 +102,25 @@
       const out = '<section class="ch-box"><h3>書き出し</h3><p class="muted">扱う商品の、販路ごとの値段の一覧です。モールへはまだ送りません（API接続は情報がそろってから）。</p><div class="ch-out">' +
         sell.filter(function (ch) { return ch.on; }).map(function (ch) { return '<button type="button" data-c="csv" data-ch="' + ch.id + '">' + escapeHtml(ch.name) + 'の値段一覧（CSV）</button>'; }).join('') +
         '<button type="button" data-c="backup">保存用に書き出す（JSON）</button><label class="ch-file">保存用を読み込む<input type="file" accept="application/json" data-c="restore"></label></div></section>';
-      return defaults + '<section class="ch-box"><h3>商品ごとの値段</h3>' + filter + '<div class="ch-scroll"><table class="ch-table">' + head + rows + '</table></div>' + pager + '</section>' + out;
+      return defaults + categoryControls + '<section class="ch-box"><h3>商品ごとの値段</h3>' + filter + '<div class="ch-scroll"><table class="ch-table">' + head + rows + '</table></div>' + pager + '</section>' + out;
     }
     function chEditor(p) {
       const d = state.ch.data;
       const skus = chSkus(p);
       const blocks = chSellChannels().filter(function (ch) { return ch.on; }).map(function (ch) {
-        const r = chRuleOf(d, p.id, ch.id);
+        const r = chRuleOf(d, p.id, ch.id, p.category);
         const sel = r.own ? r.mode : 'default';
-        const def = chDefaultRule(d, ch.id);
+        const def = r.own ? chRuleOf({ ...d, items: {} }, p.id, ch.id, p.category) : r;
         const defText = def.mode === 'up' ? '基準の' + def.pct + '%上げ' : '基準のまま';
         const warns = chCheck(d, p, ch.id);
         return '<div class="ch-ed"><div class="ch-ed-head"><strong>' + escapeHtml(ch.name) + '</strong><label><input type="checkbox" data-c="list" data-id="' + p.id + '" data-ch="' + ch.id + '"' + (r.list ? ' checked' : '') + '> この販路に出す</label></div>' +
-          '<label>決め方 <select data-c="mode" data-id="' + p.id + '" data-ch="' + ch.id + '"><option value="default"' + (sel === 'default' ? ' selected' : '') + '>販路の標準（' + defText + '）</option>' + CH_MODES.map(function (m) { return '<option value="' + m.id + '"' + (sel === m.id ? ' selected' : '') + '>' + m.label + '</option>'; }).join('') + '</select></label>' +
+          '<label>決め方 <select data-c="mode" data-id="' + p.id + '" data-ch="' + ch.id + '"><option value="default"' + (sel === 'default' ? ' selected' : '') + '>' + (def.category ? 'カテゴリー別' : '販路の標準') + '（' + defText + '）</option>' + CH_MODES.map(function (m) { return '<option value="' + m.id + '"' + (sel === m.id ? ' selected' : '') + '>' + m.label + '</option>'; }).join('') + '</select></label>' +
           (r.own && r.mode === 'up' ? '<label class="unit-in">上げ幅 <input type="number" min="0" max="200" step="0.1" value="' + r.pct + '" data-c="pct" data-id="' + p.id + '" data-ch="' + ch.id + '"><span>%</span></label>' : '') +
           (r.own && r.mode === 'fixed' ? skus.map(function (s) { return '<label class="unit-in">' + escapeHtml(s.t || '値段') + ' <input type="number" min="1" step="1" value="' + (Number(r.yen[s.code]) || s.price) + '" data-c="yen" data-id="' + p.id + '" data-ch="' + ch.id + '" data-sku="' + escapeHtml(s.code) + '"><span>円</span></label>'; }).join('') : '') +
           '<ul class="ch-prices">' + skus.map(function (s) { return '<li>' + escapeHtml(s.t || p.title).slice(0, 40) + '：基準 ' + formatYen(s.price) + ' → <strong>' + formatYen(chPrice(d, p, s, ch.id)) + '</strong></li>'; }).join('') + '</ul>' +
           (warns.length ? '<ul class="ch-warns">' + warns.map(function (w) { return '<li>' + escapeHtml(w.msg) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
       }).join('');
-      return '<div class="ch-editor"><p class="muted">「この値段に固定」は、本店の値段を変えてもこの販路は決めた金額のまま変わりません。「販路の標準」に戻すと、販路の決め方に従います。</p><div class="ch-eds">' + blocks + '</div><button type="button" data-c="open" data-id="' + p.id + '">閉じる</button></div>';
+      return '<div class="ch-editor"><p class="muted">「この値段に固定」は、本店の値段を変えてもこの販路は決めた金額のまま変わりません。個別設定を外すと、カテゴリー別または販路の標準に従います。</p><div class="ch-eds">' + blocks + '</div><button type="button" data-c="open" data-id="' + p.id + '">閉じる</button></div>';
     }
 
     function chRulesView() {
@@ -188,20 +202,34 @@
           list.forEach(function (p) { const it = d.items[p.id] || (d.items[p.id] = {}); it.on = el.dataset.on === '1'; });
           chSave(); return;
         }
-        if (k === 'def-mode' || k === 'def-pct' || k === 'def-round') {
+        if (k === 'category') { c.category = el.value; paint(); return; }
+        if (/^(def|cat)-(mode|pct|round)$/.test(k)) {
+          const forCategory = k.startsWith('cat-');
+          const field = k.slice(4);
+          const category = c.category;
+          const affected = c.products.filter(p => chPicked(d, p) && (!forCategory || p.category === category));
           const before = {};
-          c.products.filter(function (p) { return chPicked(d, p); }).forEach(function (p) { before[p.id] = chSkus(p).map(function (s) { return chPrice(d, p, s, el.dataset.ch); }); });
-          const r = d.defaults[el.dataset.ch] || (d.defaults[el.dataset.ch] = {});
-          if (k === 'def-mode') r.mode = el.value;
-          if (k === 'def-pct') r.pct = Math.max(0, Math.min(200, Number(el.value) || 0));
-          if (k === 'def-round') r.round = Number(el.value);
+          affected.forEach(function (p) { before[p.id] = chSkus(p).map(function (s) { return chPrice(d, p, s, el.dataset.ch); }); });
+          const channel = el.dataset.ch;
+          const map = forCategory ? (d.categories[channel] ||= Object.create(null)) : d.defaults;
+          const key = forCategory ? category : channel;
+          if (field === 'mode' && el.value === 'default') delete map[key];
+          else {
+            const r = Object.hasOwn(map, key) ? map[key] : (map[key] = {});
+            if (field === 'mode') {
+              r.mode = el.value;
+              if (forCategory && el.value === 'up' && r.pct == null) r.pct = chDefaultRule(d, channel).pct;
+            }
+            if (field === 'pct') r.pct = Math.max(0, Math.min(200, Number(el.value) || 0));
+            if (field === 'round') r.round = Number(el.value);
+          }
           let n = 0;
-          c.products.filter(function (p) { return chPicked(d, p); }).forEach(function (p) {
+          affected.forEach(function (p) {
             chSkus(p).forEach(function (s, i) { const to = chPrice(d, p, s, el.dataset.ch); if (before[p.id][i] !== to) { n += 1; d.history.push({ at: new Date().toISOString(), who: chWho(), pid: p.id, code: s.code, ch: el.dataset.ch, from: before[p.id][i], to: to }); } });
           });
           if (d.history.length > 500) d.history = d.history.slice(-500);
           chSave();
-          if (n) showToast(chFind(el.dataset.ch).name + 'の標準を変えました。値段が変わった種類 ' + n + '件。');
+          if (n) showToast(chFind(el.dataset.ch).name + 'の' + (forCategory ? category : '標準') + 'を変更しました。値段が変わった種類 ' + n + '件。');
           return;
         }
         const p = el.dataset.id ? chProductById(el.dataset.id) : null;
@@ -214,7 +242,7 @@
         }
         if (k === 'pct' && p) { chSetRule(d, p, el.dataset.ch, { pct: Math.max(0, Math.min(200, Number(el.value) || 0)) }, chWho()); chSave(); return; }
         if (k === 'yen' && p) {
-          const cur = chRuleOf(d, p.id, el.dataset.ch);
+          const cur = chRuleOf(d, p.id, el.dataset.ch, p.category);
           const yen = Object.assign({}, cur.yen); const v = Math.round(Number(el.value));
           if (!(v > 0)) { showToast('値段は1円以上の数字にしてください。'); paint(); return; }
           yen[el.dataset.sku] = v;

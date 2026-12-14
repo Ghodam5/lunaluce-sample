@@ -98,7 +98,7 @@ function downloadWelcartWork(orders) {
   downloadOrderFile(new Blob([body], {type: 'text/html;charset=utf-8'}), 'lunaluce_welcart_work_' + suffix + '.html');
 }
 
-function welcartShippingCsv(orders, shipments) {
+function welcartShippingCsv(orders, shipments, b2 = false) {
   // Quote separators and protect CSV text interpreted as formulas by spreadsheets.
   const cell = value => {
     const text = String(value ?? '');
@@ -108,11 +108,28 @@ function welcartShippingCsv(orders, shipments) {
   const byId = new Map(shipments.map(item => [item.id, item.destination]));
   const header = ['注文番号', 'お届け先郵便番号', 'お届け先住所', '建物名', 'お届け先名称', 'お届け先電話番号',
     '品名', '到着希望日', '配送時間帯'];
+  if (b2) {
+    header[0] = 'お客様管理番号';
+    header[6] = '品名１';
+    header[7] = 'お届け予定日';
+    header[8] = '配達時間帯';
+  }
   const rows = orders.map(order => {
     const ship = byId.get(order.id);
     if (!ship) throw new Error('注文 ' + order.number + ' の配送先が未取込です。Welcartから再送してください。');
+    if (b2 && (!/^\d{1,20}$/.test(order.number) || !ship.postalCode || !ship.address || !ship.name || !ship.phone)) {
+      throw new Error('注文 ' + order.number + ' の管理番号か、お届け先の必須項目を確認してください。');
+    }
+    const dates = b2 ? String(order.delivery?.date || '').replace(/-/g, '/') : order.delivery?.date;
+    const rawTime = order.delivery?.time;
+    const slot = String(rawTime || '').normalize('NFKC').replace(/\s/g, '');
+    const label = slot.match(/^(\d{1,2})(?:時|:00)?[〜~～–-](\d{1,2})(?:時|:00)?$/);
+    const b2Slot = slot === '午前中' ? '0812' : label ? label[1].padStart(2,'0') + label[2].padStart(2,'0') : '';
+    if (b2 && slot && !['指定なし','なし'].includes(slot) && !['0812','1416','1618','1820','1921'].includes(b2Slot)) {
+      throw new Error('注文 ' + order.number + ' の時間帯をヤマトB2で設定し直してください。');
+    }
     return [order.number, ship.postalCode, ship.address, ship.building, ship.name, ship.phone,
-      order.lines.map(line => line.name).join('／'), order.delivery?.date, order.delivery?.time];
+      order.lines.map(line => line.name).join('／'), dates, b2 ? b2Slot : rawTime];
   });
   return [header, ...rows].map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
 }
@@ -122,16 +139,32 @@ function renderWelcartExports(host, orders) {
     '件　' + orders.map(order => escapeHtml(order.number)).join('、') + '</p><div class="actions">' +
     '<button type="button" data-action="print-selected-welcart">制作指示書を印刷・PDF保存</button>' +
     '<button type="button" data-action="save-selected-welcart-work">制作指示書を保存（HTML）</button>' +
-    '<button type="button" data-welcart-csv-load>送り状CSVを作る</button>' +
+    '<button type="button" data-welcart-labels>シールを面付け印刷</button>' +
+    '<button type="button" class="primary" data-welcart-csv-load>送り状CSVを作る</button>' +
     '<button type="button" data-welcart-csv-download hidden>送り状CSVをダウンロード</button></div>' +
-    '<p>配送会社の取り込み画面で列を割り当てるためのCSVです。1注文を1行で出します。</p>' +
+    '<p><label>送り状の形式 <select data-welcart-export-format><option value="common">共通CSV</option><option value="b2">ヤマトB2（取込みパターン用）</option></select></label></p>' +
+    '<p>1注文を1行で出します。B2では「外部データから発行」で、取込みパターンに列を割り当ててください。荷送人と請求先はB2で設定します。</p>' +
+    '<details><summary>ヤマトB2の送り状番号を照合</summary><p>発行済CSVを選び、選択中のOMS注文番号と照合します。</p><label>発行済CSV <input type="file" accept=".csv,text/csv" data-b2-tracking></label><div data-b2-result role="status"></div>' +
+    '<button type="button" data-b2-tracking-download hidden>照合した送り状番号をCSV保存</button></details>' +
     '<p role="status"></p><pre id="welcart-shipping-csv" hidden></pre></section>';
+  host.querySelector('[data-welcart-labels]').addEventListener('click', () => openLabelSheet(orders));
+  attachB2Tracking(host, orders);
+  const format = host.querySelector('[data-welcart-export-format]');
   const load = host.querySelector('[data-welcart-csv-load]');
   const download = host.querySelector('[data-welcart-csv-download]');
   const preview = host.querySelector('#welcart-shipping-csv');
   const status = host.querySelector('[role="status"]');
+  let csvB2 = false;
+  format.addEventListener('change', () => {
+    download.hidden = true;
+    preview.hidden = true;
+    preview.textContent = '';
+    status.textContent = '選んだ形式で送り状CSVを作成してください。';
+  });
   load.addEventListener('click', async () => {
     load.disabled = true;
+    format.disabled = true;
+    csvB2 = format.value === 'b2';
     download.hidden = true;
     preview.hidden = true;
     preview.textContent = '';
@@ -143,7 +176,7 @@ function renderWelcartExports(host, orders) {
       });
       if (!result.ok) throw new Error('配送先を取得できませんでした。接続を確認してもう一度お試しください。');
       const {shipments} = await result.json();
-      preview.textContent = welcartShippingCsv(orders, shipments);
+      preview.textContent = welcartShippingCsv(orders, shipments, csvB2);
       preview.hidden = false;
       download.hidden = false;
       status.textContent = orders.length + '件の送り状CSVを作成しました。';
@@ -151,12 +184,13 @@ function renderWelcartExports(host, orders) {
       status.textContent = error.message;
     } finally {
       load.disabled = false;
+      format.disabled = false;
     }
   });
   download.addEventListener('click', () => {
     if (preview.textContent && !piiHidden()) {
       const suffix = orders.length === 1 ? orders[0].number : 'selected';
-      downloadOrderCsv(preview.textContent, 'lunaluce_welcart_shipping_' + suffix + '.csv');
+      downloadOrderCsv(preview.textContent, (csvB2 ? 'yamato_b2_' : 'lunaluce_welcart_shipping_') + suffix + '.csv');
     }
   });
 }

@@ -52,7 +52,7 @@
     .wk-btns .wk-go { background: var(--forest); color: #fff; border-color: var(--forest); font-weight: 700; }
     .wk-result { overflow-x: auto; background: var(--white); border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
     .wk-count { margin: 4px 4px 8px; font-weight: 600; }
-    .wk-ng { color: var(--urgent); }
+    .wk-ng { color: var(--red-text); }
 
     /* 作業指示書のQRコード（印刷） */
     #work-order-print .wo-qr { width: 22mm; text-align: center; font-size: 7pt; }
@@ -107,8 +107,8 @@
     @media (max-width: 520px) { .wk-cm { grid-template-columns: 1fr; } }
 
     /* 統合受注の「作業QR表（PDF印刷）」ボタン（選択注文のCSVボタンの右）: スマホ作業と同じ青緑 */
-    [data-part="order-list"] .batch.ds-open { background: var(--sage); border-color: var(--sage); color: #fff; }
-    [data-part="order-list"] .batch.ds-open:hover { background: #23867a; border-color: #23867a; }
+    [data-part="order-list"] .batch.ds-open { background: var(--green-text); border-color: var(--green-text); color: #fff; }
+    [data-part="order-list"] .batch.ds-open:hover { background: #0c5147; border-color: #0c5147; }
     .ds-btns { grid-template-columns: 1fr 1fr 1fr !important; }
     .ds-btns .wo-btn.is-qr { background: var(--sage); }
     .ds-btns .wo-btn.is-show { background: var(--champagne); }
@@ -140,7 +140,7 @@
     .nr-table .nr-c { text-align: center; white-space: nowrap; width: 1%; }
     .nr-table button { padding: 5px 9px; margin: 0 1px; border: 1px solid var(--line); border-radius: 6px; background: var(--white); font: inherit; font-size: 12px; cursor: pointer; }
     .nr-table button:disabled { opacity: .35; cursor: default; }
-    .nr-table .nr-del { color: var(--urgent); }
+    .nr-table .nr-del { color: var(--red-text); }
     .nr-add { margin-top: 8px; padding: 8px 14px; border: 1px dashed var(--champagne); border-radius: 8px; background: var(--champagne-soft); font: inherit; cursor: pointer; }
     /* 2.57 料金の決まり（商品・加工ごと） */
     .nr-rule { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--ivory); }
@@ -149,7 +149,7 @@
     .nr-rule-head input[type="text"] { flex: 1; min-width: min(160px, 100%); padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-weight: 600; }
     .nr-rule-head button { padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--white); font: inherit; font-size: 12px; cursor: pointer; }
     .nr-rule-head button:disabled { opacity: .35; cursor: default; }
-    .nr-rule-head .nr-del { color: var(--urgent); }
+    .nr-rule-head .nr-del { color: var(--red-text); }
     .nr-rule-head .nr-chk { display: flex; align-items: center; gap: 4px; font-size: 13px; }
     .nr-form .nr-wide { grid-column: span 2; }
     .nr-form input[type="text"], .nr-form select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--white); }

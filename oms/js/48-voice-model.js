@@ -35,7 +35,7 @@
     ];
 
     function voiceEmpty() {
-      return { sources: VOICE_DEFAULT_SOURCES.map(function (s) { return Object.assign({}, s); }), items: [], topics: [], settings: { threshold: 3, mode: 'ask', mask: true } };
+      return { sources: VOICE_DEFAULT_SOURCES.map(function (s) { return Object.assign({}, s); }), items: [], topics: [], publication: { enabled: false, frame: true, selected: [] }, settings: { threshold: 3, mode: 'ask', mask: true } };
     }
     function voiceNorm(data) {
       const d = voiceEmpty();
@@ -43,6 +43,10 @@
       if (Array.isArray(data.sources) && data.sources.length) d.sources = data.sources.filter(function (s) { return s && s.id && s.name; });
       if (Array.isArray(data.items)) d.items = data.items.filter(function (x) { return x && x.id && x.text != null; });
       if (Array.isArray(data.topics)) d.topics = data.topics.filter(function (t) { return t && t.id; });
+      if (data.publication && typeof data.publication === 'object') {
+        d.publication = { enabled: data.publication.enabled === true, frame: data.publication.frame !== false,
+          selected: Array.isArray(data.publication.selected) ? [...new Set(data.publication.selected.filter(id => typeof id === 'string'))] : [] };
+      }
       if (data.settings && typeof data.settings === 'object') {
         const s = data.settings;
         d.settings = { threshold: Math.max(2, Math.min(50, Number(s.threshold) || 3)), mode: s.mode === 'auto' ? 'auto' : 'ask', mask: s.mask !== false };

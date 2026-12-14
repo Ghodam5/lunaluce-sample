@@ -34,15 +34,14 @@
     const STATUS_OPTIONS = ['新規受付', '名入れ確認中', '校正・データ作成', '製造・レーザー加工', '梱包・出荷済'];
     const HEADER_TABS = [
       { id: 'dashboard', label: '1 統合受注' },
-      { id: 'architecture', label: '2 システム' },
-      { id: 'schema', label: '3 DBスキーマ' },
       { id: 'simulator', label: '4 加工・CSV' },
       { id: 'carrier', label: '5 契約送料' },
       { id: 'builder', label: '6 サイトビルダー' },
       { id: 'channels', label: '7 販路と価格' },
       { id: 'voice', label: '8 お客様の声' },
       { id: 'worklog', label: '9 作業ログ' },
-      { id: 'namerules', label: '10 名入れの決まり' }
+      { id: 'namerules', label: '10 名入れの決まり' },
+      { id: 'reference', label: 'システム・資料' }
     ];
     const CHANNELS = [
       { id: 'ALL', label: 'すべて' },
