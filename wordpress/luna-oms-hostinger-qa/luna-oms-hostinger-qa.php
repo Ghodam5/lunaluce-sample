@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce OMS 商品反映（Hostinger検証店）
  * Description: 管理者が確認したOMSの商品を検証用Welcartに反映する。
- * Version: 1.2.1
+ * Version: 1.3.0
  */
 defined( 'ABSPATH' ) || exit;
 
@@ -158,7 +158,10 @@ function luna_hq_reflect( $draft, $dry ) {
 		}
 		$embroidery = luna_emb_profile( $row['embroidery'] );
 		if ( $inherited_message ) {
-			// このメッセージ欄の料金・選択条件を二重に付けない。
+			if ( ! function_exists( 'luna_hqo_attach_embroidery' ) ) {
+				throw new RuntimeException( '注文欄と刺繍の連携に必要な検証プラグインが更新されていません。' );
+			}
+			$order_fields = luna_hqo_attach_embroidery( $order_fields, $embroidery );
 			$embroidery = null;
 		}
 	}
@@ -244,18 +247,19 @@ function luna_hq_reflect( $draft, $dry ) {
 		}
 		$result = array( 'message' => ( $post_id ? '更新' : '新規登録' ) . ' ' . $title . '（' . $code . '）・写真' .
 			count( $photos ) . '枚・' . $labels[ $state ] . ( 'wait' === $state ? '（入荷予定日 ' . $eta . '）' : '' ) );
-		if ( $embroidery ) {
-			$result['message'] .= '・刺繍：' . $embroidery['name'] . ( 'free' === $embroidery['mode'] ?
-				'（基本価格に' . $embroidery['included'] . '文字、上限' . $embroidery['max'] . '文字、超過1文字' . $embroidery['fee'] . '円／個）' : '' );
-			if ( 'latin' === ( $embroidery['charset'] ?? '' ) ) {
+		$selected_rule = $order_fields['embroidery'] ?? $embroidery;
+		if ( $selected_rule ) {
+			$result['message'] .= '・刺繍：' . $selected_rule['name'] . ( 'free' === $selected_rule['mode'] ?
+				'（基本価格に' . $selected_rule['included'] . '文字、上限' . $selected_rule['max'] . '文字、超過1文字' . $selected_rule['fee'] . '円／個）' : '' );
+			if ( 'latin' === ( $selected_rule['charset'] ?? '' ) ) {
 				$result['message'] .= '・半角英字のみ';
 			}
 		}
 		if ( $order_fields ) {
 			$result['message'] .= '・注文欄' . count( $order_fields['fields'] ) . '項目・最低' . $order_fields['minimum'] . '点';
 		}
-		if ( $inherited_message && isset( $row['embroidery'] ) ) {
-			$result['message'] .= '・お手本のメッセージ欄と追加料金を使用';
+		if ( ! empty( $order_fields['embroidery'] ) ) {
+			$result['message'] .= '・選んだ刺繍ルールを引き継いだメッセージ欄に適用';
 		}
 		if ( $shipping ) {
 			$result['message'] .= '・検証店の通常商品の配送設定を使用';
@@ -454,14 +458,29 @@ add_action( 'template_redirect', function () {
   for (const item of window.LUNA_HQ_CATALOG || []) {
     if (data.products.some(p => String(p.id) === item.id || String(p.code).toLowerCase() === item.code.toLowerCase())) continue;
     const embroidery = item.embroidery;
-    const fields = !embroidery ? [] : embroidery.mode === 'phrase' ?
+    const joined = item.orderFields?.embroidery;
+    const profileFields = joined ? item.orderFields.fields : [];
+    const fields = joined ? profileFields.map(field => ({
+      k: field.id, part: field.type === 'select' ? 'choice' : field.type, role: field.role,
+      label: field.label, req: field.required || !!field.when, ph: field.hint, lim: field.limit,
+      ...(field.type === 'select' ? {opts: field.choices.map(({text, fee}) => ({
+        t: text, fee: fee && {amt: fee.amount, per: fee.unit ? 'unit' : 'order', from: fee.quote}
+      }))} : {}),
+      ...(field.over ? {over: {base: field.over.base, per: field.over.per, perUnit: field.over.unit}} : {}),
+      ...(field.when ? {showIf: {f: profileFields.findIndex(source => source.label === field.when.label), has: field.when.contains}} : {})
+    })) : !embroidery ? [] : embroidery.mode === 'phrase' ?
       [{k:'embroidery', part:'choice', label:'刺繍内容', req:true, opts:embroidery.phrases.map(t => ({t}))}] :
       [{k:'embroidery', part:'area', label:'刺繍内容', req:true, lim:embroidery.max}];
     const notes = !embroidery || embroidery.mode !== 'free' ? [] :
       ['基本価格に' + embroidery.included + '文字を含みます。超過1文字につき1個あたり' + embroidery.fee + '円です。'];
     if (embroidery?.charset === 'latin') notes.push('刺繍の入力は半角英字（A–Z、a–z）のみです。');
+    if (joined) {
+      notes.push('刺繍「' + joined.name + '」：基本価格に' + joined.included + '文字、上限' + joined.max +
+        '文字、超過1文字につき1個あたり' + joined.fee + '円です。');
+      if (joined.charset === 'latin') notes.push('刺繍の入力は半角英字（A–Z、a–z）のみです。');
+    }
     data.products.push(Object.assign({
-      spec: {code: item.code, pid: item.id, fields, skus: [], notes, requireInput: !!embroidery},
+      spec: {code: item.code, pid: item.id, fields, skus: [], notes, requireInput: !!(embroidery || joined)},
       tags: item.hasName ? ['名入れ'] : [], category: '', petit: (item.categories || []).includes('petit')
     }, item));
     items.set(item.id, item);
@@ -476,6 +495,20 @@ add_action( 'template_redirect', function () {
         const text = row.values?.f0;
         if (product?.embroidery?.charset === 'latin' && typeof text === 'string' && /[^A-Za-z]/.test(text)) {
           details.bad.push('刺繍内容には半角英字（A–Z、a–z）のみ入力できます。');
+        }
+        if (product?.orderFields?.embroidery) {
+          const skuName = product.skus[row.sku]?.t.normalize('NFKC') || '';
+          for (const field of product.orderFields.fields) {
+            const value = details.summary.find(entry => entry.label === field.label)?.text;
+            if (typeof value !== 'string') continue;
+            if (field.max && Array.from(value).length > field.max) details.bad.push(field.label + 'は' + field.max + '文字までです。');
+            if (field.charset === 'latin' && /[^A-Za-z]/.test(value)) details.bad.push(field.label + 'は半角英字のみです。');
+            if (field.choices.some(choice => choice.text === value && choice.fee?.quote)) details.bad.push(field.label + 'は要見積りです。');
+            const variant = field.type === 'select' && value.normalize('NFKC').match(/(?:^|[・/（(\s])([A-Z])\.?\s*(?:タイプのみ|をご注文の方のみ)/u);
+            if (variant && !new RegExp('(?:^|[)・\\s])' + variant[1] + '[.:]').test(skuName)) {
+              details.bad.push(field.label + 'は' + variant[1] + 'タイプでご注文ください。');
+            }
+          }
         }
         return details;
       };
@@ -556,7 +589,7 @@ add_action( 'template_redirect', function () {
   function paint() {
     const form = document.getElementById('product-buy');
     if (!form) return;
-    if (item.orderFields && !orderControls) orderControls = addOrderFields(form);
+    if (item.orderFields && !item.orderFields.embroidery && !orderControls) orderControls = addOrderFields(form);
     let status = form.parentElement.querySelector('.service-stock, [data-hq-stock]');
     if (!status) {
       status = document.createElement('p');
@@ -573,7 +606,8 @@ add_action( 'template_redirect', function () {
     for (const button of document.querySelectorAll('#product-buy .pcbuy, .sticky-buy button')) {
       button.disabled = blocked;
       button.setAttribute('aria-disabled', String(blocked));
-      button.textContent = blocked ? (waiting ? '入荷待ち' : '欠品') : item.embroidery ? 'カートに入れる' : 'Welcartで購入手続きへ';
+      button.textContent = blocked ? (waiting ? '入荷待ち' : '欠品') :
+        item.embroidery || item.orderFields?.embroidery ? 'カートに入れる' : 'Welcartで購入手続きへ';
     }
     const feedback = document.getElementById('product-feedback');
     if (feedback) feedback.textContent = '';
@@ -584,7 +618,7 @@ add_action( 'template_redirect', function () {
     if (event.target.id === 'product-sku') setTimeout(paint, 0);
   }, true);
   function buy(event) {
-    if (!item.orderFields && item.embroidery && sku() && !sku().soldout) return;
+    if ((!item.orderFields && item.embroidery || item.orderFields?.embroidery) && sku() && !sku().soldout) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     const selected = sku();

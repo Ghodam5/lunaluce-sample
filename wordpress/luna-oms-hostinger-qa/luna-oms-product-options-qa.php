@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Luna Luce OMS 検証商品の注文欄
- * Version: 1.0.1
+ * Version: 1.1.0
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -105,6 +105,41 @@ function luna_hqo_profile( $product ) {
 	return $profile;
 }
 
+function luna_hqo_attach_embroidery( $profile, $rule ) {
+	$messages = array_keys( array_filter( $profile['fields'], static fn( $field ) =>
+		'm' === $field['role'] && 'area' === $field['type'] ) );
+	if ( 1 !== count( $messages ) || 'free' !== $rule['mode'] || $rule['included'] < 1 ) {
+		throw new RuntimeException( '手本にメッセージ欄がある場合は、基本文字数を1文字以上にした自由文の刺繍ルールを選んでください。' );
+	}
+	$field = &$profile['fields'][ $messages[0] ];
+	$field['label'] = preg_replace( '/（※.*$/u', '', $field['label'] );
+	if ( 1 !== count( array_keys( array_column( $profile['fields'], 'label' ), $field['label'], true ) ) ) {
+		throw new RuntimeException( '刺繍のメッセージ欄と同じ名前の注文欄があります。' );
+	}
+	$field['limit'] = $rule['included'];
+	$field['max'] = $rule['max'];
+	$field['charset'] = $rule['charset'] ?? '';
+	$field['over'] = array( 'base' => 0, 'per' => $rule['fee'], 'unit' => true );
+	if ( $field['when'] ) {
+		foreach ( $profile['fields'] as &$selector ) {
+			if ( $field['when']['label'] !== $selector['label'] ) {
+				continue;
+			}
+			foreach ( $selector['choices'] as &$choice ) {
+				if ( str_contains( $choice['text'], $field['when']['contains'] ) ) {
+					$choice['text'] = preg_replace( '/[0-9０-９]+文字まで/u', $rule['included'] . '文字まで基本料金', $choice['text'] );
+				}
+			}
+			unset( $choice );
+		}
+		unset( $selector );
+	}
+	unset( $field, $profile['version'] );
+	$profile['embroidery'] = $rule;
+	$profile['version'] = substr( hash( 'sha256', wp_json_encode( $profile ) ), 0, 16 );
+	return $profile;
+}
+
 function luna_hqo_save( $id, $profile, $previous ) {
 	$wanted = array( LUNA_HQ_OPTIONS_VERSION => array( 'means' => 2, 'value' => '', 'essential' => 1 ) );
 	foreach ( $profile['fields'] as $field ) {
@@ -196,7 +231,10 @@ function luna_hqo_quote( $rule, $values ) {
 		}
 		$length = mb_strlen( $value, 'UTF-8' );
 		$over = $field['over'];
-		$max = $over ? 1000 : ( $field['limit'] ?? ( 'area' === $field['type'] ? 1000 : 250 ) );
+		$max = $field['max'] ?? ( $over ? 1000 : ( $field['limit'] ?? ( 'area' === $field['type'] ? 1000 : 250 ) ) );
+		if ( 'latin' === ( $field['charset'] ?? '' ) && ! preg_match( '/\A[A-Za-z]+\z/', $value ) ) {
+			throw new RuntimeException( $label . 'は半角英字だけで入力してください。' );
+		}
 		if ( $length > $max || ! preg_match( '/\A[^\x00-\x08\x0B-\x1F\x7F]*\z/u', $value ) ||
 			( 'text' === $field['type'] && str_contains( $value, "\n" ) ) ) {
 			throw new RuntimeException( $label . 'の文字数または入力形式を確認してください。' );
@@ -313,7 +351,7 @@ add_filter( 'usces_order_discount', static fn( $discount, $cart ) => $discount +
 add_filter( 'usces_filter_after_cart_table', static function ( $html ) {
 	global $usces;
 	$fee = luna_hqo_cart_fee( $usces->cart->get_cart() );
-	return $html . ( $fee ? '<p>注文欄の追加料金：' . esc_html( number_format( $fee ) ) . '円</p>' : '' );
+	return $html . ( $fee ? '<p data-luna-order-fields-fee="' . esc_attr( $fee ) . '">注文欄の追加料金：' . esc_html( number_format( $fee ) ) . '円</p>' : '' );
 }, 20 );
 add_filter( 'usces_confirm_discount_label', static function ( $label ) {
 	global $usces;

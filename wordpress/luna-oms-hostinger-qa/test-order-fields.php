@@ -8,6 +8,7 @@ function wp_json_encode( $value ) { return json_encode( $value, JSON_UNESCAPED_U
 function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
 function sanitize_key( $value ) { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $value ) ); }
 require __DIR__ . '/luna-oms-product-options-qa.php';
+require __DIR__ . '/luna-oms-embroidery-qa.php';
 
 function check( $same, $description ) {
 	if ( ! $same ) {
@@ -24,7 +25,7 @@ function rejected( $call, $includes ) {
 	return false;
 }
 
-$catalog = json_decode( file_get_contents( __DIR__ . '/../../oms/builder-products.json' ), true, 512, JSON_THROW_ON_ERROR )['products'];
+$catalog = json_decode( file_get_contents( $argv[1] ?? __DIR__ . '/../../oms/builder-products.json' ), true, 512, JSON_THROW_ON_ERROR )['products'];
 $products = array_column( $catalog, null, 'code' );
 $plush = luna_hqo_profile( $products['2024ag-d5as'] );
 check( count( $plush['fields'] ) === 8, 'all eight plush fields survive reflection' );
@@ -56,6 +57,26 @@ check( rejected( static fn() => luna_hqo_quote( $plush, $invalid ), '金額が�
 $invalid = $values;
 $invalid[ LUNA_HQ_OPTIONS_VERSION ] = 'stale';
 check( rejected( static fn() => luna_hqo_quote( $plush, $invalid ), '開き直し' ), 'stale input definitions are rejected' );
+
+$embroidery = luna_emb_profile( array( 'id' => 'qa-doll', 'name' => '自由文の検証', 'mode' => 'free',
+	'included' => 20, 'max' => 60, 'fee' => 300, 'phrases' => array() ) );
+$linked = luna_hqo_attach_embroidery( $plush, $embroidery );
+check( count( $linked['fields'] ) === 8 && $linked['fields'][6]['id'] === $plush['fields'][6]['id'] &&
+	$linked['fields'][6]['when'] === $plush['fields'][6]['when'] && $linked['version'] !== $plush['version'],
+	'selected rule preserves the eight field identifiers and the existing message condition' );
+$selected = array( LUNA_HQ_OPTIONS_VERSION => $linked['version'] );
+foreach ( $linked['fields'] as $i => $field ) {
+	$selected[ $field['label'] ] = 1 === $i ? end( $field['choices'] )['text'] : $testing[ $i ];
+}
+$message_label = $linked['fields'][6]['label'];
+check( luna_hqo_quote( $linked, $selected )['unit'] === 300, 'linked rule adds the 21st character only once' );
+check( rejected( static fn() => luna_hqo_check_sku( $linked, $selected, $products['2024ag-d5as']['skus'][0]['t'] ), 'Cタイプ' ),
+	'linked rule keeps the source variant restriction' );
+$selected[ $message_label ] = str_repeat( '花', 60 );
+check( luna_hqo_quote( $linked, $selected )['unit'] === 12000, 'selected total maximum permits exactly 60 characters' );
+$selected[ $message_label ] .= '花';
+check( rejected( static fn() => luna_hqo_quote( $linked, $selected ), '文字数' ), 'selected total maximum rejects 61 characters' );
+check( luna_hqo_quote( $plush, $values )['unit'] === 0, 'previous snapshot retains the original terms' );
 
 $mini = luna_hqo_profile( $products['pb-goen'] );
 check( $mini['minimum'] === 10 && $mini['seal'] && count( $mini['fields'][0]['choices'] ) === 10, 'mini seal design and minimum are kept' );
