@@ -68,3 +68,11 @@
     .sheet-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
     .sheet-buttons button { background: var(--ivory-warm); color: var(--forest); border: 1px solid #8b8984; border-radius: 8px; padding: 8px 12px; }
     .sheet-buttons button[type="submit"] { background: var(--forest); color: white; }
+
+    .sheet-form [hidden] { display: none; }
+    .sheet-form details { grid-column: 1 / -1; }
+    .sheet-form summary { cursor: pointer; font-weight: 650; }
+    .sheet-dimensions { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 12px; margin-top: 10px; }
+    .sheet-form [role="status"] { color: #7b3923; }
+    [data-part="order-list"] .batch.sheet-open { background: var(--ivory-warm); color: var(--forest); }
+    [data-part="order-list"] .batch.sheet-open:disabled { opacity: .65; cursor: default; }

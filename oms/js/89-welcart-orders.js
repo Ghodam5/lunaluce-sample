@@ -139,7 +139,7 @@ function renderWelcartExports(host, orders) {
     '件　' + orders.map(order => escapeHtml(order.number)).join('、') + '</p><div class="actions">' +
     '<button type="button" data-action="print-selected-welcart">制作指示書を印刷・PDF保存</button>' +
     '<button type="button" data-action="save-selected-welcart-work">制作指示書を保存（HTML）</button>' +
-    '<button type="button" data-welcart-labels>シールを面付け印刷</button>' +
+    '<button type="button" data-welcart-labels>シール・サンクスカードを面付け印刷</button>' +
     '<button type="button" class="primary" data-welcart-csv-load>送り状CSVを作る</button>' +
     '<button type="button" data-welcart-csv-download hidden>送り状CSVをダウンロード</button></div>' +
     '<p><label>送り状の形式 <select data-welcart-export-format><option value="common">共通CSV</option><option value="b2">ヤマトB2（取込みパターン用）</option></select></label></p>' +
