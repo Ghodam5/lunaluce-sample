@@ -3,6 +3,7 @@
 // 使い方: node --test ops/vps/oms-app/work.test.js
 const test = require('node:test'), a = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), cp = require('node:child_process');
 const W = require('./work.js');
+const { randomUUID } = require('node:crypto');
 
 function start(dir) {
   const port = 18900 + Math.floor(Math.random() * 300);
@@ -130,11 +131,37 @@ test('印刷設定はログインごとに保存し、同時上書きを止め�
       values:{cols:1, rows:3, width:91, height:55, left:15, top:8, gapX:4, gapY:3, size:11} };
     a.equal((await owner.post(endpoint, { kind:'card', revision:null, settings:card })).status, 200);
     a.deepEqual((await owner.get(endpoint)).body.presets.seal.settings, preset);
+    const named = endpoint + '?format=named';
+    const inherited = (await owner.get(named)).body.presets;
+    a.deepEqual(inherited.seal[0], { id:'previous', name:'A4・5列×10行（引き継ぎ）',
+      revision:saved.body.presets.seal.revision, settings:preset });
+    a.deepEqual(inherited.card[0].settings, card);
+    const secondSeal = { id:randomUUID(), kind:'seal', name:'  A5 台紙  ', revision:null,
+      settings:{...preset, paper:'A5', values:{...preset.values, cols:3, rows:7}} };
+    const secondCard = { id:randomUUID(), kind:'card', name:'A4 台紙', revision:null,
+      settings:{...card, paper:'A4', values:{...card.values, cols:2, rows:2}} };
+    const writes = await Promise.all([owner.post(named, secondSeal), owner.post(named, secondCard)]);
+    a.deepEqual(writes.map(response => response.status), [200, 200]);
+    a.equal((await owner.post(named, secondSeal)).body.presets.seal.length, 2, '同じ送信を再実行しても増やさない');
+    a.equal((await owner.post(named, {...secondSeal, id:randomUUID(), name:'Ａ５ 台紙'})).status, 409);
+    a.equal((await owner.post(named, {...secondSeal, id:randomUUID(), name:'別の保存', requireEmpty:true})).status, 409);
+    a.deepEqual((await other.get(named)).body.presets, { seal:[], card:[] });
+    const beforeEdit = (await owner.get(named)).body.presets.seal[1];
+    const change = {...secondSeal, revision:beforeEdit.revision, settings:{...secondSeal.settings, field:'name'} };
+    a.equal((await owner.post(named, change)).status, 200);
+    a.equal((await owner.post(named, {...change, settings:secondSeal.settings})).status, 409);
+    a.deepEqual((await owner.get(named)).body.presets.seal[0], inherited.seal[0]);
+    const oldChange = { kind:'seal', revision:saved.body.presets.seal.revision, settings:{...preset, family:'serif'} };
+    a.equal((await owner.post(endpoint, oldChange)).status, 200);
+    a.equal((await owner.get(named)).body.presets.seal[1].settings.field, 'name', '古い画面で更新しても追加の設定は残る');
     s.p.kill();
     s = await start(dir);
     const reopened = await as(s.url, 'boss', 'admin').get(endpoint);
     a.deepEqual(reopened.body.presets.card.settings, card);
-    a.deepEqual(reopened.body.presets.seal.settings, preset);
+    a.deepEqual(reopened.body.presets.seal.settings, oldChange.settings);
+    const reopenedNamed = (await as(s.url, 'boss', 'admin').get(named)).body.presets;
+    a.deepEqual(reopenedNamed.card.map(record => record.settings), [card, secondCard.settings]);
+    a.deepEqual(reopenedNamed.seal.map(record => record.settings), [oldChange.settings, change.settings]);
   } finally {
     s.p.kill();
   }
