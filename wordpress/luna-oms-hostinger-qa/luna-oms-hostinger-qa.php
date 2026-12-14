@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce OMS 商品反映（Hostinger検証店）
  * Description: 管理者が確認したOMSの商品を検証用Welcartに反映する。
- * Version: 1.0.0
+ * Version: 1.0.1
  */
 defined( 'ABSPATH' ) || exit;
 
@@ -12,6 +12,17 @@ if ( 'methodic-ivory-capybara-47.hostingersite.com' !== wp_parse_url( home_url()
 
 const LUNA_HQ_OMS_ORIGIN = 'https://oms-v2.srv2050136.hstgr.cloud';
 const LUNA_HQ_META = '_luna_oms_hostinger_catalog';
+
+add_filter( 'single_item_stock_field', 'luna_hq_welcart_eta' );
+add_filter( 'single_item_multi_sku_after_field', 'luna_hq_welcart_eta' );
+
+function luna_hq_welcart_eta( $html ) {
+	$saved = get_post_meta( get_queried_object_id(), LUNA_HQ_META, true );
+	if ( is_array( $saved ) && 'wait' === ( $saved['stock'] ?? '' ) && ! empty( $saved['eta'] ) ) {
+		return $html . '<p class="luna-oms-arrival">入荷予定日：' . esc_html( $saved['eta'] ) . '</p>';
+	}
+	return $html;
+}
 
 add_action( 'admin_menu', function () {
 	add_management_page( 'OMS商品反映（Hostinger検証店）', 'OMS商品反映（Hostinger検証店）', 'manage_options', 'luna-oms-hostinger-catalog', 'luna_hq_page' );
@@ -189,9 +200,6 @@ function luna_hq_reflect( $draft, $dry ) {
 			if ( ! empty( $p[ $key ] ) ) {
 				$content .= '<p>' . ( $label ? esc_html( $label ) . '：' : '' ) . nl2br( esc_html( $p[ $key ] ) ) . '</p>';
 			}
-		}
-		if ( 'wait' === $state ) {
-			$content .= '<p>入荷待ち・入荷予定日：' . esc_html( $eta ) . '</p>';
 		}
 		// A draft with an ownership marker can be resumed after a media or SKU write failure.
 		if ( ! $post_id ) {
