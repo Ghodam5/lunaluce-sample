@@ -25,6 +25,20 @@ function rejected( $call, $includes ) {
 	return false;
 }
 
+function check_free_text_variants( $rule, $input, $skus ) {
+	foreach ( array( 'A', 'B', 'C' ) as $index => $type ) {
+		$name = $skus[ $index ]['t'];
+		check( str_contains( $name, $type . '.' ), 'fixture has variant ' . $type );
+		if ( 'C' === $type ) {
+			luna_hqo_check_sku( $rule, $input, $name );
+			echo "PASS free embroidery is accepted for C\n";
+		} else {
+			check( rejected( static fn() => luna_hqo_check_sku( $rule, $input, $name ), 'Cタイプ' ),
+				'free embroidery is rejected for ' . $type );
+		}
+	}
+}
+
 $catalog = json_decode( file_get_contents( $argv[1] ?? __DIR__ . '/../../oms/builder-products.json' ), true, 512, JSON_THROW_ON_ERROR )['products'];
 $products = array_column( $catalog, null, 'code' );
 $plush = luna_hqo_profile( $products['2024ag-d5as'] );
@@ -36,10 +50,7 @@ foreach ( $plush['fields'] as $i => $field ) {
 	$values[ $field['label'] ] = $testing[ $i ];
 }
 check( luna_hqo_quote( $plush, $values )['unit'] === 300, '21st stitch character adds 300 yen per unit' );
-check( rejected( static fn() => luna_hqo_check_sku( $plush, $values, $products['2024ag-d5as']['skus'][0]['t'] ), 'Cタイプ' ),
-	'free embroidery is rejected for plush variant A' );
-check( ! rejected( static fn() => luna_hqo_check_sku( $plush, $values, $products['2024ag-d5as']['skus'][2]['t'] ), 'Cタイプ' ),
-	'free embroidery remains available for plush variant C' );
+check_free_text_variants( $plush, $values, $products['2024ag-d5as']['skus'] );
 $message = $plush['fields'][6]['label'];
 $values[ $message ] = str_repeat( '花', 20 );
 check( luna_hqo_quote( $plush, $values )['unit'] === 0, '20 stitch characters are included' );
@@ -70,8 +81,7 @@ foreach ( $linked['fields'] as $i => $field ) {
 }
 $message_label = $linked['fields'][6]['label'];
 check( luna_hqo_quote( $linked, $selected )['unit'] === 300, 'linked rule adds the 21st character only once' );
-check( rejected( static fn() => luna_hqo_check_sku( $linked, $selected, $products['2024ag-d5as']['skus'][0]['t'] ), 'Cタイプ' ),
-	'linked rule keeps the source variant restriction' );
+check_free_text_variants( $linked, $selected, $products['2024ag-d5as']['skus'] );
 $selected[ $message_label ] = str_repeat( '花', 60 );
 check( luna_hqo_quote( $linked, $selected )['unit'] === 12000, 'selected total maximum permits exactly 60 characters' );
 $selected[ $message_label ] .= '花';
