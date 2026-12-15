@@ -32,7 +32,7 @@ put_oms() {
   if [ -n "$sha" ]; then
     for html in /srv/oms.new/index.html /srv/oms.new/luna_luce_oms_ui_v2.html /srv/oms.new/work.html; do
       [ -f "$html" ] || continue
-      sed -i 's#src="js/\([^"]*\.js\)"#src="js/\1?v='"$sha"'"#g; s#href="css/\([^"]*\.css\)"#href="css/\1?v='"$sha"'"#g' "$html"
+      sed -i 's#src="\(js/[^"]*\.js\|work/[^"]*\.js\)"#src="\1?v='"$sha"'"#g; s#href="\(css/[^"]*\.css\|work/[^"]*\.css\)"#href="\1?v='"$sha"'"#g' "$html"
     done
   fi
   printf '{"ref":"%s","commit":"%s","at":"%s"}\n' "$OMS_REF" "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > /srv/oms.new/version.json
@@ -48,9 +48,19 @@ put_oms "$OMS_SHA"
 echo "OMS画面を取り込みました（${OMS_REF} ${OMS_SHA%"${OMS_SHA#???????}"}）"
 
 # yaml が取り込むのは start.sh・auth.js・auth-pages.js・Caddyfile の4つだけなので、あとから足した部品はここで取り込む（yaml を変えずに済む）
-for f in work.js; do
-  [ -f "$SRC/$f" ] || cp /tmp/ops-src/*/ops/vps/oms-app/$f "$SRC/" 2>/dev/null || echo "$f がありません（工程の記録は使えません）"
-done
+# Docker restart では /tmp が残る。古い work.js を使い回さず、今回取得した
+# アーカイブから必ず更新する。複数候補・コピー失敗なら古い版で起動しない。
+refresh_ops_files() {
+  srcdir=$1
+  destination=$2
+  for f in work.js migrate-print-assignments.js; do
+    set -- "$srcdir"/*/ops/vps/oms-app/"$f"
+    [ "$#" -eq 1 ] && [ -s "$1" ] || return 1
+    cp "$1" "$destination/$f.new" || return 1
+    mv "$destination/$f.new" "$destination/$f" || return 1
+  done
+}
+refresh_ops_files /tmp/ops-src "$SRC"
 
 # oms-work（工程の状態と作業ログ）も止まったら起こし直す。データは oms-auth-data の中の work/
 ( while true; do node "$SRC/work.js" || true; echo "oms-work が止まったので起こし直します"; sleep 2; done ) &
