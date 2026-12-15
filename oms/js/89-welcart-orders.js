@@ -21,6 +21,28 @@ function applyWelcartPrintEdit(order) {
   }) };
 }
 
+async function freshWelcartOrders(orders) {
+  if (!orders.length) return [];
+  if (orders.some(order => order.printOnly)) throw Error('担当注文は面付け印刷から出力してください。');
+  const result = await workApi('GET', '/print-order-edits?orders=' +
+    encodeURIComponent(orders.map(order => order.number).join(',')));
+  if (!Array.isArray(result.edits) || orders.some(order => !result.edits.some(edit =>
+    edit.number === order.number && Number.isSafeInteger(edit.version) && edit.version >= 0))) {
+    throw Error('最新の制作内容を取得できません。');
+  }
+  rememberWelcartPrintEdits(result.edits);
+  for (const order of orders) {
+    const edit = welcartPrintEdits.get(order.number);
+    const ids = order.lines.map(line => String(line.id));
+    if (edit?.order && (!Array.isArray(edit.lineIds) || edit.lineIds.length !== ids.length ||
+      edit.order.lines.length !== ids.length || new Set(ids).size !== ids.length ||
+      ids.some(id => !edit.lineIds.includes(id)))) {
+      throw Error('注文の明細が変わりました。受注一覧を読み直してください。');
+    }
+  }
+  return orders.map(applyWelcartPrintEdit);
+}
+
 function showWelcartPrintEdit(order) {
   const current = applyWelcartPrintEdit(order);
   state.welcartOrders = state.welcartOrders.map(item => item.id === current.id ? current : item);
@@ -122,7 +144,7 @@ function welcartWorkOrder(order) {
 
 function openWelcartDetails(id) {
   const order = state.welcartOrders.find(item => item.id === id);
-  if (!order) return;
+  if (!order || order.printOnly) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'panel';
   dialog.style.maxWidth = 'min(48rem, 94vw)';
@@ -221,11 +243,16 @@ function wireWelcartProductionEdit(dialog, order) {
   reset.addEventListener('click', () => saveEdit(true));
 }
 
-function printWelcartOrders(orders) {
-  if (orders.length) printWorkOrderDocument(orders.map(welcartWorkOrder).join('<hr>'));
+async function printWelcartOrders(orders) {
+  try {
+    const fresh = await freshWelcartOrders(orders);
+    if (fresh.length) printWorkOrderDocument(fresh.map(welcartWorkOrder).join('<hr>'));
+  } catch (error) { showToast(error.message); }
 }
 
-function downloadWelcartWork(orders) {
+async function downloadWelcartWork(orders) {
+  try { orders = await freshWelcartOrders(orders); }
+  catch (error) { showToast(error.message); return; }
   if (!orders.length) return;
   const body = '<!doctype html><html lang="ja"><meta charset="utf-8"><title>Welcart 制作指示書</title>' +
     '<style>body{font:16px/1.5 sans-serif;margin:2rem auto;padding:0 1rem;max-width:52rem}' +
@@ -353,16 +380,14 @@ async function startWelcartOrders() {
           if (result.ok !== true || !Array.isArray(result.orders)) throw new Error('Invalid assignment response');
           state.assignedWelcart = true;
           state.welcartOrders = result.orders;
-          state.welcartNotice = '<p class="hint">担当のWelcart受注です。注文を選ぶと共通用紙で面付け印刷できます。</p>';
+          state.welcartNotice = '<p class="hint">担当のWelcart受注です。注文を選ぶと共通用紙で面付け印刷できます。</p>' +
+            (result.blocked ? '<p class="hint" role="status">明細を照合できない担当注文があります。管理者に担当の再登録を依頼してください。</p>' : '');
         }
       } else {
         if (!response.ok) throw new Error('Cannot load Welcart orders');
         const result = await response.json();
         if (result.result !== 'ok' || !Array.isArray(result.orders)) throw new Error('Invalid order response');
-        const editResult = await workApi('GET', '/print-order-edits?orders=' +
-          encodeURIComponent(result.orders.map(order => order.number).join(',')));
-        rememberWelcartPrintEdits(editResult.edits);
-        state.welcartOrders = result.orders.map(applyWelcartPrintEdit);
+        state.welcartOrders = await freshWelcartOrders(result.orders);
         state.welcartNotice = result.orders.length >= 100
           ? '<p class="hint">Welcartの取り込みは最新100件を表示しています。</p>' : '';
       }

@@ -100,6 +100,7 @@ function printSheetFieldKind(label) {
 function printSheetLegacyContent(value) {
   const text = value.replace(/\r\n?/g, '\n');
   const header = /^([^：:\n]{1,200})[：:](.*)$/;
+  const contact = /^(?:(?:お届け先|配送先|送付先|ご注文者|購入者|お客様)の?)?(?:住所|郵便番号|電話番号|電話|携帯番号|メールアドレス|メール|address|postal(?: code)?|phone|tel|e-?mail)$/i;
   const control = /確認|同意|料金|手数料|送料|選択|納期|お急ぎ|お届け|配送|表書き|デザイン|個以上|数量|四字熟語|生年月日|イニシャル|体重|身長|カラー|色|包装|のし|フォント|書体|書式|条件|サイズ|希望|刺繍受付版/;
   // The previous single-line checkout used a spaced full-width slash between labeled fields.
   const records = text.split('\n').flatMap(line => {
@@ -107,7 +108,7 @@ function printSheetLegacyContent(value) {
     const labels = segments.map(segment => header.exec(segment)?.[1].trim() || '');
     const startsWithMeasurement = /^(?:イニシャル|生年月日|体重|身長)/.test(labels[0]);
     return segments.length > 1 && startsWithMeasurement &&
-      labels.every(label => printSheetFieldKind(label) || control.test(label)) ? segments : [line];
+      labels.every(label => printSheetFieldKind(label) || control.test(label) || contact.test(label)) ? segments : [line];
   });
   const parts = [];
   let current = null;
@@ -120,7 +121,7 @@ function printSheetLegacyContent(value) {
       current = { kind, text: field[2] };
       parts.push(current);
       hasHeader = true;
-    } else if (control.test(label) || (field && !current && records.length === 1)) {
+    } else if (contact.test(label) || control.test(label) || (field && !current && records.length === 1)) {
       current = null;
       hasHeader = true;
     } else if (current) {
@@ -195,7 +196,28 @@ function printSheetPreview(layout, win = openPrintSheetWindow(), refresh, notice
   win.document.close();
   const controls = win.document.querySelector('button');
   const status = win.document.querySelector('[role="status"]');
+  let checking = false;
+  let invalid = false;
+  if (refresh) {
+    // Also keep browser-menu/Ctrl+P printing blank until the OMS button authorizes this print.
+    // This is a UI safeguard, not revocation of a PDF or text already delivered.
+    const guard = win.document.createElement('style');
+    guard.textContent = '@media print{body:not(.oms-print-authorized) main{display:none!important}}';
+    win.document.head.appendChild(guard);
+  }
+  function invalidate(message) {
+    invalid = true;
+    win.document.querySelector('main').replaceChildren();
+    status.textContent = message + ' プレビューを開き直してください。';
+    controls.disabled = true;
+  }
+  function authorizedPrint() {
+    const body = win.document.body;
+    body.classList.add('oms-print-authorized');
+    try { win.print(); } finally { body.classList.remove('oms-print-authorized'); }
+  }
   function checkFit() {
+    if (invalid || checking) return false;
     const cells = [...win.document.querySelectorAll('.sheet-cell:not(.is-empty)')];
     const overflowing = cells.findIndex(cell => {
       const style = win.getComputedStyle(cell);
@@ -215,6 +237,7 @@ function printSheetPreview(layout, win = openPrintSheetWindow(), refresh, notice
       win.print();
       return;
     }
+    checking = true;
     controls.disabled = true;
     status.textContent = '注文の最新内容を確認しています。';
     try {
@@ -223,10 +246,11 @@ function printSheetPreview(layout, win = openPrintSheetWindow(), refresh, notice
         printSheetPreview(updated, win, refresh, '制作内容が更新されました。表示を確認してから印刷してください。');
         return;
       }
-      if (checkFit()) win.print();
+      checking = false;
+      if (checkFit()) authorizedPrint();
     } catch (error) {
-      status.textContent = error.message;
-      controls.disabled = false;
+      checking = false;
+      invalidate(error.message);
     }
   });
 }
@@ -303,6 +327,11 @@ async function requestPrintPresets(update, scope = 'personal') {
 function openLabelSheet(orders, initialKind = 'seal') {
   let lines = printSheetLines(orders);
   const assigned = orders.every(order => order.printOnly);
+  const imported = orders.every(order => Array.isArray(order.lines) && typeof order.number === 'string');
+  if (orders.some(order => order.printOnly) && !assigned) {
+    showToast('担当注文と通常注文を同時に印刷できません。選び直してください。');
+    return;
+  }
   const dialog = document.createElement('dialog');
   dialog.className = 'sheet-dialog';
   dialog.setAttribute('aria-label', 'シール・サンクスカードの面付け印刷');
@@ -582,7 +611,8 @@ function openLabelSheet(orders, initialKind = 'seal') {
     controls.printWorker.replaceChildren(new Option('作業員を選ぶ', ''), ...workers.map(worker =>
       new Option(worker.display + '（' + worker.name + '）', worker.name)));
     controls.printWorker.value = workers.some(worker => worker.name === uniform) ? uniform : '';
-    assignmentNote.textContent = uniform ?
+    assignmentNote.textContent = assignments.some(order => order.needsRefresh) ?
+      '明細が更新されています。担当をもう一度登録してください。' : uniform ?
       '現在の担当は「' + (workers.find(worker => worker.name === uniform)?.display || uniform) + '」です。' :
       assigned.size > 1 ? '選んだ注文の担当設定はそれぞれ異なります。' : '選んだ注文には担当が登録されていません。';
   }
@@ -603,7 +633,8 @@ function openLabelSheet(orders, initialKind = 'seal') {
     try {
       const result = await workApi('POST', '/print-assignments', {
         action, worker: controls.printWorker.value, expected: assignmentState.assignments,
-        orders: action === 'assign' ? orders.map(order => ({ number: order.number, lines: printSheetLines([order], { original: true }) })) : []
+        orders: action === 'assign' ? orders.map(order => ({ number: order.number, lineIds: order.lines.map(line => String(line.id)),
+          lines: printSheetLines([order], { original: true }) })) : []
       });
       await readAssignments();
       status.textContent = result.count + '件の注文の担当を' + (action === 'assign' ? '登録しました。' : '解除しました。');
@@ -711,12 +742,13 @@ function openLabelSheet(orders, initialKind = 'seal') {
     let win;
     try {
       let refresh;
-      if (assigned) {
+      if (assigned || imported) {
         win = openPrintSheetWindow();
         setBusy(true);
         status.textContent = '担当注文の最新内容を確認しています。';
         const numbers = orders.map(order => order.number);
         const fetchLines = async () => {
+          if (!assigned) return printSheetLines(await freshWelcartOrders(orders));
           const { orders: current } = await workApi('GET', '/print-assignments');
           const available = new Map(current.map(order => [order.number, order]));
           if (numbers.some(number => !available.has(number))) {
@@ -743,7 +775,7 @@ function openLabelSheet(orders, initialKind = 'seal') {
       win?.close();
       status.textContent = error.message;
     } finally {
-      if (assigned) setBusy(false);
+      if (assigned || imported) setBusy(false);
     }
   });
   document.body.appendChild(dialog);

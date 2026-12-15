@@ -1,0 +1,53 @@
+name: OMS QR, print and data migration validation
+on:
+  push:
+    branches:
+      - codex/oms-qr-regression-20261215-app
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: qa-only-not-a-production-secret
+          MYSQL_DATABASE: oms_intake_test_qr
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pqa-only-not-a-production-secret"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: df7cc2c32bb8c1e6584257dd96e93c31e6843a3f
+          path: oms-server
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Dedicated dependencies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/oms-qa" playwright mysql2
+          node "$RUNNER_TEMP/oms-qa/node_modules/playwright/cli.js" install --with-deps chromium
+          sudo apt-get install -y poppler-utils
+      - name: Install test schema
+        run: |
+          for f in ops/welcart-intake/0*.sql; do
+            MYSQL_PWD=qa-only-not-a-production-secret mysql -h 127.0.0.1 -uroot oms_intake_test_qr < "$f"
+          done
+      - name: Node 22, isolated MySQL 8.4 and migration
+        env:
+          OMS_TEST_MYSQL: mysql://root:qa-only-not-a-production-secret@127.0.0.1:3306/oms_intake_test_qr
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/oms-qa/node_modules"
+          node --test tools/print-sheet-content.test.cjs ops/welcart-intake/intake.test.cjs oms-server/ops/vps/oms-app/work.test.js oms-server/ops/vps/oms-app/auth.test.js oms-server/ops/vps/oms-app/migrate-print-assignments.test.js
+      - name: Real Chromium PDF and mobile QR work page
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/oms-qa/node_modules"
+          export OMS_QA_WORK_JS="$GITHUB_WORKSPACE/oms-server/ops/vps/oms-app/work.js"
+          node tools/print-sheet-browser-regression.cjs
+          node tools/qr-assignment-browser-regression.cjs

@@ -4,7 +4,7 @@
 // - 「PDF保存」「PDF印刷」「スマホで作業開始」の3つのボタン（受注明細の「この注文の出力」）
 // - 工程の段階（新規受付→…→梱包・出荷済）を変えたら作業ログに残す
     const PII_HIDDEN_TEXT = '（作業員には表示しません）';
-    const WORKER_TABS = ['dashboard', 'worklog'];
+    const WORKER_TABS = ['dashboard']; // 専用QR作業画面へのリンクを担当一覧に表示
     // 作業員でログインしているとき true。住所・電話・メール・お届け先を出さない（お名前は名入れに要るので出す）
     function piiHidden() { return !!(state.me && state.me.role === 'worker'); }
     function piiText(v) { return piiHidden() ? PII_HIDDEN_TEXT : v; }
@@ -49,6 +49,49 @@
       if (!workServerOn() || !order) return Promise.resolve(null);
       return workApi('POST', '/card', { card: workCardOf(order) });
     }
+    // QRカードの担当は、Welcart面付け印刷とは別に管理者が指定する。
+    function mountQrAssignment(host, orders, status) {
+      if (!workServerOn() || state.me?.role !== 'admin') return;
+      const box = document.createElement('div');
+      box.className = 'wk-cm';
+      box.innerHTML = '<label>QR作業担当 <select aria-label="QR作業担当" disabled><option value="">読み込み中</option></select></label>' +
+        '<button type="button" data-qr-assign disabled>担当登録</button><button type="button" data-qr-release disabled>担当解除</button><p role="status"></p>';
+      host.appendChild(box);
+      const select = box.querySelector('select'), assign = box.querySelector('[data-qr-assign]'),
+        release = box.querySelector('[data-qr-release]'), note = box.querySelector('p');
+      let saved, busy = false;
+      const enable = () => {
+        select.disabled = busy || !saved;
+        assign.disabled = busy || !saved || !select.value;
+        release.disabled = busy || !saved?.assignments.some(row => row.worker);
+      };
+      async function refresh() {
+        saved = null; enable();
+        try {
+          saved = await workApi('GET', '/qr-assignments?ids=' + encodeURIComponent(orders.map(o => o.id).join(',')));
+          select.replaceChildren(new Option('作業員を選択', ''), ...saved.workers.map(w => new Option(w.display, w.name)));
+          const current = [...new Set(saved.assignments.map(a => a.worker))];
+          if (current.length === 1 && saved.workers.some(w => w.name === current[0])) select.value = current[0];
+          note.textContent = current.length > 1 ? '注文ごとに担当が異なります。' : current[0] ? '担当登録済み' : '未担当です。担当を登録するとQRで開けます。';
+        } catch (e) { note.textContent = e.message; }
+        enable();
+      }
+      async function submit(action) {
+        if (busy || !saved || action === 'assign' && !select.value) return;
+        busy = true; enable();
+        try {
+          await Promise.all(orders.map(sendWorkCard));
+          await workApi('POST', '/qr-assignments', { action, worker: select.value, expected: saved.assignments });
+          await refresh();
+          if (status) status.textContent = action === 'assign' ? '担当を登録しました。担当作業員がQRで開けます。' : '担当を解除しました。';
+        } catch (e) { await refresh(); note.textContent = e.message; }
+        finally { busy = false; enable(); }
+      }
+      select.addEventListener('change', enable);
+      assign.addEventListener('click', () => submit('assign'));
+      release.addEventListener('click', () => submit('release'));
+      refresh();
+    }
     // 工程の段階を変えたら作業ログに残す（サーバーが無いときは何もしない）
     function workLogStatus(order, from, to) {
       if (!workServerOn() || !order || from === to || piiHidden()) return;
@@ -82,7 +125,8 @@
         (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(function () { showToast('作業画面のリンクをコピーしました'); }, function () { showToast(link); });
       });
       const st = host.querySelector('.wk-state');
-      if (workServerOn()) sendWorkCard(order).then(function () { st.textContent = '準備できました。スマホで開けます。'; }, function (e) { st.textContent = '作業カードを送れませんでした: ' + e.message; st.classList.add('is-ng'); });
+      mountQrAssignment(host.querySelector('.wk-sheet'), [order], st);
+      if (workServerOn()) sendWorkCard(order).then(function () { st.textContent = '準備できました。QRは担当登録済みの作業員が開けます。'; }, function (e) { st.textContent = '作業カードを送れませんでした: ' + e.message; st.classList.add('is-ng'); });
     }
 
     // 受注明細の「作業の記録」（工程の進み具合とログ。VPSのOMSで開いたときだけ）

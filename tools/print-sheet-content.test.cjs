@@ -140,3 +140,76 @@ test('the team selector reads the shared library and identifies read-only accoun
   assert.equal(team.management.card.preferred,'previous');
 });
 
+
+test('regression: a labelled contact field following a name is not printed', () => {
+  const raw = 'お名前：TEST-NAME\n住所：DUMMY-ADDRESS\n電話番号：DUMMY-PHONE\n自由文：TEST-MESSAGE';
+  assert.deepEqual(results([line(1,{'名入れのお名前':raw})]), ['TEST-NAME\nTEST-MESSAGE']);
+});
+
+function previewMock() {
+  const classes = new Set(), events = [], calls = [];
+  let button, main, status;
+  const doc = {
+    open() {
+      button = {disabled:true,addEventListener(type,listener){this.click=listener;}};
+      main = {removed:false,replaceChildren(){this.removed=true;}};
+      status = {textContent:''}; classes.clear();
+    }, write(html){calls.push(html);}, close(){},
+    createElement(){return {};}, head:{appendChild(style){events.push(style.textContent);}},
+    body:{classList:{add:v=>classes.add(v),remove:v=>classes.delete(v)}},
+    querySelector(s){return s==='button'?button:s==='main'?main:status;},
+    querySelectorAll(){return [];}, fonts:{ready:Promise.resolve()}
+  };
+  const win={document:doc,print(){events.push(classes.has('oms-print-authorized')?'authorized-print':'unprotected-print');}};
+  return {win,events,calls,get button(){return button;},get main(){return main;},get status(){return status;},classes};
+}
+test('regression: revoked or failed live refresh disables output and removes stale preview', async () => {
+  const mock = previewMock();
+  print.printSheetPreview({html:'OLD'},mock.win,async()=>{throw Error('担当解除');});
+  await Promise.resolve();
+  await mock.button.click();
+  assert.equal(mock.button.disabled,true);
+  assert.equal(mock.main.removed,true);
+  assert.match(mock.status.textContent,/担当解除/);
+  assert.ok(!mock.events.includes('authorized-print'));
+  assert.match(mock.events[0], /@media print.*oms-print-authorized/);
+});
+test('regression: changed preview requires another confirmation, then authorizes only that print', async () => {
+  const mock=previewMock();
+  let count=0;
+  print.printSheetPreview({html:'OLD'},mock.win,async()=>++count===1?{html:'NEW'}:null);
+  await Promise.resolve();
+  await mock.button.click();
+  await Promise.resolve();
+  assert.deepEqual(mock.calls,['OLD','NEW']);
+  assert.ok(!mock.events.includes('authorized-print'));
+  await mock.button.click();
+  assert.equal(mock.events.filter(v=>v==='authorized-print').length,1);
+  assert.equal(mock.classes.size,0);
+});
+test('regression: concurrent refresh cannot trigger another print while pending', async () => {
+  const mock=previewMock();
+  let finish, count=0;
+  print.printSheetPreview({html:'CURRENT'},mock.win,()=>{count++;return new Promise(r=>{finish=r;});});
+  await Promise.resolve();
+  const pending=mock.button.click();
+  await mock.button.click();
+  assert.equal(count,1);
+  finish(null); await pending;
+  assert.equal(mock.events.filter(v=>v==='authorized-print').length,1);
+});
+test('regression: staff fetches latest edit by line ID and rejects missing response', async () => {
+  const order={id:'1',number:'910003',lines:[{id:'A',quantity:1},{id:'B',quantity:2}]};
+  const edit={number:order.number,version:2,lineIds:['B','A'],changed:['A'],
+    order:{lines:[{quantity:99,parts:[]},{quantity:3,parts:[{kind:'name',text:'NEW'}]}]}};
+  let response=[edit], calls=0;
+  const ctx=vm.createContext({state:{},workApi:async()=>{calls++;return {edits:response};}});
+  vm.runInContext(fs.readFileSync(require.resolve('../oms/js/89-welcart-orders.js'),'utf8'),ctx);
+  const result=await ctx.freshWelcartOrders([order]);
+  assert.equal(result[0].lines[0].production.quantity,3);
+  assert.equal(result[0].lines[1].production,undefined);
+  assert.equal((await ctx.freshWelcartOrders([])).length,0);
+  assert.equal(calls,1);
+  response=[];
+  await assert.rejects(ctx.freshWelcartOrders([order]),/最新の制作内容/);
+});

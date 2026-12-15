@@ -9,9 +9,18 @@
   let orderId = params.get('o') || '';
   let view = null, armed = '', timer = 0;
   // この作業表の注文（作業QR表の「スマホで作業」から開いたとき）
-  const list = (params.get('l') || '').split(',').map(s => s.trim()).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).slice(0, 80);
-  const names = {}; // 注文番号 → { productName, coupleNames, sku }
-  let progress = {}, listOpen = false, listQ = '';
+  let list = (params.get('l') || '').split(',').map(s => s.trim()).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).slice(0, 80);
+  const names = Object.create(null); // 注文番号 → { productName, coupleNames, sku }
+  let progress = {}, listOpen = false, listQ = '', worker = false;
+  async function refreshAssignmentList() {
+    if (!worker) return;
+    const {ids} = await api('GET', '/qr-assignments');
+    const allowed = new Set(ids);
+    list = params.has('l') ? list.filter(id => allowed.has(id)) : ids;
+    for (const id of Object.keys(names)) if (!allowed.has(id)) delete names[id];
+    if (orderId && !allowed.has(orderId)) throw Error('この注文は現在の担当ではありません。');
+  }
+  function inaccessible(error) { view = null; armed = ''; paintFind(error.message); }
   const hrefOf = id => '?o=' + encodeURIComponent(id) + (list.length ? '&l=' + list.map(encodeURIComponent).join(',') : '');
   function go(id) { location.href = hrefOf(id); }
 
@@ -146,21 +155,25 @@
       const s = r.card.steps.find(x => x.id === id);
       toast((s ? s.label : '') + (done ? 'を「済」にしました' : 'の「済」を取り消しました'));
       if (done && navigator.vibrate) navigator.vibrate(30);
-    }).catch(e => { toast(e.message, true); paint(); });
+    }).catch(e => { if (worker) inaccessible(e); else { toast(e.message, true); paint(); } });
   }
   function comment() {
     const text = document.getElementById('cm-text').value.trim();
     if (!text) { toast('コメントを入れてください', true); return; }
     api('POST', '/comment', { id: orderId, step: document.getElementById('cm-step').value, text }).then(r => { view = r; paint(); toast('コメントを残しました'); })
-      .catch(e => toast(e.message, true));
+      .catch(e => { if (worker) inaccessible(e); else toast(e.message, true); });
   }
-  function load() {
-    if (!orderId) { paintFind(''); return; }
-    api('GET', '/order?id=' + encodeURIComponent(orderId)).then(r => { view = r; paint(); }).catch(e => paintFind(e.message));
+  async function load() {
+    try {
+      await refreshAssignmentList();
+      if (!orderId) { view = null; paintFind(''); return; }
+      view = await api('GET', '/order?id=' + encodeURIComponent(orderId)); paint();
+    } catch (e) { inaccessible(e); }
   }
-  api('GET', '/me').then(r => {
+  api('GET', '/me').then(async r => {
+    worker = r.me.role === 'worker';
     document.getElementById('who').innerHTML = esc(r.me.display) + '　<a href="/oms/">OMS</a>';
-    load();
+    await load();
     if (list.length) api('GET', '/states').then(s => { progress = s.states || {}; repaint(); }).catch(() => {});
   }).catch(e => { app.innerHTML = '<p class="ng">' + esc(e.message) + '</p>'; });
   // ほかの人が押した分も見えるように、画面を開いている間は30秒ごとに読み直す（入力中は待つ）
@@ -169,6 +182,7 @@
     const a = document.activeElement;
     if (a && (a.id === 'cm-text' || a.id === 'cm-step' || a.id === 'bt-q') || armed) return;
     if (list.length) api('GET', '/states').then(s => { progress = s.states || {}; }).catch(() => {});
-    api('GET', '/order?id=' + encodeURIComponent(orderId)).then(r => { view = r; paint(); }).catch(() => {});
+    load();
   }, 30000);
 })();
+

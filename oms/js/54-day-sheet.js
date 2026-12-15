@@ -21,6 +21,7 @@
         '<div class="ds-btns"><button type="button" class="wo-btn" data-ds="print">PDF印刷</button><a class="wo-btn is-qr" data-ds="phone" href="#" target="_blank" rel="noopener">このPC・スマホ・タブレットで作業画面を開く</a><button type="button" class="wo-btn is-show" data-ds="show">QRコードを画面に出す</button></div>' +
         '<p class="wk-state" role="status"></p><div class="ds-show"></div><button type="button" class="wk-close" data-ds="close">閉じる</button></div>';
       const status = host.querySelector('.wk-state');
+      mountQrAssignment(host.querySelector('.wk-sheet'), list, status);
       host.querySelector('[data-ds="close"]').addEventListener('click', function () { host.hidden = true; });
       host.onclick = function (e) { if (e.target === host) host.hidden = true; };
       host.querySelector('[data-ds="print"]').addEventListener('click', function () { printDaySheet(list, status); });
@@ -92,3 +93,4 @@
         window.print();
       }, function () { /* 状態の欄に出した */ });
     }
+
