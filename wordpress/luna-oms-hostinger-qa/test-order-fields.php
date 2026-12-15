@@ -3,7 +3,17 @@
 define( 'ABSPATH', __DIR__ );
 function home_url() { return 'https://methodic-ivory-capybara-47.hostingersite.com'; }
 function wp_parse_url( $url, $part ) { return parse_url( $url, $part ); }
-function add_filter( ...$args ) {}
+function add_filter( ...$args ) {
+	if ( 'usces_filter_cart_check' === $args[0] ) {
+		$GLOBALS['cart_checks'][] = $args[1];
+	}
+}
+function get_post_meta( $id, $key, $single ) {
+	return $GLOBALS['test_post_meta'][$id][$key] ?? null;
+}
+function usces_get_sku( $id, $sku ) {
+	return $GLOBALS['test_skus'][$id][$sku] ?? null;
+}
 function wp_json_encode( $value ) { return json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ); }
 function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
 function sanitize_key( $value ) { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $value ) ); }
@@ -99,3 +109,37 @@ check( luna_hqo_quote( $rule, array( LUNA_HQ_OPTIONS_VERSION => $rule['version']
 	$rule['fields'][1]['label'] => '希望しない※SDGsに協力', $rule['fields'][2]['label'] => '御礼' ) )['unit'] === 0, 'noshi fields and selected values validate' );
 check( luna_hqo_values( array( 'field' => urlencode( "おめでとう & ありがとう\r\n二行目" ) ), true )['field'] ===
 	"おめでとう & ありがとう\n二行目", 'original text and ampersands are preserved across cart serialization' );
+
+$selected[ $message_label ] = str_repeat( '花', 21 );
+$GLOBALS['test_post_meta'][1]['_luna_oms_hostinger_catalog']['orderFields'] = $linked;
+$GLOBALS['test_skus'][1]['test-c'] = array( 'name' => $products['2024ag-d5as']['skus'][2]['t'], 'price' => 1000 );
+$cart_line = array(
+	'post_id' => 1,
+	'sku' => 'test-c',
+	'options' => array_combine( array_map( 'urlencode', array_keys( $selected ) ), array_map( 'urlencode', $selected ) ),
+	'quantity' => max( 1, $linked['minimum'] ),
+	'price' => 1300,
+);
+$usces = (object) array( 'cart' => new class {
+	public $lines;
+	public function get_cart() {
+		return $this->lines;
+	}
+} );
+$check_cart = static function ( $message, $lines ) use ( $usces ) {
+	$usces->cart->lines = $lines;
+	foreach ( $GLOBALS['cart_checks'] as $callback ) {
+		$message = $callback( $message );
+	}
+	return $message;
+};
+check( '' === $check_cart( '', array( $cart_line ) ), 'checkout accepts a current cart at the quoted price' );
+$old_cart = $cart_line;
+$old_cart['options'][ urlencode( LUNA_HQ_OPTIONS_VERSION ) ] = urlencode( $plush['version'] );
+check( str_contains( $check_cart( '', array( $old_cart ) ), '商品ページから入れ直し' ),
+	'checkout requests re-entry for the previous cart version' );
+$old_cart['options'] = array();
+check( str_contains( $check_cart( '', array( $old_cart ) ), '商品ページから入れ直し' ),
+	'checkout requests re-entry for a cart without an acceptance version' );
+check( str_contains( $check_cart( '', array( array_replace( $cart_line, array( 'price' => 1000 ) ) ) ), '商品ページから入れ直し' ),
+	'checkout rejects a cart whose price excludes the embroidery fee' );
