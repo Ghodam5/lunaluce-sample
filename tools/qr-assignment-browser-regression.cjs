@@ -27,10 +27,12 @@ const {once}=require('node:events');
     server=http.createServer(async(req,res)=>{
       try{
         const u=new URL(req.url,'http://localhost');
-        if(u.pathname.startsWith('/work-api/')){
+        if(u.pathname==='/admin-fixture'){res.writeHead(200,{'content-type':'text/html'});res.end('<main id="qr-form"></main><p id="result"></p>');return;}
+        if(u.pathname.startsWith('/work-api/')||u.pathname.startsWith('/admin-api/')){
           const chunks=[];for await(const c of req)chunks.push(c);
           const body=chunks.length?JSON.parse(Buffer.concat(chunks)):undefined;
-          const r=await request(u.pathname.replace('/work-api','')+u.search,req.method,body,'worker','testworker');
+          const isAdmin=u.pathname.startsWith('/admin-api/');
+          const r=await request(u.pathname.replace(/^\/(?:work|admin)-api/,'')+u.search,req.method,body,isAdmin?'admin':'worker',isAdmin?'testadmin':'testworker');
           res.writeHead(r.status,{'content-type':'application/json'});res.end(JSON.stringify(r.body));return;
         }
         const p=path.resolve(__dirname,'..','.'+u.pathname);
@@ -41,6 +43,24 @@ const {once}=require('node:events');
     });
     server.listen(0,'127.0.0.1');await once(server,'listening');
     browser=await chromium.launch({headless:true,args:['--no-sandbox'],...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
+    const adminPage=await browser.newPage();
+    await adminPage.goto('http://127.0.0.1:'+server.address().port+'/admin-fixture');
+    await adminPage.addScriptTag({path:path.join(__dirname,'../oms/js/52-work-log.js')});
+    await adminPage.evaluate(()=>{
+      window.state={me:{role:'admin'}};
+      window.workApi=async(method,p,body)=>{
+        const r=await fetch('/admin-api'+p,{method,headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined}),v=await r.json();
+        if(!r.ok||!v.ok)throw Error(v.error);return v;
+      };
+      // Fixture cards were already created through actual server.
+      window.sendWorkCard=async()=>true;
+      mountQrAssignment(document.getElementById('qr-form'),[{id:'QR-A'}],document.getElementById('result'));
+    });
+    await adminPage.getByRole('button',{name:'担当解除'}).click();
+    await adminPage.getByText('担当を解除しました。',{exact:true}).waitFor();
+    await adminPage.getByRole('combobox',{name:'QR作業担当'}).selectOption('testworker');
+    await adminPage.getByRole('button',{name:'担当登録'}).click();
+    await adminPage.getByText('担当を登録しました。担当作業員がQRで開けます。',{exact:true}).waitFor();
     const page=await browser.newPage({viewport:{width:390,height:844}});
     const url='http://127.0.0.1:'+server.address().port+'/oms/work.html';
     await page.goto(url+'?o=QR-A&l=QR-A,QR-B');
@@ -58,6 +78,6 @@ const {once}=require('node:events');
     await page.goto(url+'?o=QR-B');
     await page.getByText('この注文は現在の担当ではありません。',{exact:true}).waitFor();
     assert.doesNotMatch(await page.locator('#app').innerText(),/OTHER-PRODUCT/);
-    console.log('PASS: QR landing, scoped list, step, comment and revocation in Chromium');
+    console.log('PASS: admin QR assignment UI, QR landing, scoped list, step, comment and revocation in Chromium');
   }finally{if(browser)await browser.close();if(server)server.close();if(work)work.kill();fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: df7cc2c32bb8c1e6584257dd96e93c31e6843a3f
+          ref: ecfa0a00e97dc52bd90edb09ce651a67786d95fe
           path: oms-server
       - uses: actions/setup-node@v4
         with:
@@ -44,7 +44,7 @@ jobs:
           OMS_TEST_MYSQL: mysql://root:qa-only-not-a-production-secret@127.0.0.1:3306/oms_intake_test_qr
         run: |
           export NODE_PATH="$RUNNER_TEMP/oms-qa/node_modules"
-          node --test tools/print-sheet-content.test.cjs ops/welcart-intake/intake.test.cjs oms-server/ops/vps/oms-app/work.test.js oms-server/ops/vps/oms-app/auth.test.js oms-server/ops/vps/oms-app/migrate-print-assignments.test.js
+          node --test tools/print-sheet-content.test.cjs ops/welcart-intake/intake.test.cjs oms-server/ops/vps/oms-app/work.test.js oms-server/ops/vps/oms-app/auth.test.js oms-server/ops/vps/oms-app/migrate-print-assignments.test.js oms-server/ops/vps/oms-app/start.test.js
       - name: Real Chromium PDF and mobile QR work page
         run: |
           export NODE_PATH="$RUNNER_TEMP/oms-qa/node_modules"
