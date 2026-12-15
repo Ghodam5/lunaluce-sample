@@ -108,6 +108,23 @@ function displayOf(user) {
 // ---- 作業カード（住所・電話・メールは持たない。ここに無い項目は捨てる） ----
 const CARD_FIELDS = { id: 64, channelLabel: 40, productName: 120, sku: 60, qty: 8, coupleNames: 120, customerName: 80, weddingDate: 20, deliveryDate: 20, orderDate: 20, headerMsg: 120, design: 120, noshi: 120, warning: 300, rush: 5, status: 40 };
 const NOT_ALLOWED = /住所|address|postal|郵便|電話|phone|tel|mail|メール/i;
+function contactText(s) {
+  const v = String(s || '').normalize('NFKC');
+  return printContactLabel.test(v) || /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(v) ||
+    /(?:^|[^\d])(?:\+81[- ()]*|0)\d{1,4}[- ()]+\d{1,4}[- ()]+\d{3,4}(?:$|[^\d])/.test(v) ||
+    /(?:^|[^\d])0[789]0[- ]?\d{4}[- ]?\d{4}(?:$|[^\d])/.test(v) ||
+    /〒\s*\d{3}[- ]?\d{4}/.test(v);
+}
+function workerCard(card) {
+  return card ? cleanCard(card) : null;
+}
+function workerLog(entry) {
+  const out = {...entry};
+  for (const key of ['text','from','to','productName','sku','coupleNames','customerName','stepLabel']) {
+    if (contactText(out[key])) delete out[key];
+  }
+  return out;
+}
 // 写真はサイトの images/ と OMS の miniseal/ の中だけ（.. で外に出るものは捨てる）
 function imgSrc(v) {
   const s = String(v || '').slice(0, 300);
@@ -119,16 +136,16 @@ function cleanCard(raw) {
   const c = {};
   for (const [k, max] of Object.entries(CARD_FIELDS)) {
     if (raw[k] === undefined || raw[k] === null || raw[k] === '') continue;
-    c[k] = String(raw[k]).slice(0, max);
+    if (!contactText(raw[k])) c[k] = String(raw[k]).slice(0, max);
   }
   if (!ID_RE.test(c.id || '')) throw Error('注文番号が不正です');
   c.steps = (Array.isArray(raw.steps) ? raw.steps : []).slice(0, 20).map(s => ({ id: String(s && s.id || ''), label: String(s && s.label || '').slice(0, 30), note: String(s && s.note || '').slice(0, 60) }))
-    .filter(s => STEP_RE.test(s.id) && s.label);
+    .filter(s => STEP_RE.test(s.id) && s.label && !contactText(s.label) && !contactText(s.note));
   if (!c.steps.length) throw Error('工程がありません');
-  c.items = (Array.isArray(raw.items) ? raw.items : []).slice(0, 12).map(it => ({ kind: String(it && it.kind || '').slice(0, 20), label: String(it && it.label || '').slice(0, 80), src: imgSrc(it && it.src) }));
+  c.items = (Array.isArray(raw.items) ? raw.items : []).slice(0, 12).map(it => ({ kind: String(it && it.kind || '').slice(0, 20), label: String(it && it.label || '').slice(0, 80), src: imgSrc(it && it.src) })).filter(it => !contactText(it.label) && !contactText(it.kind));
   c.texts = (Array.isArray(raw.texts) ? raw.texts : []).slice(0, 10).map(r => [String(r && r[0] || '').slice(0, 30), String(r && r[1] || '').slice(0, 200)])
-    .filter(r => r[0] && r[1] && !NOT_ALLOWED.test(r[0]));
-  c.parts = (Array.isArray(raw.parts) ? raw.parts : []).slice(0, 12).map(r => [String(r && r[0] || '').slice(0, 30), String(r && r[1] || '').slice(0, 40)]).filter(r => r[0]);
+    .filter(r => r[0] && r[1] && !NOT_ALLOWED.test(r[0]) && !contactText(r[1]));
+  c.parts = (Array.isArray(raw.parts) ? raw.parts : []).slice(0, 12).map(r => [String(r && r[0] || '').slice(0, 30), String(r && r[1] || '').slice(0, 40)]).filter(r => r[0] && !NOT_ALLOWED.test(r[0]) && !contactText(r[1]));
   return c;
 }
 
@@ -162,15 +179,14 @@ function record(me, order, action, extra) {
   return e;
 }
 // 検索の対象の文字（ログ1件＋その注文の作業カード）
-function hayOf(e) {
-  const c = cards[e.order] || {};
+function hayOf(e, c = cards[e.order] || {}) {
   return [e.order, e.display, e.user, e.stepLabel, e.text, e.from, e.to, ACTIONS[e.action], c.customerName, c.coupleNames, c.productName, c.sku, c.channelLabel].join(' ');
 }
 function withCard(e) {
   const c = cards[e.order] || {};
   return Object.assign({}, e, { actionLabel: ACTIONS[e.action] || e.action, productName: c.productName || '', sku: c.sku || '', coupleNames: c.coupleNames || '', customerName: c.customerName || '' });
 }
-function search(qs) {
+function search(qs, allowed = null) {
   const ws = words(qs.get('q'));
   const order = fold(qs.get('order')), user = fold(qs.get('user')), step = String(qs.get('step') || '');
   const product = words(qs.get('product')), customer = words(qs.get('customer')), couple = words(qs.get('couple')), sku = fold(qs.get('sku'));
@@ -179,11 +195,13 @@ function search(qs) {
   const out = [];
   let scanned = 0;
   for (const e of readLogNewest()) {
+    if (allowed && !allowed.has(e.order)) continue;
     scanned++;
     const day = e.at.slice(0, 10);
     if (to && day > to) continue;
     if (from && day < from) break; // 新しい順なので、ここから先は全部古い
-    const c = cards[e.order] || {};
+    const c = (allowed ? workerCard(cards[e.order]) : cards[e.order]) || {};
+    const visible = allowed ? workerLog(withCard(e)) : withCard(e);
     if (order && !fold(e.order).includes(order)) continue;
     if (user && !(fold(e.user).includes(user) || fold(e.display).includes(user))) continue;
     if (step && e.step !== step) continue;
@@ -191,16 +209,16 @@ function search(qs) {
     if (product.length && !fuzzyMatch(c.productName, product)) continue;
     if (customer.length && !fuzzyMatch(c.customerName, customer)) continue;
     if (couple.length && !fuzzyMatch(c.coupleNames, couple)) continue;
-    if (ws.length && !fuzzyMatch(hayOf(e), ws)) continue;
-    out.push(withCard(e));
+    if (ws.length && !fuzzyMatch(hayOf(visible, c), ws)) continue;
+    out.push(visible);
     if (out.length >= limit) break;
   }
   return { entries: out, more: out.length >= limit, scanned };
 }
-function orderView(id) {
+function orderView(id, worker = false) {
   const log = [];
   for (const e of readLogNewest()) { if (e.order === id) log.push(withCard(e)); if (log.length >= 100) break; }
-  return { card: cards[id] || null, state: steps[id] || { steps: {} }, log };
+  return { card: worker ? workerCard(cards[id]) : cards[id] || null, state: steps[id] || { steps: {} }, log: worker ? log.map(workerLog) : log };
 }
 
 // 印刷設定は注文・作業ログとは別に、ログインした本人ごとに保存する。
@@ -389,8 +407,11 @@ async function printPresets(req, res, me, named, shared) {
 
 const printQueueLifetime = 60 * 60 * 1000;
 const printAssignmentsFile = path.join(DATA, 'print-assignments.json');
+const qrAssignmentsFile = path.join(DATA, 'qr-assignments.json');
 const printOrderEditsFile = path.join(DATA, 'print-order-edits.json');
 const printOrderNumber = /^\d{1,20}$/;
+// Free text can contain sensitive values. Reject explicitly labelled contact fields before sharing.
+const printContactLabel = /(?:^|[\r\n]|\s[／/]\s)\s*(?:(?:お届け先|配送先|送付先|ご注文者|購入者|お客様)の?)?(?:住所|郵便番号|電話番号|電話|携帯番号|メールアドレス|メール|address|postal(?: code)?|phone|tel|e-?mail)\s*[:：]/i;
 
 function printWorkers() {
   return (readJson(AUTH_FILE, {}).users || []).filter(user => user.role === 'worker' && user.active !== false);
@@ -406,6 +427,54 @@ function readPrintOrderData(file) {
     if (error.code === 'ENOENT') return {};
     throw error;
   }
+}
+
+// QRカードIDはWelcart印刷の注文番号とは別の名前空間。番号一致による紐付けはしない。
+function qrAllowed(me) {
+  if (me.role !== 'worker') return null;
+  const account = printWorkers().find(worker => worker.name === me.user);
+  if (!account) return new Set();
+  return new Set(Object.entries(readPrintOrderData(qrAssignmentsFile))
+    .filter(([id, r]) => r.worker === me.user && r.createdAt === (account.createdAt || '') && Object.hasOwn(cards, id))
+    .map(([id]) => id));
+}
+function qrDenied(res) {
+  return send(res, 403, { ok: false, error: 'この注文は現在の担当ではありません。管理者に担当を確認してください。' });
+}
+async function qrAssignments(req, res, me, selected) {
+  if (req.method === 'GET' && me.role === 'worker') {
+    return send(res, 200, { ok: true, ids: [...qrAllowed(me)] });
+  }
+  if (me.role !== 'admin' || !['GET', 'POST'].includes(req.method)) return qrDenied(res);
+  if (req.method === 'GET') {
+    const ids = selected?.split(',') || [];
+    if (!ids.length || ids.length > 80 || ids.some(id => !ID_RE.test(id))) {
+      return send(res, 400, { ok: false, error: 'QRカードIDを確認してください。' });
+    }
+    const saved = readPrintOrderData(qrAssignmentsFile);
+    return send(res, 200, { ok: true, workers: printWorkers().map(({ name, display }) => ({ name, display: display || name })),
+      assignments: ids.map(id => ({ id, worker: saved[id]?.worker || null, revision: saved[id]?.revision || null })) });
+  }
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '') || !req.headers.origin || !sameOrigin(req)) {
+    return send(res, 415, { ok: false, error: 'OMSの画面から送ってください。' });
+  }
+  const { action, worker, expected } = await body(req) || {};
+  if (!['assign','release'].includes(action) || !Array.isArray(expected) || !expected.length || expected.length > 80 ||
+      expected.some(e => typeof e?.id !== 'string' || !ID_RE.test(e.id) || !Object.hasOwn(cards, e.id)) ||
+      new Set(expected.map(e => e.id)).size !== expected.length) {
+    return send(res, 400, { ok: false, error: '保存済みQRカードと担当を確認してください。' });
+  }
+  const account = action === 'assign' ? printWorkers().find(w => w.name === worker) : null;
+  if (action === 'assign' && !account) return send(res, 400, { ok: false, error: '利用できる作業員を選んでください。' });
+  const saved = readPrintOrderData(qrAssignmentsFile);
+  if (expected.some(e => (saved[e.id]?.revision || null) !== e.revision)) {
+    return send(res, 409, { ok: false, error: '別の画面で担当が変更されました。担当欄を読み直してください。' });
+  }
+  for (const { id } of expected) saved[id] = account
+    ? { worker: account.name, createdAt: account.createdAt || '', revision: randomUUID() }
+    : { worker: null, revision: randomUUID() };
+  writeJson(qrAssignmentsFile, saved);
+  return send(res, 200, { ok: true, count: expected.length });
 }
 
 function printQueueFile(user) {
@@ -426,11 +495,32 @@ function cleanPrintOrders(orders) {
       const parts = line.parts.map(part => {
         if (!['name', 'message', 'other'].includes(part?.kind) || typeof part.text !== 'string' ||
             !part.text.trim() || part.text.length > 2000) throw Error('共有する印刷内容を確認してください。');
+        if (contactText(part.text)) throw Error('印刷内容に連絡先の項目があります。管理者が確認してください。');
         return { kind: part.kind, text: part.text };
       });
       return { quantity: line.quantity, parts };
     }) };
   });
+}
+
+// Legacy assignments have no stable line IDs. Never guess the mapping of a correction.
+function validPrintLineIds(ids, lines) {
+  return Array.isArray(ids) && ids.length === lines.length &&
+    ids.every(id => typeof id === 'string' && ID_RE.test(id)) &&
+    new Set(ids).size === ids.length;
+}
+function safePrintOrder(order) {
+  return order.lines.some(line => line.parts.some(part => contactText(part.text))) ? null : order;
+}
+function currentAssignedOrder(record, edit) {
+  if (!edit?.order) return safePrintOrder(record.order);
+  const ids = record.lineIds;
+  if (!validPrintLineIds(ids, record.order.lines) ||
+      !validPrintLineIds(edit.lineIds, edit.order.lines) ||
+      ids.length !== edit.lineIds.length || ids.some(id => !edit.lineIds.includes(id))) return null;
+  const changed = new Set(edit.changed);
+  return safePrintOrder({ ...record.order, lines: record.order.lines.map((line, i) =>
+    changed.has(ids[i]) ? edit.order.lines[edit.lineIds.indexOf(ids[i])] : line) });
 }
 
 async function printOrderEdits(req, res, me, selected) {
@@ -460,7 +550,7 @@ async function printOrderEdits(req, res, me, selected) {
     [order] = cleanPrintOrders([{ number, lines: data.lines }]);
     lineIds = data.lines.map(line => line.id);
     changed = data.changed;
-    if (lineIds.some(id => typeof id !== 'string' || !ID_RE.test(id)) || new Set(lineIds).size !== lineIds.length ||
+    if (!validPrintLineIds(lineIds, order.lines) ||
         !Array.isArray(changed) || !changed.length || new Set(changed).size !== changed.length ||
         changed.some(id => !lineIds.includes(id))) {
       return send(res, 400, { ok: false, error: '修正する明細を確認してください。' });
@@ -483,11 +573,12 @@ async function printAssignments(req, res, me, selected) {
   if (req.method === 'GET' && me.role === 'worker') {
     const worker = printWorkers().find(user => user.name === me.user);
     const edits = readPrintOrderData(printOrderEditsFile);
-    const orders = worker ? Object.values(readPrintAssignments())
-      .filter(record => record.worker === me.user && record.createdAt === (worker.createdAt || ''))
-      .map(record => edits[record.order.number]?.order || record.order)
-      .sort((a, b) => a.number === b.number ? 0 : BigInt(a.number) < BigInt(b.number) ? 1 : -1) : [];
-    return send(res, 200, { ok: true, orders });
+    const assigned = worker ? Object.values(readPrintAssignments())
+      .filter(record => record.worker === me.user && record.createdAt === (worker.createdAt || '')) : [];
+    const orders = assigned.map(record => currentAssignedOrder(record, edits[record.order.number]))
+      .filter(Boolean)
+      .sort((a, b) => a.number === b.number ? 0 : BigInt(a.number) < BigInt(b.number) ? 1 : -1);
+    return send(res, 200, { ok: true, orders, blocked: assigned.length - orders.length });
   }
   if (!admin || !['GET','POST'].includes(req.method)) return send(res, 403, { ok: false, error: '管理者だけが担当を指定できます。' });
   if (req.method === 'GET') {
@@ -497,7 +588,10 @@ async function printAssignments(req, res, me, selected) {
     }
     const workers = printWorkers().map(({ name, display }) => ({ name, display: display || name }));
     const saved = readPrintAssignments();
-    const assignments = numbers.map(number => ({ number, worker: saved[number]?.worker || null, revision: saved[number]?.revision || null }));
+    const edits = readPrintOrderData(printOrderEditsFile);
+    const assignments = numbers.map(number => ({ number, worker: saved[number]?.worker || null,
+      revision: saved[number]?.revision || null,
+      ...(saved[number]?.worker && !currentAssignedOrder(saved[number], edits[number]) ? { needsRefresh: true } : {}) }));
     return send(res, 200, { ok: true, workers, assignments });
   }
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '') || !req.headers.origin || !sameOrigin(req)) {
@@ -513,6 +607,10 @@ async function printAssignments(req, res, me, selected) {
   const assignee = action === 'assign' ? printWorkers().find(user => user.name === worker) : null;
   if (action === 'assign' && !assignee) return send(res, 400, { ok: false, error: '利用できる作業員を選んでください。' });
   const orders = new Map((assignee ? cleanPrintOrders(data.orders) : []).map(order => [order.number, order]));
+  const lineIds = new Map((assignee ? data.orders : []).map(order => [order.number, order.lineIds]));
+  if (assignee && [...orders].some(([number, order]) => !validPrintLineIds(lineIds.get(number), order.lines))) {
+    return send(res, 400, { ok: false, error: '明細IDを確認してください。OMSの画面を読み直してください。' });
+  }
   if (assignee && (orders.size !== expected.length || expected.some(item => !orders.has(item.number)))) {
     return send(res, 400, { ok: false, error: '選択した注文と印刷内容が一致しません。' });
   }
@@ -520,14 +618,15 @@ async function printAssignments(req, res, me, selected) {
   const changes = expected.filter(({ number }) => {
     const existing = assignments[number];
     return assignee ? existing?.worker !== assignee.name || existing.createdAt !== (assignee.createdAt || '') ||
-      JSON.stringify(existing.order) !== JSON.stringify(orders.get(number)) : !!existing?.worker;
+      JSON.stringify(existing.order) !== JSON.stringify(orders.get(number)) ||
+      JSON.stringify(existing.lineIds) !== JSON.stringify(lineIds.get(number)) : !!existing?.worker;
   });
   if (changes.some(({ number, revision }) => (assignments[number]?.revision || null) !== revision)) {
     return send(res, 409, { ok: false, error: '別の画面で担当が変更されました。管理欄を開き直してください。' });
   }
   for (const { number } of changes) {
     assignments[number] = assignee ? { worker: assignee.name, createdAt: assignee.createdAt || '',
-      order: orders.get(number), revision: randomUUID() } : { worker: null, revision: randomUUID() };
+      order: orders.get(number), lineIds: lineIds.get(number), revision: randomUUID() } : { worker: null, revision: randomUUID() };
   }
   if (changes.length) writeJson(printAssignmentsFile, assignments);
   return send(res, 200, { ok: true, count: expected.length });
@@ -543,7 +642,7 @@ async function printQueue(req, res, me) {
       return send(res, 200, { ok: true, orders: [] });
     }
     const assignments = readPrintAssignments();
-    return send(res, 200, { ok: true, orders: queued.orders.filter(order => !Object.hasOwn(assignments, order.number)) });
+    return send(res, 200, { ok: true, orders: queued.orders.filter(order => !Object.hasOwn(assignments, order.number) && safePrintOrder(order)) });
   }
   if (req.method !== 'POST' || me.role !== 'admin') return send(res, 403, { ok: false, error: 'この操作は許可されていません。' });
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '') || !req.headers.origin || !sameOrigin(req)) {
@@ -567,6 +666,11 @@ async function handle(req, res) {
   const p = url.pathname.replace(/^\/work-api/, '');
   const me = who(req);
   if (!me) return send(res, 401, { ok: false, error: 'ログインしていません', login: true });
+  // 旧期限付き印刷共有は担当外アクセスを許さない。QRは専用担当制限で継続。
+  if (me.role === 'worker' && !['/me', '/print-assignments', '/print-presets',
+      '/qr-assignments', '/order', '/states', '/log', '/suggest', '/step', '/comment'].includes(p)) return qrDenied(res);
+  if (p === '/qr-assignments') return qrAssignments(req, res, me, url.searchParams.get('ids'));
+
   if (p === '/print-queue') return printQueue(req, res, me);
   if (p === '/print-assignments') return printAssignments(req, res, me, url.searchParams.get('orders'));
   if (p === '/print-order-edits') return printOrderEdits(req, res, me, url.searchParams.get('orders'));
@@ -580,23 +684,26 @@ async function handle(req, res) {
     if (p === '/order') {
       const id = String(url.searchParams.get('id') || '');
       if (!ID_RE.test(id)) return send(res, 400, { ok: false, error: '注文番号が不正です' });
-      return send(res, 200, Object.assign({ ok: true }, orderView(id)));
+      if (me.role === 'worker' && !qrAllowed(me).has(id)) return qrDenied(res);
+      return send(res, 200, Object.assign({ ok: true }, orderView(id, me.role === 'worker')));
     }
     if (p === '/states') { // 一覧の工程の進み具合（注文番号 → 終えた工程の数／全部）
       const out = {};
+      const allowed = qrAllowed(me);
       for (const [id, s] of Object.entries(steps)) {
         const c = cards[id];
-        if (!c) continue;
+        if (!c || (allowed && !allowed.has(id))) continue;
         out[id] = { done: c.steps.filter(x => s.steps && s.steps[x.id]).length, total: c.steps.length, at: s.at || '' };
       }
       return send(res, 200, { ok: true, states: out });
     }
-    if (p === '/log') return send(res, 200, Object.assign({ ok: true }, search(url.searchParams)));
+    if (p === '/log') return send(res, 200, Object.assign({ ok: true }, search(url.searchParams, qrAllowed(me))));
     if (p === '/suggest') { // 打っている途中の候補（注文）
       const ws = words(url.searchParams.get('q'));
       if (!ws.length) return send(res, 200, { ok: true, items: [] });
-      const items = Object.values(cards).filter(c => fuzzyMatch([c.id, c.customerName, c.coupleNames, c.productName, c.sku].join(' '), ws)).slice(0, 8)
-        .map(c => ({ id: c.id, productName: c.productName || '', sku: c.sku || '', coupleNames: c.coupleNames || '', customerName: c.customerName || '' }));
+      const allowed = qrAllowed(me);
+      const items = Object.values(cards).filter(c => !allowed || allowed.has(c.id)).map(c => allowed ? workerCard(c) : c)
+        .filter(c => fuzzyMatch([c.id, c.customerName, c.coupleNames, c.productName, c.sku].join(' '), ws)).slice(0, 8).map(c => ({ id: c.id, productName: c.productName || '', sku: c.sku || '', coupleNames: c.coupleNames || '', customerName: c.customerName || '' }));
       return send(res, 200, { ok: true, items });
     }
     return send(res, 404, { ok: false, error: 'ありません' });
@@ -620,28 +727,31 @@ async function handle(req, res) {
   const id = String(b.id || '');
   if (!ID_RE.test(id)) return send(res, 400, { ok: false, error: '注文番号が不正です' });
   const card = cards[id];
+  if (me.role === 'worker' && !qrAllowed(me).has(id)) return qrDenied(res);
 
   if (p === '/step') {
     if (!card) return send(res, 404, { ok: false, error: 'この注文の作業カードがまだありません。事務の人に「スマホで作業開始」を押してもらってください' });
     const st = card.steps.find(s => s.id === b.step);
     if (!st) return send(res, 400, { ok: false, error: 'その工程はこの注文にありません' });
     const s = steps[id] || (steps[id] = { steps: {} });
+    if (contactText(b.comment)) return send(res, 400, { ok: false, error: 'コメントに連絡先を記入しないでください。' });
     const done = !!b.done;
     const was = !!s.steps[st.id];
-    if (was === done) return send(res, 200, Object.assign({ ok: true, same: true }, orderView(id)));
+    if (was === done) return send(res, 200, Object.assign({ ok: true, same: true }, orderView(id, me.role === 'worker')));
     if (done) s.steps[st.id] = { by: me.user, display: me.display, at: new Date().toISOString() };
     else delete s.steps[st.id];
     s.at = new Date().toISOString();
     writeJson(STATE(), steps);
     record(me, id, done ? 'step-done' : 'step-undo', { step: st.id, stepLabel: st.label, from: was ? '済' : '未', to: done ? '済' : '未', text: b.comment ? String(b.comment) : undefined });
-    return send(res, 200, Object.assign({ ok: true }, orderView(id)));
+    return send(res, 200, Object.assign({ ok: true }, orderView(id, me.role === 'worker')));
   }
   if (p === '/comment') {
     const text = String(b.text || '').trim();
+    if (contactText(text)) return send(res, 400, { ok: false, error: 'コメントに連絡先を記入しないでください。' });
     if (!text) return send(res, 400, { ok: false, error: 'コメントを入れてください' });
     const st = card && card.steps.find(s => s.id === b.step);
     record(me, id, 'comment', { step: st ? st.id : undefined, stepLabel: st ? st.label : undefined, text });
-    return send(res, 200, Object.assign({ ok: true }, orderView(id)));
+    return send(res, 200, Object.assign({ ok: true }, orderView(id, me.role === 'worker')));
   }
   if (p === '/status') {
     if (me.role === 'worker') return send(res, 403, { ok: false, error: '工程の段階は事務の人が変えます' });

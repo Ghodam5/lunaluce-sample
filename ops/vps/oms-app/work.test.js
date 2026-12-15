@@ -51,9 +51,10 @@ test('工程を終える・取り消す・コメント・ログ検索・作業�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-work-'));
   const s = await start(dir);
   try {
-    const boss = as(s.url, 'boss', 'admin'), w = as(s.url, 'tanaka', 'worker');
+    const boss = as(s.url, 'boss', 'admin'), w = as(s.url, 'tanaka', 'staff');
+    const restricted = as(s.url, 'tanaka', 'worker');
     a.equal((await fetch(s.url + '/work-api/me')).status, 401, '名前の見出しがなければ断る');
-    a.equal((await w.post('/card', { card: CARD })).status, 403, '作業員はカードを作れない');
+    a.equal((await restricted.post('/card', { card: CARD })).status, 403, '作業員はカードを作れない');
     a.equal((await w.post('/step', { id: CARD.id, step: 'pick', done: true })).status, 404, 'カードが無いうちは工程を押せない');
     const made = await boss.post('/card', { card: CARD });
     a.equal(made.status, 200);
@@ -63,7 +64,7 @@ test('工程を終える・取り消す・コメント・ログ検索・作業�
     a.equal((await w.post('/step', { id: CARD.id, step: 'nope', done: true })).status, 400);
     await w.post('/step', { id: CARD.id, step: 'pick', done: false });
     await w.post('/comment', { id: CARD.id, step: 'laser', text: '彫刻機の調子が悪い' });
-    a.equal((await w.post('/status', { id: CARD.id, from: 'a', to: 'b' })).status, 403);
+    a.equal((await restricted.post('/status', { id: CARD.id, from: 'a', to: 'b' })).status, 403);
     await boss.post('/status', { id: CARD.id, from: '名入れ確認中', to: '製造・レーザー加工' });
 
     const view = await w.get('/order?id=' + CARD.id);
@@ -109,23 +110,15 @@ test('管理者から指定した作業員へ印刷に必要な情報だけを�
     a.equal((await admin.post(endpoint,{worker:'boss',orders})).status,400);
     a.equal((await admin.post(endpoint,{worker:'tanaka',orders:[...orders,...orders]})).status,400);
     a.equal((await admin.post(endpoint,{worker:'tanaka',orders})).body.count,1);
-    a.deepEqual((await other.get(endpoint)).body.orders,[]);
-    a.deepEqual((await worker.get(endpoint)).body.orders,[{id:'00001004',number:'00001004',printOnly:true,lines:[
-      {quantity:2,parts:[{kind:'name',text:'試験 花子'}]}, {quantity:1,parts:[{kind:'name',text:'試験 太郎'}]}
-    ]}]);
-    const queue = path.join(dir,'work','print-queue');
-    const file = path.join(queue,fs.readdirSync(queue)[0]);
-    const saved = JSON.parse(fs.readFileSync(file,'utf8'));
-    fs.writeFileSync(file,JSON.stringify({...saved,expiresAt:1}));
-    a.deepEqual((await worker.get(endpoint)).body.orders,[]);
-    a.equal(fs.existsSync(file),false);
+    a.equal((await other.get(endpoint)).status,403);
+    a.equal((await worker.get(endpoint)).status,403);
   } finally { s.p.kill(); }
 });
 
 test('Welcartの印刷担当は注文ごとに保持し、再割当と解除で元の作業員には出さない', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-print-assigned-'));
   let s = await start(dir);
-  const order = (number, text) => ({number, address:'住所を渡さない', lines:[
+  const order = (number, text) => ({number, lineIds:['1'], address:'住所を渡さない', lines:[
     {quantity:2,phone:'電話を渡さない',parts:[{kind:'name',text}]}
   ]});
   const route = '/print-assignments';
@@ -150,14 +143,14 @@ test('Welcartの印刷担当は注文ごとに保持し、再割当と解除で�
     a.equal((await worker.get(route)).body.orders[0].lines[0].parts[0].text,'試験 A');
     a.doesNotMatch(JSON.stringify((await worker.get(route)).body), /住所|電話|address|phone/);
     a.deepEqual((await other.get(route)).body.orders,[]);
-    a.deepEqual((await worker.get('/print-queue')).body.orders,[]);
+    a.equal((await worker.get('/print-queue')).status,403);
     a.equal((await assign('sato',[a1])).status,200);
     a.equal((await owner.post(route,first)).status,409,'古い管理画面からの再割当を止める');
     a.deepEqual((await worker.get(route)).body.orders.map(item=>item.number),[a2.number]);
     a.deepEqual((await other.get(route)).body.orders.map(item=>item.number),[a1.number]);
     a.equal((await owner.post(route,{action:'release',expected:await expected([a1])})).status,200);
     a.deepEqual((await other.get(route)).body.orders,[]);
-    a.deepEqual((await worker.get('/print-queue')).body.orders,[],'解除後も以前の1時間共有は復活しない');
+    a.equal((await worker.get('/print-queue')).status,403,'解除後も以前の1時間共有は復活しない');
     s.p.kill();
     s = await start(dir);
     worker = as(s.url,'tanaka','worker');
@@ -189,7 +182,7 @@ test('OMSの明細修正は担当を変えずに作業員の印刷へ反映し�
     let worker = as(s.url,'tanaka','worker');
     const other = as(s.url,'sato','worker');
     const metadata = assignments + '?orders=' + number;
-    a.equal((await admin.post(assignments,{action:'assign',worker:'tanaka',expected:[{number,revision:null}],orders:[{number,lines:original}]})).status,200);
+    a.equal((await admin.post(assignments,{action:'assign',worker:'tanaka',expected:[{number,revision:null}],orders:[{number,lineIds:['12','19'],lines:original}]})).status,200);
     const assigned = (await admin.get(metadata)).body.assignments;
     const draft = {number,action:'save',version:0,lines:modified,changed:['12']};
     a.equal((await worker.get(endpoint+'?orders='+number)).status,403);
@@ -364,4 +357,113 @@ test('印刷設定はログインごとに保存し、同時上書きを止め�
   } finally {
     s.p.kill();
   }
+});
+
+test('回帰: 明細IDで修正を適用し未修正明細は担当登録時の原本を維持する', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-merge-regression-'));
+  const s = await start(dir);
+  const route = '/print-assignments', number = '910001';
+  const line = (text, quantity = 1) => ({quantity, parts:[{kind:'name',text}]});
+  const original = [line('TEST-A'), line('TEST-B',2)];
+  const admin = as(s.url, 'boss', 'admin'), worker = as(s.url, 'tanaka', 'worker');
+  const other = as(s.url,'sato','worker');
+  try {
+    a.equal((await admin.post(route,{action:'assign',worker:'tanaka',
+      expected:[{number,revision:null}],orders:[{number,lineIds:['id-A','id-B'],lines:original}]})).status,200);
+    // reversed order, and deliberately outdated text on the unchanged row
+    a.equal((await admin.post('/print-order-edits',{number,action:'save',version:0,changed:['id-A'],
+      lines:[{id:'id-B',...line('STALE-B',99)}, {id:'id-A',...line('NEW-A',3)}]})).status,200);
+    a.deepEqual((await worker.get(route)).body.orders[0].lines,[line('NEW-A',3),original[1]]);
+    a.deepEqual((await other.get(route+'?orders='+number)).body.orders,[]);
+    a.equal((await worker.get('/print-order-edits?orders='+number)).status,403);
+    // Legacy assignment (persisted before the patch): block ambiguous edited rows.
+    const f = path.join(dir,'work','print-assignments.json');
+    const saved = JSON.parse(fs.readFileSync(f,'utf8'));
+    delete saved[number].lineIds;
+    fs.writeFileSync(f,JSON.stringify(saved));
+    const blocked = await worker.get(route);
+    a.deepEqual(blocked.body.orders,[]);
+    a.equal(blocked.body.blocked,1);
+    const expected = (await admin.get(route+'?orders='+number)).body.assignments;
+    a.equal(expected[0].needsRefresh,true);
+    a.equal((await admin.post(route,{action:'assign',worker:'tanaka',expected,
+      orders:[{number,lineIds:['id-A','id-B'],lines:original}]})).status,200);
+    a.deepEqual((await worker.get(route)).body.orders[0].lines,[line('NEW-A',3),original[1]]);
+    const revised = (await admin.get(route+'?orders='+number)).body.assignments;
+    a.equal((await admin.post(route,{action:'release',expected:revised})).status,200);
+    a.deepEqual((await worker.get(route)).body.orders,[]);
+  } finally { s.p.kill(); }
+});
+
+test('回帰: 明示的な連絡先ラベルを含む制作テキストは共有・修正に保存しない', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'oms-contact-regression-'));
+  const s = await start(dir);
+  try {
+    const admin = as(s.url,'boss','admin'), worker = as(s.url,'tanaka','worker');
+    const number = '910002', route = '/print-assignments';
+    const bad = {quantity:1,parts:[{kind:'message',text:'TEST\n電話番号：DUMMY-PHONE'}]};
+    a.equal((await admin.post(route,{action:'assign',worker:'tanaka',
+      expected:[{number,revision:null}],orders:[{number,lineIds:['1'],lines:[bad]}]})).status,400);
+    a.equal((await admin.post('/print-order-edits',{number,action:'save',version:0,
+      changed:['1'],lines:[{id:'1',...bad}]})).status,400);
+    a.deepEqual((await worker.get(route)).body.orders,[]);
+  } finally { s.p.kill(); }
+});
+
+test('QRの担当割当・再割当・解除・アカウント再作成は検索、工程、コメントも制限する', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'oms-qr-assigned-'));
+  let s = await start(dir);
+  try {
+    let admin = as(s.url,'boss','admin'), worker = as(s.url,'tanaka','worker'), other = as(s.url,'sato','worker');
+    const card = {id:'TEST-NATIVE',productName:'TEST-A',customerName:'TEST-CUSTOMER',
+      warning:'電話番号：090-1234-5678',steps:[{id:'pick',label:'TEST'}]};
+    const unrelated = {...card,id:'TEST-OTHER',productName:'TEST-B', customerName:'TEST-OTHER-CUSTOMER'};
+    const encoded = encodeURIComponent(card.id), path1 = '/order?id='+encoded;
+    const step = {id:card.id,step:'pick',done:true};
+    a.equal((await admin.post('/card',{card})).status,200);
+    a.equal((await admin.post('/card',{card:unrelated})).status,200);
+    a.equal((await worker.get(path1)).status,403);
+    a.equal((await worker.post('/step',step)).status,403);
+    a.equal((await worker.post('/comment',{id:card.id,text:'TEST'})).status,403);
+    a.deepEqual((await worker.get('/log')).body.entries,[]);
+    a.deepEqual((await worker.get('/suggest?q=TEST')).body.items,[]);
+    a.deepEqual((await worker.get('/states')).body.states,{});
+    a.equal((await worker.get('/print-queue')).status,403);
+    const route='/qr-assignments';
+    a.deepEqual((await worker.get(route)).body.ids,[]);
+    const expected=async ()=>(await admin.get(route+'?ids='+encoded)).body.assignments;
+    let rev=await expected();
+    a.equal((await worker.post(route,{action:'assign',worker:'tanaka',expected:rev})).status,403);
+    a.equal((await admin.post(route,{action:'assign',worker:'tanaka',expected:rev})).status,200);
+    a.equal((await admin.post(route,{action:'assign',worker:'sato',expected:rev})).status,409);
+    a.deepEqual((await worker.get(route)).body.ids,[card.id]);
+    a.equal((await worker.get(path1)).status,200);
+    a.doesNotMatch(JSON.stringify((await worker.get(path1)).body),/090-1234/);
+    a.equal((await other.get(path1)).status,403);
+    a.equal((await worker.get('/order?id='+unrelated.id)).status,403);
+    a.deepEqual((await worker.get('/suggest?q=TEST')).body.items.map(x=>x.id),[card.id]);
+    a.equal((await worker.post('/step',step)).status,200);
+    a.equal((await worker.post('/comment',{id:card.id,text:'作業完了'})).status,200);
+    a.equal((await worker.post('/comment',{id:card.id,text:'メール：x@example.com'})).status,400);
+    a.ok((await worker.get('/log')).body.entries.every(e=>e.order===card.id));
+    a.deepEqual(Object.keys((await worker.get('/states')).body.states),[card.id]);
+    await admin.post('/qr-assignments',{action:'assign',worker:'sato',expected:await expected()});
+    a.equal((await worker.get(path1)).status,403);
+    a.equal((await worker.post('/step',{...step,done:false})).status,403);
+    a.equal((await other.get(path1)).status,200);
+    a.deepEqual((await worker.get('/log')).body.entries,[]);
+    a.deepEqual((await worker.get('/states')).body.states,{});
+    a.deepEqual((await worker.get('/suggest?q=TEST')).body.items,[]);
+    a.equal((await admin.post(route,{action:'release',expected:await expected()})).status,200);
+    a.equal((await other.get(path1)).status,403);
+    a.equal((await admin.post(route,{action:'assign',worker:'tanaka',expected:await expected()})).status,200);
+    s.p.kill(); s=await start(dir);
+    worker=as(s.url,'tanaka','worker');
+    a.equal((await worker.get(path1)).status,200,'再起動後も担当保持');
+    const f=path.join(dir,'auth.json'), data=JSON.parse(fs.readFileSync(f));
+    data.users.find(u=>u.name==='tanaka').createdAt='2026-12-15T00:00:00Z';
+    fs.writeFileSync(f,JSON.stringify(data));
+    a.equal((await worker.get(path1)).status,403,'同名で再作成したアカウントに引き継がない');
+    a.equal((await worker.get('/print-assignments')).status,200);
+  } finally { s.p.kill(); fs.rmSync(dir,{recursive:true,force:true}); }
 });
