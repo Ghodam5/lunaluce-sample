@@ -12,8 +12,6 @@ test('見本（直下のHTML）は検索に出さない', () => {
 });
 
 test('公開用は見本の印・index.html・http:// が無く、検索に出す', () => {
-  const r = R.build(true);
-  a.ok(r.pages >= 40);
   const top = R.clean(fs.readFileSync(path.join(root, 'top-design.html'), 'utf8'));
   a.ok(!/sample-bar|data-td-tweaks|noindex/.test(top));
   a.match(top, /<title>名入れプチギフトが10個から｜結婚式・引き菓子の通販 ルナルーチェ<\/title>/);
@@ -22,6 +20,34 @@ test('公開用は見本の印・index.html・http:// が無く、検索に出�
   a.ok(R.EXCLUDE_PAGES.has('index.html'));
   a.match(R.ROBOTS, /Allow: \//);
   a.ok(R.problems('x.html', '<div class="sample-bar">a</div><a href="index.html">b</a>').length >= 2);
+});
+
+test('公開前チェックは全生成ページを調べ、見本のカートで公開を止める', () => {
+  const pages = Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'site-src/pages.json'), 'utf8')));
+  const eligible = pages.filter(f => !R.EXCLUDE_PAGES.has(f));
+  a.ok(eligible.length >= 40);
+  a.throws(() => R.build(true), error => {
+    const results = error.message.split('\n');
+    const demoPages = eligible.filter(f => {
+      const html = R.clean(fs.readFileSync(path.join(root, f), 'utf8'));
+      return /sample-cart\.html|demo-cart\.js/.test(html);
+    });
+    a.ok(demoPages.includes('top-design.html'));
+    a.ok(demoPages.includes('item.html'));
+    a.ok(demoPages.includes('checkout.html'));
+    for (const f of demoPages) {
+      a.ok(results.some(line => line.startsWith(f + ': デモ用カート導線')), f);
+    }
+    a.match(error.message, /sample-cart\.html: ダミーカートのページ/);
+    return true;
+  });
+});
+
+test('正式カートを指すページでも、リンクを上書きするデモスクリプトがあれば止める', () => {
+  const html = '<a class="tab cart" href="/approved-cart/">カート</a>';
+  a.deepEqual(R.problems('item.html', html), []);
+  a.match(R.problems('item.html', html + "<script src='./demo-cart.js?v=108'></script>")[0], /デモ用カート導線/);
+  a.match(R.problems('item.html', '<a href="/sample-cart.html#items">カート</a>')[0], /デモ用カート導線/);
 });
 
 test('送料無料の金額は本文に直書きせず、OMSの設定値を差し込む', () => {

@@ -15,6 +15,7 @@ const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const pages = Object.keys(JSON.parse(read(path.join(root, 'site-src/pages.json'))));
 
 const EXCLUDE_PAGES = new Set(['index.html']);
+const DEMO_CART_REFERENCE = /(?:^|[\/\\])(?:sample-cart\.html|demo-cart\.js)$/i;
 // 直下のファイルのうち、本番に置かないもの（作業用の資料・見本の画面写真）
 const EXCLUDE_FILE = f => /\.md$/.test(f) || /^(o1280|o390)-\d+\.png$/.test(f) || /^tw\d\.png$/.test(f) || f.startsWith('.');
 const COPY_DIRS = ['images', 'bundles'];
@@ -41,7 +42,14 @@ function clean(html) {
 }
 function problems(file, html) {
   const out = [];
+  if (DEMO_CART_REFERENCE.test(file)) out.push(file + ': ダミーカートのページが公開対象に含まれています');
   for (const [re, name] of FORBIDDEN) if (re.test(html)) out.push(file + ': ' + name + 'が残っています');
+  // HTMLのリンクだけでなく、実行時にカートのリンクを書き換えるスクリプトも止める。
+  for (const [, , value] of html.matchAll(/\b(?:href|src)\s*=\s*(["'])([^"']+)\1/gi)) {
+    if (DEMO_CART_REFERENCE.test(value.split(/[?#]/, 1)[0])) {
+      out.push(file + ': デモ用カート導線 ' + value + ' が残っています。公開用WelcartカートURLの承認後に差し替えてください');
+    }
+  }
   // 同じサイトの中へのリンク・読み込みが、公開物の中にあるか
   for (const m of html.matchAll(/(?:href|src)="([^"#?:]+\.(?:html|js|css|jpe?g|png|webp|svg|gif))(?:[?#][^"]*)?"/g)) {
     const ref = m[1];
@@ -54,7 +62,7 @@ function problems(file, html) {
 function plan() {
   const files = new Map();
   for (const f of pages) if (!EXCLUDE_PAGES.has(f)) files.set(f, clean(read(path.join(root, f))));
-  const assets = fs.readdirSync(root).filter(f => /\.(?:js|css|png|jpe?g|webp|svg|gif|ico)$/.test(f) && !EXCLUDE_FILE(f) && fs.statSync(path.join(root, f)).isFile());
+  const assets = fs.readdirSync(root).filter(f => /\.(?:js|css|png|jpe?g|webp|svg|gif|ico)$/.test(f) && !DEMO_CART_REFERENCE.test(f) && !EXCLUDE_FILE(f) && fs.statSync(path.join(root, f)).isFile());
   return { files, assets };
 }
 function build(check = false) {
