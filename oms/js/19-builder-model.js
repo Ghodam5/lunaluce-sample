@@ -166,6 +166,9 @@
         if (c.image === src) users.push('カード「' + (c.title || '題名なし') + '」');
         (c.tiles || []).forEach(function (t) { if (t.image === src) users.push('カード「' + (c.title || '') + '」の特集「' + (t.label || '') + '」'); });
       });
+      for (const item of builderNewsList()) {
+        if (item.image === src) users.push('お知らせ「' + (item.title || '題名なし') + '」');
+      }
       return users;
     }
     function builderImageOk(src) {
@@ -216,6 +219,9 @@
         [c.image].concat((c.tiles || []).map(function (t) { return t.image; })).forEach(function (src) { if (state.builder.uploads[src]) used[src] = true; });
       });
       state.builder.newProducts.forEach(function (p) { (p.photos || []).concat([p.image]).forEach(function (src) { if (state.builder.uploads[src]) used[src] = true; }); });
+      for (const item of builderNewsList()) {
+        if (item.active !== false && state.builder.uploads[item.image]) used[item.image] = true;
+      }
       return Object.keys(used).sort();
     }
     function builderSelected() {
