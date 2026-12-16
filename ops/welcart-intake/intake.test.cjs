@@ -111,3 +111,17 @@ test('OMSの既存ログインで認可された利用者にだけ受注原文�
   assert.deepEqual(await (await fetch(shippingUrl, staff)).json(), {result: 'ok', shipments: [{id: '1002', destination: shipment}]});
   assert.equal(queries, 1);
 });
+test('Welcart明細の一覧は、保存した受注単価を精度を維持して返す', async () => {
+  const priceRows = ['19160.00', '19460.00', '0.00', null];
+  const pool = {execute: async sql => {
+    assert.match(sql, /CAST\(i\.unit_price AS CHAR\) AS unit_price/);
+    return [priceRows.map((unit_price, index) => ({
+      channel_order_id: '1002', display_number: '00001002', placed_at: '2026-12-16T00:00:00.000Z',
+      source_line_id: String(index + 1), source_sku: 'ASD5-C', product_name: '検証 ベビープー',
+      quantity: 1, options: '{"注文欄の受付版":"test-version"}', unit_price
+    }))];
+  }};
+  const [result] = await listOrders(pool);
+  assert.deepEqual(result.lines.map(line => line.unitPrice), priceRows);
+  assert.equal(result.lines[0].options['注文欄の受付版'], 'test-version');
+});

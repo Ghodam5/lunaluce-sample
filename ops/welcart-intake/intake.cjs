@@ -177,7 +177,7 @@ async function listOrders(pool) {
     SELECT o.channel_order_id, o.display_number,
       DATE_FORMAT(o.placed_at_utc, '%Y-%m-%dT%H:%i:%s.000Z') AS placed_at,
       DATE_FORMAT(d.requested_date, '%Y-%m-%d') AS requested_date, d.requested_time,
-      i.source_line_id, i.source_sku, i.product_name, i.quantity, i.options
+      i.source_line_id, i.source_sku, i.product_name, i.quantity, CAST(i.unit_price AS CHAR) AS unit_price, i.options
     FROM (SELECT id, channel_order_id, display_number, placed_at_utc FROM orders
           WHERE channel = 'WELCART' AND source_site = ?
           ORDER BY id DESC LIMIT 100) AS o
@@ -196,7 +196,8 @@ async function listOrders(pool) {
     }
     const options = typeof row.options === 'string' ? JSON.parse(row.options) : row.options;
     orders.get(row.channel_order_id).lines.push({
-      id: row.source_line_id, sku: row.source_sku, name: row.product_name, quantity: row.quantity, options,
+      id: row.source_line_id, sku: row.source_sku, name: row.product_name, quantity: row.quantity,
+      unitPrice: row.unit_price ?? null, options,
       personalization: Object.hasOwn(options, '名入れのお名前') ? options['名入れのお名前'] : ''
     });
   }

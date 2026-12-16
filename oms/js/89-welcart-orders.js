@@ -119,7 +119,7 @@ function renderWelcartOrder(order) {
     '</strong></div>' + delivery + lines + '</div></article>';
 }
 
-function welcartWorkOrder(order) {
+function welcartWorkOrder(order, showUnitPrice = false) {
   const date = [order.delivery?.date, order.delivery?.time].filter(Boolean).join(' ');
   const sections = order.lines.map((line, index) => {
     const options = Object.entries(line.options || {'名入れのお名前': line.personalization || ''})
@@ -129,9 +129,13 @@ function welcartWorkOrder(order) {
         '<dt>' + escapeHtml(welcartPrintFields.find(([kind]) => kind === part.kind)?.[1] || '') +
         '</dt><dd style="white-space:pre-wrap">' + escapeHtml(part.text) + '</dd>').join('') + '</dl>' :
         '<p>印刷する文字の指定なし</p>') + (options.length ? '<p><b>Welcartの元の指定</b></p>' : '') : '';
+    const price = typeof line.unitPrice === 'string' && /^\d{1,12}\.\d{2}$/.test(line.unitPrice)
+      ? Number(line.unitPrice).toLocaleString('ja-JP', {maximumFractionDigits: 2}) + '円'
+      : '未確認';
+    const unitPrice = showUnitPrice === true ? '<p>受注時の単価：' + price + '</p>' : '';
     return '<section class="wo-sec" data-welcart-line="' + escapeHtml(line.id || index + 1) +
       '"><h3>明細 ' + (index + 1) + '　' + escapeHtml(line.name) + '</h3><p>SKU ' +
-      escapeHtml(line.sku) + ' × ' + escapeHtml(line.production?.quantity ?? line.quantity) + '点</p>' + corrected +
+      escapeHtml(line.sku) + ' × ' + escapeHtml(line.production?.quantity ?? line.quantity) + '点</p>' + unitPrice + corrected +
       (options.length ? '<dl>' + options.map(([key, value]) =>
         '<dt>' + escapeHtml(key) + '</dt><dd style="white-space:pre-wrap;overflow-wrap:anywhere">' +
         escapeHtml(value) + '</dd>').join('') + '</dl>' : '<p>名入れ・指定欄なし</p>') +
@@ -160,7 +164,7 @@ function openWelcartDetails(id) {
       '<button type="submit" disabled>OMSに修正を保存</button>' +
       '<button type="button" data-edit-reset hidden>Welcartの元の内容に戻す</button></div>' +
       '<p role="status"></p></form></details>' : '') +
-    '<div data-welcart-detail-body>' + welcartWorkOrder(order) + '</div>';
+    '<div data-welcart-detail-body>' + welcartWorkOrder(order, true) + '</div>';
   document.body.appendChild(dialog);
   if (canEdit) wireWelcartProductionEdit(dialog, order);
   dialog.addEventListener('close', () => dialog.remove(), {once: true});
@@ -182,7 +186,7 @@ function wireWelcartProductionEdit(dialog, order) {
     const edit = welcartPrintEdits.get(order.number);
     version = edit?.version || 0;
     const current = showWelcartPrintEdit(order);
-    dialog.querySelector('[data-welcart-detail-body]').innerHTML = welcartWorkOrder(current);
+    dialog.querySelector('[data-welcart-detail-body]').innerHTML = welcartWorkOrder(current, true);
     fields.innerHTML = current.lines.map((line, index) => {
       const active = line.production || original[index];
       return '<fieldset class="panel" data-edit-line><legend>明細 ' + (index + 1) + '　' + escapeHtml(line.name) +
