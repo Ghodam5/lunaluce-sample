@@ -34,3 +34,43 @@ test('接続準備中のフォームは入力変更・再確認で古い確認�
   assert.ok(canceled,name+' submit');
  }
 });
+
+test('Welcart検証店では同じSKUの変化を反映し、売切・失敗・SKUなしを購入可にしない',async()=>{
+ const source=fs.readFileSync(path.join(root,'site-services-core.js'),'utf8');
+ const p={id:'1',code:'hf61404'};
+ const window={location:{origin:'https://methodic-ivory-capybara-47.hostingersite.com',pathname:'/renewal-demo/item.html'},
+  PRODUCT_SERVICES:{'1':{skus:{hf61404:{code:'0'}}}}};
+ let rows,fail=false,calls=0;
+ window.fetch=async(url,options)=>{
+  calls++;
+  assert.equal(url,'/?lunaluce_sales_feed=1');
+  assert.equal(options.cache,'no-store');
+  if(fail)throw Error('offline');
+  return {ok:true,text:async()=> 'window.WELCART_SALES='+JSON.stringify({ok:true,items:[{code:p.code,skus:rows}]})+';'};
+ };
+ vm.runInNewContext(source,{window,AbortSignal});
+ const {stock,refreshStock}=window.ShopServices;
+ assert.equal(stock(p,p.code).blocked,true);
+ rows=[{code:p.code,status:0,stocknum:6,soldout:false}];
+ await refreshStock(p);
+ assert.equal(stock(p,p.code).blocked,false);
+ rows=[{code:p.code,status:1,stocknum:1,soldout:false}];
+ const pending=refreshStock(p);
+ assert.equal(stock(p,p.code).blocked,true);
+ await pending;
+ assert.equal(stock(p,p.code).label,'残りわずか');
+ rows=[{code:p.code,status:2,stocknum:0,soldout:true}];
+ await refreshStock(p);
+ assert.equal(stock(p,p.code).label,'売り切れ');
+ assert.equal(stock(p,p.code).blocked,true);
+ rows=[{code:'different',status:0,stocknum:6,soldout:false}];
+ await refreshStock(p);
+ assert.equal(stock(p,p.code).blocked,true);
+ fail=true;
+ await refreshStock(p);
+ assert.equal(stock(p,p.code).blocked,true);
+ window.location.origin='https://example.test';
+ await refreshStock(p);
+ assert.equal(calls,5);
+ assert.equal(stock(p,p.code).blocked,false);
+});

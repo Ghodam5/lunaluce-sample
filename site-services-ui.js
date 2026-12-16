@@ -10,7 +10,37 @@ saved();window.addEventListener('luna:saved-products',saved);window.addEventList
 document.addEventListener('click',e=>{const remove=e.target.closest('[data-unsave]');if(remove)S.toggle(remove.dataset.unsave);if(e.target.closest('[data-clear-recent]'))S.clear('recent');});
 if(isMember){const nav=document.querySelector('.account-nav');if(nav){nav.insertAdjacentHTML('beforeend','<a href="#saved-favorites">お気に入り</a><a href="#saved-recent">最近見た商品</a>');}}
 // Current SKU display, grounded in the dated backup. Never changes the original master.
-if(current){const form=document.getElementById('product-buy');if(form){const status=document.createElement('div');status.className='service-stock';form.before(status);function stock(){const select=document.getElementById('product-sku'),i=select?Number(select.value):0,st=S.stock(current,current.skus[i]?.code);status.innerHTML='<span class="product-state-tag'+(st.blocked?' blocked':'')+'">'+st.label+'</span><small>'+esc(st.date||'未確認')+'のバックアップに基づく表示です。本番公開時に最新情報へ更新します。</small>';for(const b of document.querySelectorAll('.pcbuy,.sticky-buy button')){b.disabled=st.blocked;b.setAttribute('aria-disabled',String(st.blocked));}if(st.blocked)document.getElementById('product-feedback').textContent='このSKUはバックアップ時点で販売を停止しています。別のタイプまたは商品をお選びください。';}stock();document.getElementById('product-sku')?.addEventListener('change',stock);}}
+if(current){
+ const form=document.getElementById('product-buy');
+ if(form){
+  const status=document.createElement('div'),feedback=document.getElementById('product-feedback');
+  status.className='service-stock';
+  const select=document.getElementById('product-sku');
+  const liveBlock='Welcart検証店でこのSKUを購入できません。';
+  form.before(status);
+  function stock(){
+   const st=S.stock(current,current.skus[select?Number(select.value):0]?.code);
+   const source=st.live?'Welcart検証店の販売情報です。':esc(st.date||'未確認')+'のバックアップに基づく表示です。本番公開時に最新情報へ更新します。';
+   status.innerHTML='<span class="product-state-tag'+(st.blocked?' blocked':'')+'">'+st.label+'</span><small>'+source+'</small>';
+   for(const b of document.querySelectorAll('.pcbuy,.sticky-buy button')){
+    b.disabled=st.blocked;
+    b.setAttribute('aria-disabled',String(st.blocked));
+   }
+   if(st.blocked)feedback.textContent=st.live?liveBlock:'このSKUはバックアップ時点で販売を停止しています。別のタイプまたは商品をお選びください。';
+   else if(st.live&&feedback.textContent===liveBlock)feedback.textContent='';
+  }
+  function refresh(){
+   const pending=S.refreshStock(current);
+   stock();
+   pending.then(stock);
+  }
+  if(S.stock(current,current.skus[0]?.code).live){
+   refresh();
+   window.addEventListener('pageshow',event=>{if(event.persisted)refresh();});
+  }else stock();
+  select?.addEventListener('change',stock);
+ }
+}
 function calendar(host,delta=0){const cfg=SITE_SETTINGS.calendar,oms=cfg.oms&&Array.isArray(cfg.oms.holidays)?cfg.oms:null,now=new Date(),d=new Date(now.getFullYear(),now.getMonth()+delta,1),y=d.getFullYear(),m=d.getMonth(),count=new Date(y,m+1,0).getDate(),base=cfg.base.split('&').map(v=>v.split('=')[1].split(',')),key=y+'-'+(m+1);let body='<tr>'+Array(d.getDay()).fill('<td></td>').join('');for(let day=1;day<=count;day++){const wd=new Date(y,m,day).getDay();let flag=base[Math.min(4,Math.floor((day-1)/7))]?.[wd]||'';if(cfg.exclude[key]?.includes(day))flag='';if(cfg.include[key]?.includes(day))flag='all';const iso=y+'-'+String(m+1).padStart(2,'0')+'-'+String(day).padStart(2,'0');if(oms&&iso>=oms.from&&iso<=oms.to)flag=oms.holidays.includes(iso)?'all':oms.halfDays.includes(iso)?'am':'';body+='<td class="'+(flag==='all'?'off':flag?'partial':'')+'" aria-label="'+(m+1)+'月'+day+'日 '+(flag==='all'?'休業':flag?'一部休業':'営業設定')+'">'+day+'</td>';if(wd===6&&day!==count)body+='</tr><tr>';}body+='</tr>';host.innerHTML='<div class="calendar-nav"><button type="button" aria-label="前の月">‹</button><b>'+y+'年'+(m+1)+'月</b><button type="button" aria-label="次の月">›</button></div><table><caption class="sr-only">営業日カレンダー</caption><thead><tr>'+['日','月','火','水','木','金','土'].map(x=>'<th scope="col">'+x+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table><p class="calendar-source">■ 休業日　<span style="color:#80580a">■ 一部休業</span><br>'+(oms?'営業日：'+oms.updatedAt+'更新':'本店の公開設定：'+cfg.fetchedAt+'取得')+'<br>最新のお知らせもご確認ください。</p>';host.querySelectorAll('button').forEach((b,i)=>b.addEventListener('click',()=>calendar(host,delta+(i?1:-1))));}
 document.querySelectorAll('.cal').forEach(host=>calendar(host));
 document.querySelectorAll('[data-safe-form]').forEach(form=>{
