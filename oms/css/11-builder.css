@@ -611,3 +611,28 @@
       [data-part="builder-preview"] .store-tbl th, [data-part="builder-preview"] .store-tbl td { padding: 4px; }
       [data-part="tab-builder"] { overflow-x: clip; }
     }
+
+
+    [data-part="tab-builder"] .builder-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
+    [data-part="tab-builder"] .builder-toolbar .builder-lead { margin: 0; }
+    [data-part="tab-builder"] .builder-home-link { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; padding: 8px 14px; border-radius: 10px; background: #624231; color: #fff; font-weight: 700; text-decoration: none; }
+    [data-part="tab-builder"] .builder-home-link:hover { background: #4f3426; }
+    [data-part="tab-builder"] .builder-home-link:focus-visible { outline: 2px solid #624231; outline-offset: 3px; }
+    [data-part="tab-builder"] .builder-home-link span { font-size: 12px; font-weight: 500; }
+    [data-part="builder-list"] .grp:has(.reflect-item) { --group-ink: #864537; --group-tint: #f9eae5; }
+    [data-part="builder-list"] .grp:has(.pick[data-type="ticker"]) { --group-ink: #146566; --group-tint: #e3f4f2; }
+    [data-part="builder-list"] .grp:has(.pick[data-type="news"]) { --group-ink: #345c88; --group-tint: #eaf1fa; }
+    [data-part="builder-list"] .grp.grp-sign { --group-ink: #984736; --group-tint: #fce9e4; }
+    [data-part="builder-list"] .grp:not(.grp-sign):has(.pick[data-type="card"]) { --group-ink: #685087; --group-tint: #f1eafa; }
+    [data-part="builder-list"] .grp:has(.pick[data-type="topdesign"]) { --group-ink: #774c32; --group-tint: #f5ebe1; }
+    [data-part="builder-list"] .grp:has(.pick[data-type="sections"]) { --group-ink: #475f81; --group-tint: #e8eff8; }
+    [data-part="builder-list"] .grp:has(.pick[data-type="store"]) { --group-ink: #4e5d68; --group-tint: #ebf0f3; }
+    [data-part="builder-list"] .grp:has(.pick[data-type="stock"]) { --group-ink: #38633f; --group-tint: #eaf3e7; }
+    [data-part="builder-list"] .grp:has([data-b="plan-add"]) { --group-ink: #805319; --group-tint: #fbefda; }
+    [data-part="builder-list"] .grp:has(.pick[data-type="days"]) { --group-ink: #8e3e61; --group-tint: #f9e8f0; }
+    [data-part="builder-list"] .grp:has([data-b="theme-add"]) { --group-ink: #405e71; --group-tint: #e7f2f6; }
+    [data-part="builder-list"] .grp { background: var(--group-tint, #fcfaf7); border-inline-start: 4px solid var(--group-ink, #64574b); }
+    [data-part="builder-list"] .grp > h3 { color: var(--group-ink, var(--forest)); }
+    [data-part="builder-list"] .grp.is-on { background: var(--group-tint, #fcfaf7); border-color: var(--group-ink, #64574b); box-shadow: 0 0 0 1px var(--group-ink, #64574b); }
+    [data-part="builder-list"] .grp.is-on > h3 { color: var(--group-ink, var(--forest)); }
+    [data-part="builder-list"] .grp .item.is-on .pick { border-color: var(--group-ink, #64574b); background: #fff; box-shadow: inset 3px 0 0 var(--group-ink, #64574b); font-weight: 700; }
