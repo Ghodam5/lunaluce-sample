@@ -112,9 +112,14 @@
         (s.lowOpen.length ? '<ul class="vo-low">' + s.lowOpen.map(function (x) { return '<li><button type="button" data-v="goto" data-id="' + x.id + '">' + voiceStars(x.rating) + ' ' + escapeHtml(voiceSrcName(x.src)) + '・' + escapeHtml(String(x.at).slice(0, 10)) + '：' + escapeHtml(String(x.text).slice(0, 80)) + '</button></li>'; }).join('') + '</ul>' : '') + '</section>' +
         (s.total ? '<section class="vo-box"><h3>受け口ごと</h3>' + table(s.bySource, '受け口') + '</section><section class="vo-box"><h3>商品ごと（件数の多い順）</h3>' + table(s.byProduct, '商品コード') + '</section>' : '');
     }
+    function voicePublicationItems(data) {
+      return data.items.filter(item => item.kind === 'review' && !item.sample);
+    }
     function voicePublicationView() {
       const data = state.voice.data, config = data.publication;
-      const items = data.items.filter(item => item.kind === 'review' && !item.sample);
+      const items = voicePublicationItems(data);
+      const selected = new Set(config.selected);
+      const selectedCount = items.filter(item => selected.has(item.id)).length;
       const voice = state.voice;
       if (!voice.hostingerReviewsChecked) {
         voice.hostingerReviewsChecked = true;
@@ -128,8 +133,10 @@
       return '<section class="vo-box"><h3>新ホームページへの掲載候補</h3><p>掲載許可を確認した口コミだけを選んでください。サイト上の見出しは「お店が選んだお客様の声」です。</p>' +
         '<p><label><input type="checkbox" data-v="publish-visible"' + (config.enabled ? ' checked' : '') + '> 口コミ欄を表示</label>　' +
         '<label><input type="checkbox" data-v="publish-frame"' + (config.frame ? ' checked' : '') + '> 枠を表示</label></p>' +
-        (items.length ? '<ul>' + items.map(item => '<li><label><input type="checkbox" data-v="publish-pick" data-id="' + escapeHtml(item.id) + '"' +
-          (config.selected.includes(item.id) ? ' checked' : '') + '> 掲載候補　' + escapeHtml(voiceMask(item.text)) + '</label></li>').join('') + '</ul>' : '<p>掲載候補にできる口コミはまだありません。</p>') +
+        (items.length ? '<div class="vo-acts"><button type="button" data-v="publish-select-all">すべて選択</button>' +
+          '<button type="button" data-v="publish-clear-all">選択をすべて解除</button><span role="status">選択 ' + selectedCount + ' / ' + items.length + '件</span></div>' +
+          '<ul>' + items.map(item => '<li><label><input type="checkbox" data-v="publish-pick" data-id="' + escapeHtml(item.id) + '"' +
+          (selected.has(item.id) ? ' checked' : '') + '> 掲載候補　' + escapeHtml(voiceMask(item.text)) + '</label></li>').join('') + '</ul>' : '<p>掲載候補にできる口コミはまだありません。</p>') +
         '<div class="vo-acts">' + (voice.hostingerReviewsReady ? '<button type="button" data-v="publish-hostinger">Hostingerで掲載内容を確認する</button>' : '') + '<button type="button" data-v="publish-export">掲載候補をJSONで保存</button></div><p>候補の保存先はこのブラウザです。' + (voice.hostingerReviewsReady ? '' : ' Hostingerの掲載受付を確認できていません。') + '</p></section>';
     }
     function voiceSourcesView() {
@@ -186,6 +193,10 @@
         if (k === 'publish-visible' || k === 'publish-frame') {
           d.publication[k === 'publish-visible' ? 'enabled' : 'frame'] = el.checked; voiceSave(); return;
         }
+        if (k === 'publish-select-all' || k === 'publish-clear-all') {
+          d.publication.selected = k === 'publish-select-all' ? voicePublicationItems(d).map(item => item.id) : [];
+          voiceSave(); return;
+        }
         if (k === 'publish-pick') {
           const selected = new Set(d.publication.selected);
           if (el.checked) selected.add(el.dataset.id); else selected.delete(el.dataset.id);
@@ -193,7 +204,7 @@
         }
         if (k === 'publish-export' || k === 'publish-hostinger') {
           const config = d.publication;
-          const items = d.items.filter(item => item.kind === 'review' && !item.sample && config.selected.includes(item.id))
+          const items = voicePublicationItems(d).filter(item => config.selected.includes(item.id))
             .map(item => {
               const product = state.ch.products.find(p => p.code === item.product);
               return { text: voiceMask(item.text), item: product?.title || '', cat: product?.category || '', rating: item.rating };
