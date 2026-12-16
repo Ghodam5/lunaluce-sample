@@ -209,8 +209,8 @@
               const product = state.ch.products.find(p => p.code === item.product);
               return { text: voiceMask(item.text), item: product?.title || '', cat: product?.category || '', rating: item.rating };
             });
-          if (items.length > 100 || items.some(item => Array.from(item.text).length > 1500 || !item.text.trim())) {
-            showToast('口コミは100件までで、本文は1件1,500文字以内にしてください。'); return;
+          if (items.some(item => Array.from(item.text).length > 1500 || !item.text.trim())) {
+            showToast('口コミ本文を入力し、1件1,500文字以内にしてください。'); return;
           }
           const output = { kind: 'luna-selected-reviews-v1', title: 'お店が選んだお客様の声', visible: config.enabled && items.length > 0, frame: config.frame, items };
           if (k === 'publish-hostinger') {
