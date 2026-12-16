@@ -358,6 +358,7 @@
       });
       host.addEventListener('change', function (event) {
         const el = event.target;
+        if (el.dataset.newsImage !== undefined) { builderNewsImportImage(el); return; }
         if (el.dataset.import !== undefined) { builderImportFrom(el); return; }
         if (el.dataset.codesImport !== undefined) { builderImportCodes(el); return; }
         if (builderSectionInput(el, true)) return;
