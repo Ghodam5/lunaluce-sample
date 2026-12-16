@@ -27,11 +27,13 @@
           '<span class="tools"><button type="button" data-b="news-move" data-index="' + i + '" data-dir="-1" aria-label="上へ">↑</button><button type="button" data-b="news-move" data-index="' + i + '" data-dir="1" aria-label="下へ">↓</button><button type="button" data-b="news-remove" data-index="' + i + '">削除</button></span></div>' +
           '<label class="fld wide"><span>題名</span><input type="text" data-news="' + i + '.title" value="' + escapeHtml(n.title || '') + '" maxlength="60" placeholder="例: 【お知らせ】年末年始の発送について"></label>' +
           '<label class="fld wide"><span>本文</span><textarea rows="5" data-news="' + i + '.body">' + escapeHtml(n.body || '') + '</textarea><small>段落は空行で分けます。商品の価格・在庫は書かない</small></label>' +
+          '<label class="fld wide"><span>写真（任意）</span><input type="file" data-news-image="' + i + '" accept="image/jpeg,image/png,image/webp,image/gif"></label>' +
+          (n.image && builderImageOk(n.image) ? '<div class="row"><img src="' + escapeHtml(builderImg(n.image)) + '" alt="" width="140" loading="lazy"><button type="button" data-b="news-image-remove" data-index="' + i + '">写真を外す</button></div>' : '') +
           '<div class="period"><label class="fld"><span>開始日（任意）</span><input type="date" data-news="' + i + '.startDate" value="' + escapeHtml(n.startDate || '') + '"></label><label class="fld"><span>最終日（任意）</span><input type="date" data-news="' + i + '.lastDay" value="' + escapeHtml(n.lastDay || '') + '"><small>この日の終わりまで出します</small></label></div>' +
           '<p class="muted">' + (builderNewsOn(n, today) ? 'いま出ています' : 'いまは出ていません') + '（' + escapeHtml(builderNewsWhen(n)) + '）</p></li>';
       }).join('');
       const autos = builderDaysLongNotices();
-      return '<h2>お知らせ本文</h2><p class="lead">サイトの「お知らせ」ページに出す記事です。上から新しい順に並びます。</p>' +
+      return '<h2>お知らせページの編集</h2><p class="lead">「お知らせ」ページに出す記事を編集します。写真・題名・本文・表示期間を設定できます。</p><p><a href="https://methodic-ivory-capybara-47.hostingersite.com/renewal-options-qa/news.html?td=1" target="_blank" rel="noopener noreferrer">検証版のお知らせページを開く</a></p>' +
         '<h3>長期休暇のお知らせ（営業日から自動）</h3>' + (autos.length ? '<ul class="news-autos">' + autos.map(function (n) {
           return '<li><b>' + escapeHtml(n.title) + '</b><small>' + escapeHtml(builderDaysLabel(n.startDate)) + '〜' + escapeHtml(builderDaysLabel(n.lastDay)) + ' に掲載' + (n.band ? '・流れる文言にも出す' : '') + '</small></li>';
         }).join('') + '</ul>' : '<p class="muted">まだありません。営業日の「長期休暇」でお知らせを出す時期を選ぶと、ここに自動で入ります。</p>') +
@@ -46,7 +48,7 @@
       const later = all.filter(function (n) { return n.active !== false && n.startDate && n.startDate > today; });
       const art = function (n) {
         const body = Array.isArray(n.body) ? n.body : String(n.body || '').split(/\n\s*\n/);
-        return '<article class="pv-news"><small>' + (n.auto ? '自動・' : '') + escapeHtml(builderNewsWhen(n)) + '</small><h4>' + escapeHtml(n.title || '（題名なし）') + '</h4>' + body.filter(Boolean).map(function (p) { return '<p>' + escapeHtml(p) + '</p>'; }).join('') + '</article>';
+        return '<article class="pv-news"><small>' + (n.auto ? '自動・' : '') + escapeHtml(builderNewsWhen(n)) + '</small><h4>' + escapeHtml(n.title || '（題名なし）') + '</h4>' + (n.image && builderImageOk(n.image) ? '<img src="' + escapeHtml(builderImg(n.image)) + '" alt="" width="240" loading="lazy">' : '') + body.filter(Boolean).map(function (p) { return '<p>' + escapeHtml(p) + '</p>'; }).join('') + '</article>';
       };
       return '<p class="pv-note">いまのお知らせページ（' + now.length + '件）</p>' + (now.map(art).join('') || '<p class="muted">いま出るお知らせはありません。</p>') +
         (later.length ? '<p class="pv-note">これから出るお知らせ</p>' + later.map(art).join('') : '');
@@ -57,6 +59,7 @@
         const nm = 'お知らせ本文 ' + (i + 1) + '件目';
         if (!n.title) out.push(nm + ': 題名が空です');
         if (!n.body) out.push(nm + ': 本文が空です');
+        if (n.image && !builderImageOk(n.image)) out.push(nm + ': 写真を選び直してください');
         if (n.startDate && n.lastDay && n.startDate > n.lastDay) out.push(nm + ': 開始日が最終日より後です');
       });
       return out;
@@ -65,7 +68,7 @@
     function builderNewsExport() {
       const row = function (n, auto) {
         const body = Array.isArray(n.body) ? n.body : String(n.body || '').split(/\n\s*\n/).map(function (s) { return s.trim(); }).filter(Boolean);
-        return { id: n.id, kind: 'news', auto: auto || undefined, title: n.title, blocks: body.map(function (t) { return { type: 'p', text: t }; }), startsAt: n.startDate ? n.startDate + 'T00:00:00+09:00' : undefined, endsAt: n.lastDay ? builderDaysAdd(n.lastDay, 1) + 'T00:00:00+09:00' : undefined };
+        return { id: n.id, kind: 'news', auto: auto || undefined, title: n.title, image: n.image || undefined, blocks: body.map(function (t) { return { type: 'p', text: t }; }), startsAt: n.startDate ? n.startDate + 'T00:00:00+09:00' : undefined, endsAt: n.lastDay ? builderDaysAdd(n.lastDay, 1) + 'T00:00:00+09:00' : undefined };
       };
       return builderDaysLongNotices().map(function (n) { return row(n, 'days'); }).concat(builderNewsList().filter(function (n) { return n.active !== false; }).map(function (n) { return row(n); }));
     }
@@ -91,6 +94,7 @@
       const list = builderNewsList();
       const i = Number(el && el.dataset.index);
       if (name === 'news-add') { list.unshift(builderNewsNew()); builderChanged(true); return true; }
+      if (name === 'news-image-remove' && list[i]) { delete list[i].image; builderChanged(true); return true; }
       if (name === 'news-remove') { list.splice(i, 1); builderChanged(true); return true; }
       if (name === 'news-move') {
         const j = i + Number(el.dataset.dir);
@@ -100,6 +104,18 @@
         return true;
       }
       return false;
+    }
+    function builderNewsImportImage(el) {
+      const row = builderNewsList()[Number(el.dataset.newsImage)];
+      const file = el.files?.[0];
+      el.value = '';
+      if (!row || !file) return;
+      builderImportImage(file).then(function (result) {
+        if (!builderNewsList().includes(row)) return;
+        row.image = result.path;
+        builderChanged(true);
+        showToast(result.stored ? '写真を取り込みました。' : 'このブラウザに保存しきれません。閉じる前に下書きを書き出してください。');
+      }).catch(function (error) { showToast(error.message); });
     }
     function builderNewsInput(el, isChange) {
       if (el.dataset.news === undefined) return false;
