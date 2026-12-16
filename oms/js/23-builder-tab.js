@@ -302,7 +302,7 @@
       window.addEventListener('pointerup', up);
     }
     function renderBuilderTab(host) {
-      host.innerHTML = '<p class="builder-lead">左で直したい部品を選び、真ん中で直し、右で見え方を確かめます。JSONやCSSを触る必要はありません。</p><div class="builder-cols"></div>';
+      host.innerHTML = '<div class="builder-toolbar"><p class="builder-lead">左で直したい部品を選び、真ん中で直し、右で見え方を確かめます。JSONやCSSを触る必要はありません。</p><a class="builder-home-link" href="https://methodic-ivory-capybara-47.hostingersite.com/renewal-options-qa/top-design.html" target="_blank" rel="noopener noreferrer">新ホームページを開く<span>ブラウン検証版・別タブ</span></a></div><div class="builder-cols"></div>';
       mountOrdered(host.querySelector('.builder-cols'), BUILDER_PARTS);
       host.addEventListener('click', function (event) {
         const el = event.target.closest('[data-b]');
