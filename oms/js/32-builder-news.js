@@ -68,7 +68,7 @@
     function builderNewsExport() {
       const row = function (n, auto) {
         const body = Array.isArray(n.body) ? n.body : String(n.body || '').split(/\n\s*\n/).map(function (s) { return s.trim(); }).filter(Boolean);
-        return { id: n.id, kind: 'news', auto: auto || undefined, title: n.title, image: n.image || undefined, blocks: body.map(function (t) { return { type: 'p', text: t }; }), startsAt: n.startDate ? n.startDate + 'T00:00:00+09:00' : undefined, endsAt: n.lastDay ? builderDaysAdd(n.lastDay, 1) + 'T00:00:00+09:00' : undefined };
+        return { id: n.id, kind: 'news', origin: 'oms', auto: auto || undefined, title: n.title, image: n.image || undefined, blocks: body.map(function (t) { return { type: 'p', text: t }; }), startsAt: n.startDate ? n.startDate + 'T00:00:00+09:00' : undefined, endsAt: n.lastDay ? builderDaysAdd(n.lastDay, 1) + 'T00:00:00+09:00' : undefined };
       };
       return builderDaysLongNotices().map(function (n) { return row(n, 'days'); }).concat(builderNewsList().filter(function (n) { return n.active !== false; }).map(function (n) { return row(n); }));
     }
