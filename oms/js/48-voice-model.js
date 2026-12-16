@@ -22,11 +22,23 @@
       { id: 'csv', label: 'CSVを読み込む' },
       { id: 'api', label: '自動で取り込む（API・未接続）' }
     ];
+    const VOICE_REVIEW_CSV_SOURCES = [
+      { id: 'honten-review', name: '本店 レビュー', how: 'csv', on: true, note: '' },
+      { id: 'line-review', name: 'LINE レビュー', how: 'csv', on: true, note: '' },
+      { id: 'instagram', name: 'Instagram', how: 'csv', on: true, note: '' },
+      { id: 'x', name: 'X', how: 'csv', on: true, note: '' },
+      { id: 'facebook', name: 'Facebook', how: 'csv', on: true, note: '' },
+      { id: 'threads', name: 'Threads', how: 'csv', on: true, note: '' },
+      { id: 'google-review', name: 'Google レビュー', how: 'csv', on: true, note: '' },
+      { id: 'tiktok', name: 'TikTok', how: 'csv', on: true, note: '' },
+      { id: 'youtube', name: 'YouTube', how: 'csv', on: true, note: '' }
+    ];
     const VOICE_DEFAULT_SOURCES = [
       { id: 'rakuten-review', name: '楽天 レビュー', how: 'csv', on: true, note: 'RMSのレビューCSV。APIは状態を確認してから' },
       { id: 'rakuten-ask', name: '楽天 問い合わせ', how: 'manual', on: true, note: 'R-Messe' },
       { id: 'yahoo-review', name: 'Yahoo レビュー', how: 'csv', on: true, note: '情報が届いたらつなぎ方を決める' },
       { id: 'yahoo-ask', name: 'Yahoo 質問', how: 'manual', on: true, note: 'ストアへの質問' },
+      ...VOICE_REVIEW_CSV_SOURCES,
       { id: 'honten-form', name: '本店 問い合わせ', how: 'manual', on: true, note: 'お問い合わせフォーム' },
       { id: 'mail', name: 'メール（info@）', how: 'manual', on: true, note: '' },
       { id: 'line', name: 'LINE公式アカウント', how: 'manual', on: false, note: 'これから作る' },
@@ -40,7 +52,13 @@
     function voiceNorm(data) {
       const d = voiceEmpty();
       if (!data || typeof data !== 'object') return d;
-      if (Array.isArray(data.sources) && data.sources.length) d.sources = data.sources.filter(function (s) { return s && s.id && s.name; });
+      if (Array.isArray(data.sources) && data.sources.length) {
+        d.sources = data.sources.filter(function (source) { return source && source.id && source.name; });
+        const existingIds = new Set(d.sources.map(function (source) { return source.id; }));
+        for (const source of VOICE_REVIEW_CSV_SOURCES) {
+          if (!existingIds.has(source.id)) d.sources.push({ ...source });
+        }
+      }
       if (Array.isArray(data.items)) d.items = data.items.filter(function (x) { return x && x.id && x.text != null; });
       if (Array.isArray(data.topics)) d.topics = data.topics.filter(function (t) { return t && t.id; });
       if (data.publication && typeof data.publication === 'object') {
