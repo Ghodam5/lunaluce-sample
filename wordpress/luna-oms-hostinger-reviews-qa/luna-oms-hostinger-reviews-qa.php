@@ -53,9 +53,9 @@ add_action( 'admin_post_luna_oms_update_reviews', static function () {
 	}
 	check_admin_referer( 'luna_oms_update_reviews' );
 	$payload = isset( $_POST['payload'] ) && is_string( $_POST['payload'] ) ? wp_unslash( $_POST['payload'] ) : '';
-	$data = strlen( $payload ) <= 160000 ? json_decode( $payload, true ) : null;
+	$data = json_decode( $payload, true );
 	if ( empty( $_POST['approved'] ) || ! is_array( $data ) || 'luna-selected-reviews-v1' !== ( $data['kind'] ?? '' ) ||
-		! is_array( $data['items'] ?? null ) || count( $data['items'] ) > 100 ) {
+		! is_array( $data['items'] ?? null ) ) {
 		wp_die( '口コミの内容と確認欄を見直してください。', '', array( 'response' => 400 ) );
 	}
 	$items = array();
@@ -74,11 +74,14 @@ add_action( 'admin_post_luna_oms_update_reviews', static function () {
 			'sample' => false,
 		);
 	}
-	update_option( 'luna_oms_qa_review_settings', array(
+	$settings = array(
 		'visible' => true === ( $data['visible'] ?? false ) && ! empty( $items ),
 		'frame' => true === ( $data['frame'] ?? false ),
 		'items' => $items,
-	), false );
+	);
+	if ( ! update_option( 'luna_oms_qa_review_settings', $settings, false ) && get_option( 'luna_oms_qa_review_settings' ) !== $settings ) {
+		wp_die( '口コミを保存できませんでした。内容は反映されていません。', '', array( 'response' => 500 ) );
+	}
 	wp_safe_redirect( admin_url( 'tools.php?page=luna-oms-hostinger-reviews&saved=1' ) );
 	exit;
 } );
