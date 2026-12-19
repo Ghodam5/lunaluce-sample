@@ -1,0 +1,84 @@
+# バックアップ・復元の練習用の「隔離した一式」。本番の住所・DB・ボリュームには一切つながない。
+# 同じファイルを -p で名前を変えて2回立てる：
+#   docker compose -p lldrill-src     … 元の環境（架空データを入れる）
+#   docker compose -p lldrill-restore … 復元先（空から、バックアップだけで戻す）
+# ボリュームとネットワークは project 名が頭につくので、2つは混ざらない。
+# ネットワークは internal（外へ出られない）なので、決済・メール・OMS連携の外部送信は起きない。
+# 版は本番の記録に合わせる：新OMSのMySQL 8.4 / OMS画面サーバー Node 22 Alpine / WordPress 7.2・PHP 8.3 / MariaDB 12。
+services:
+  oms-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: drill-only-root
+      MYSQL_DATABASE: oms
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_bin"]
+    volumes: [oms-db-data:/var/lib/mysql]
+    networks: [drill]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h127.0.0.1", "-uroot", "-pdrill-only-root", "--silent"]
+      interval: 3s
+      retries: 60
+
+  # 新OMSの「作業用サーバー」(work.js)。本番と同じく AUTH_DIR=/auth、作業データは /auth/work。
+  oms-app:
+    image: node:22-alpine
+    environment:
+      AUTH_DIR: /auth
+    working_dir: /srv
+    command: ["node", "/srv/work.js"]
+    volumes:
+      - oms-auth-data:/auth
+      - ${OMS_WORK_JS:?OMS_WORK_JS に work.js のパスを入れてください}:/srv/work.js:ro
+    networks: [drill]
+
+  wp-db:
+    image: mariadb:12
+    environment:
+      MARIADB_ROOT_PASSWORD: drill-only-root
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wp
+      MARIADB_PASSWORD: drill-only-wp
+    volumes: [wp-db-data:/var/lib/mysql]
+    networks: [drill]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 60
+
+  wp:
+    image: wordpress:php8.3-apache
+    depends_on:
+      wp-db: { condition: service_healthy }
+    environment:
+      WORDPRESS_DB_HOST: wp-db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: drill-only-wp
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_CONFIG_EXTRA: |
+        define('WPLANG', 'ja');
+        define('DISABLE_WP_CRON', true);
+    volumes: [wp-files:/var/www/html]
+    networks: [drill]
+
+  # WP-CLI（同じファイル・同じDBを見る道具。常駐しない）
+  wpcli:
+    image: wordpress:cli-php8.3
+    profiles: [tools]
+    user: "33:33"
+    environment:
+      WORDPRESS_DB_HOST: wp-db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: drill-only-wp
+      WORDPRESS_DB_NAME: wordpress
+    volumes: [wp-files:/var/www/html]
+    networks: [drill]
+
+volumes:
+  oms-db-data:
+  oms-auth-data:
+  wp-db-data:
+  wp-files:
+
+networks:
+  drill:
+    internal: true
