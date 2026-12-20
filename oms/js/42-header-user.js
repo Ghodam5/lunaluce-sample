@@ -15,6 +15,7 @@
         }
         emit('oms:me'); emit('oms:list');
         host.innerHTML = '<span class="who-name" title="' + escapeHtml(r.me.name + '・' + r.me.roleLabel) + '">' + escapeHtml(r.me.display) + '</span>' +
+          (r.me.active === true && ['admin','staff'].includes(r.me.role) ? '<a class="who-link" href="/history?history=1" target="_blank" rel="noopener noreferrer">過去の注文</a>' : '') +
           '<a class="who-link" href="/account">' + (r.me.role === 'admin' ? 'アカウント管理' : 'アカウント') + '</a>' +
           '<button type="button" class="who-out" data-who="logout">ログアウト</button>';
         host.querySelector('[data-who="logout"]').addEventListener('click', function () {
