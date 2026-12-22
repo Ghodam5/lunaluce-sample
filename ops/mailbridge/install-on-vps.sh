@@ -254,6 +254,10 @@ function makeAnthropicTranslator(apiKey, model) {
   };
 }
 
+// Node gives each address only 250ms to connect before giving up. From the VPS, Google sometimes takes
+// longer over IPv4 (and the container has no IPv6), so every request failed with ETIMEDOUT.
+require('node:net').setDefaultAutoSelectFamilyAttemptTimeout(5000);
+
 // Google Cloud Translation (v2). The key goes in a header so it never appears in a URL or log.
 // HTML mode lets the masked placeholders be marked as "do not translate".
 const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
