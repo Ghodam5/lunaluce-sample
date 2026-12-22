@@ -47,3 +47,18 @@ info@luna-luce.jp に届いたメールを、言語判定・個人情報の伏�
    ```
    cd /opt/mailbridge/code && docker run --rm --env-file /opt/mailbridge/mailbridge.env -v /opt/mailbridge/code:/app -w /app node:24-alpine sh -c "npm install --omit=dev --no-audit --no-fund && node inbox-check.cjs"
    ```
+
+## 30日より古い原文の削除（確認のあとだけ）
+1. 数えるだけ（何も消えない）。候補の一覧が `/opt/mailbridge/retention/candidates.json` にできる（権限600）。
+   ```
+   docker run --rm --env-file /opt/mailbridge/mailbridge.env -v /opt/mailbridge/code:/app -v /opt/mailbridge/retention:/retention -e MAILBRIDGE_RETENTION_OUT=/retention/candidates.json -w /app node:24-alpine node retention.cjs
+   ```
+2. 候補一覧を見て、ヨシさんが確認する。確認したら、その一覧をそのまま `approved.json` としてコピーする。
+   ```
+   cp /opt/mailbridge/retention/candidates.json /opt/mailbridge/retention/approved.json
+   ```
+3. 削除（approved.json に書かれたものだけ。今の内容と一致し、まだ30日を過ぎたものだけ消す）。
+   ```
+   docker run --rm --env-file /opt/mailbridge/mailbridge.env -v /opt/mailbridge/code:/app -v /opt/mailbridge/retention:/retention -w /app node:24-alpine node retention.cjs --delete --approved /retention/approved.json
+   ```
+消した内容は、この実行結果（削除件数・除外件数）で確かめられる。消すのは INBOX と MailBridge の分類フォルダーの原文・戻し文（どちらにも原文が入っている）。
