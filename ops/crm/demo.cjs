@@ -13,7 +13,7 @@ const samples = require('./sample-data.json');
 const fakeTranslate = async (text, target) => ({ text: `〔${target}への見本の訳〕${text}`, detected: /[\u3040-\u30ff]/.test(text) ? 'ja' : 'en' });
 
 async function main() {
-  const config = require('./config.json');
+  const config = { ...require('./config.json'), calendarFile: process.env.CALENDAR_FILE || '' };
   const db = openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'crm-demo-')), 'crm.db'));
   const customers = createCustomers(db);
   const cases = createCases(db, { config, customers, translate: fakeTranslate, send: makeSender({ config }) });

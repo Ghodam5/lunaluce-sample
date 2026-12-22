@@ -6,10 +6,14 @@ const { classify, detectLanguage, maskPersonal, restorePersonal } = require('../
 const { translateProtected, Skip } = require('../mailbridge/reply-draft.cjs');
 const { dayState, addDays } = require('../shipdate/plan.cjs');
 const { CATEGORY } = require('./mailbridge-intake.cjs');
+const { loadCalendar } = require('../shipdate/calendar-store.cjs');
 
 const ROUTES = { mail: 'メール', rakuten: '楽天R-Messe', yahoo: 'Yahoo!メッセージ', phone: '電話', other: 'その他' };
 const MAIL_LIKE = ['mail']; // OMSから送れる経路。モールはそのモールの画面に貼る。
 const CLAIM = 'クレーム';
+const APOLOGY = '自動（お詫び）';
+const DELETED = '（保管期間を過ぎて削除）';
+const hasKana = (s) => /[\u3040-\u30ff]/.test(s);
 const NO_REPLY = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce)/i;
 const jst = (date) => new Date(date.getTime() + 9 * 3600e3).toISOString();
 const hasJapanese = (s) => /[\u3040-\u30ff\u3400-\u9fff]/.test(s);
@@ -77,15 +81,19 @@ function createCases(db, { config, customers, translate = null, send, now = () =
     const address = email(input.address);
     const names = [input.name].filter(Boolean);
     const received = input.receivedAt || at();
-    const supplier = config.supplierAddresses.map(email).includes(address);
+    const supplier = config.supplierAddresses.map(email).some((s) => (s.startsWith('@') ? address.endsWith(s) : address === s));
     let language = input.language || detectLanguage(`${subject}\n${body}`);
     let ja = input.ja || '';
-    if (language !== 'ja' && !ja) {
+    // 英語に見えてもフランス語のことがあるので、仮名のない文は翻訳側の判定を使う。
+    if (language !== 'ja' || !hasKana(`${subject}${body}`)) {
       const got = await toJapanese(body, names);
-      ja = got.ja;
+      if (!ja && got.language !== 'ja') ja = got.ja;
       language = got.language || language;
     }
-    const category = input.category && isOption('category', input.category) ? input.category : CATEGORY[classify(subject, `${body}\n${ja}`)];
+    const detected = CATEGORY[classify(subject, `${body}\n${ja}`)];
+    let category = input.category && isOption('category', input.category) ? input.category : detected;
+    // MailBridgeは原文だけで分けるので、訳でクレームと分かったら上書きする。スタッフが選んだ分類は変えない。
+    if (detected === CLAIM && !input.byStaff) category = CLAIM;
 
     const made = transaction(db, () => {
       if (seen()) return { id: seen(), duplicate: true };
@@ -97,11 +105,12 @@ function createCases(db, { config, customers, translate = null, send, now = () =
       const open = address && db.prepare('SELECT * FROM cases WHERE route = ? AND address = ? ORDER BY id DESC').all(route, address).find((c) => !done.has(c.status));
       const id = open?.id ?? Number(db.prepare('INSERT INTO cases(customer_id, order_key, route, category, status, subject, address, contact, language, supplier, received_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
         .run(customerId ?? null, order?.key || '', route, category, options('status')[0].name, subject, address, String(input.name || input.contact || ''), language, supplier ? 1 : 0, received).lastInsertRowid);
-      if (open && category === CLAIM) db.prepare('UPDATE cases SET category = ? WHERE id = ?').run(category, id);
+      const turnedClaim = Boolean(open) && category === CLAIM && open.category !== CLAIM;
+      if (turnedClaim) db.prepare('UPDATE cases SET category = ? WHERE id = ?').run(category, id);
       addMessage(id, { at: received, kind: 'in', by: address || input.name || ROUTES[route], text: body, ja, externalId });
-      return { id, isNew: !open };
+      return { id, isNew: !open, turnedClaim };
     });
-    if (!made.duplicate) await autoReply(made.id, { auto: Boolean(input.auto), body, ja, isNew: made.isNew });
+    if (!made.duplicate) await autoReply(made.id, { auto: Boolean(input.auto), body, ja, fresh: made.isNew || made.turnedClaim });
     return made;
   }
 
@@ -126,25 +135,48 @@ function createCases(db, { config, customers, translate = null, send, now = () =
     return { to: c.address, subject: subject.replace(/[\r\n]+/g, ' '), text, inReplyTo };
   };
 
-  async function autoReply(id, { auto, body, ja, isNew }) {
-    const c = get(id);
-    if (!canAutoSend(c, auto)) return;
-    const recent = db.prepare("SELECT 1 FROM messages m JOIN cases c ON c.id = m.case_id WHERE c.address = ? AND m.kind IN ('ack','faq') AND m.at > ?")
-      .get(c.address, new Date(now().getTime() - 24 * 3600e3).toISOString());
-    const language = c.language === 'ja' ? 'ja' : 'en';
-    // よくある質問の自動の答え。クレームと発注元は必ず人。
-    const faq = c.category !== CLAIM && !c.supplier && matchFaq(`${c.subject}\n${body}\n${ja}`);
-    if (!recent && faq && faq.auto && faq.approved >= config.faqMinApprovals && faq.answers[c.language]) {
-      const text = faq.answers[c.language];
-      const messageId = addMessage(id, { kind: 'faq', by: '自動', text, ja: faq.answers.ja || '' });
-      await deliver(messageId, c, mailFor(c, `Re: ${c.subject}`, text));
-      return;
+  // テンプレートを相手の言葉にする。日本語と英語は書いた文、ほかは日本語から訳す。訳せなければ英語。
+  async function localize(template, language) {
+    const fill = (s, shop) => s.replace(/\{shop\}/g, shop);
+    const written = (l) => ({ subject: fill(template[l].subject, l === 'ja' ? config.shopName : config.shopNameForeign), text: fill(template[l].body, l === 'ja' ? config.shopName : config.shopNameForeign) });
+    if (template[language]) return written(language);
+    try {
+      const shop = `{{${config.shopNameForeign}}}`;
+      return {
+        subject: (await run(fill(template.ja.subject, shop), language, [])).text,
+        text: (await run(fill(template.ja.body, shop), language, [])).text,
+      };
+    } catch {
+      return written('en');
     }
-    if (!config.autoAck || !isNew || recent) return; // 同じ相手への自動の返信は1日1通（往復を防ぐ）
-    const ack = config.ack[language];
-    const fill = (s) => s.replace(/\{shop\}/g, config.shopName);
-    const messageId = addMessage(id, { kind: 'ack', by: '自動', text: fill(ack.body), ja: fill(config.ack.ja.body) });
-    await deliver(messageId, c, mailFor(c, fill(ack.subject), fill(ack.body)));
+  }
+
+  async function autoReply(id, { auto, body, ja, fresh }) {
+    const c = get(id);
+    if (c.supplier || !canAutoSend(c, auto)) return; // 発注元には自動で返さない
+    const claim = c.category === CLAIM;
+    // 同じ相手への自動の返信は1日1通（往復を防ぐ）。お詫びは、先に普通の受付返信が出ていても1通は出す。
+    const recent = db.prepare(`SELECT 1 FROM messages m JOIN cases c ON c.id = m.case_id WHERE c.address = ? AND m.kind IN ('ack','faq') AND m.at > ? ${claim ? 'AND m.by = ?' : ''}`)
+      .get(c.address, new Date(now().getTime() - 24 * 3600e3).toISOString(), ...(claim ? [APOLOGY] : []));
+    if (recent) return;
+    const language = c.language && c.language !== 'unknown' ? c.language : (hasKana(body) ? 'ja' : 'en');
+    // よくある質問の自動の答え。クレームは必ず人。
+    const faq = !claim && matchFaq(`${c.subject}\n${body}\n${ja}`);
+    if (faq && faq.auto && faq.approved >= config.faqMinApprovals) {
+      let text = faq.answers[language];
+      if (!text) text = await run(faq.answers.ja, language, []).then((got) => got.text, () => '');
+      if (text) {
+        const messageId = addMessage(id, { kind: 'faq', by: '自動', text, ja: faq.answers.ja });
+        await deliver(messageId, c, mailFor(c, `Re: ${c.subject}`, text));
+        return;
+      }
+    }
+    if (!config.autoAck || !fresh) return;
+    const template = claim ? config.claimAck : config.ack;
+    const mail = await localize(template, language);
+    const reference = template.ja.body.replace(/\{shop\}/g, config.shopName);
+    const messageId = addMessage(id, { kind: 'ack', by: claim ? APOLOGY : '自動', text: mail.text, ja: reference });
+    await deliver(messageId, c, mailFor(c, mail.subject, mail.text));
   }
 
   // --- よくある質問 ---
@@ -243,13 +275,25 @@ function createCases(db, { config, customers, translate = null, send, now = () =
   }
 
   // --- 返事待ちの見張り ---
-  const isOpenDay = (iso) => !['off'].includes(dayState(config.calendar, iso));
-  function deadline(received) {
+  // 営業日は出荷日の逆算と同じ、サーバーに保存されたOMSのカレンダー。読めないときは土日休みで数えて知らせる。
+  function calendar() {
+    const weekends = { weekly: [0, 6] };
+    const file = config.calendarFile;
+    if (!file) return { days: weekends, warning: 'OMSのカレンダーがつながっていないので、土日だけを休みとして数えています' };
+    try {
+      const loaded = loadCalendar(file);
+      return loaded.calendar ? { days: loaded.calendar, warning: '' }
+        : { days: weekends, warning: 'OMSのカレンダーが未設定なので、土日だけを休みとして数えています' };
+    } catch {
+      return { days: weekends, warning: 'OMSのカレンダーが読めないので、土日だけを休みとして数えています。確認してください' };
+    }
+  }
+  function deadline(received, days = calendar().days) {
     const local = jst(new Date(received));
     let day = local.slice(0, 10);
     for (let left = config.overdueBusinessDays, guard = 0; left > 0 && guard < 400; guard++) {
       day = addDays(day, 1);
-      if (isOpenDay(day)) left--;
+      if (dayState(days, day) !== 'off') left--;
     }
     return new Date(`${day}T${local.slice(11, 19)}+09:00`);
   }
@@ -263,19 +307,36 @@ function createCases(db, { config, customers, translate = null, send, now = () =
     return since;
   }
 
-  function view(c) {
+  // クレームと発注元は、届いた瞬間にアラート。返事をするか「確認した」で消え、次に届けばまた出る。
+  function alerting(c) {
+    if (!(c.category === CLAIM || c.supplier) || c.purged_at || doneStatuses().has(c.status)) return false;
+    const row = db.prepare("SELECT MAX(CASE WHEN kind = 'in' THEN id END) AS received, MAX(CASE WHEN kind IN ('out','faq') AND state IN ('sent','manual') THEN id END) AS replied FROM messages WHERE case_id = ?").get(c.id);
+    return row.received > Math.max(row.replied || 0, c.alert_seen);
+  }
+  function seenAlert(id, by) {
+    get(id);
+    const who = clean(by, 40, '担当者');
+    db.prepare('UPDATE cases SET alert_seen = (SELECT MAX(id) FROM messages WHERE case_id = ?) WHERE id = ?').run(id, id);
+    addMessage(id, { kind: 'memo', by: who, text: 'アラートを確認した' });
+  }
+
+  function view(c, days) {
     const since = doneStatuses().has(c.status) ? null : waitingSince(c.id);
     const customer = c.customer_id ? db.prepare('SELECT name FROM customers WHERE id = ?').get(c.customer_id) : null;
     const order = c.order_key ? db.prepare('SELECT number, channel FROM orders WHERE key = ?').get(c.order_key) : null;
     return {
       ...c, routeName: ROUTES[c.route], done: doneStatuses().has(c.status), customerName: customer?.name || c.contact || c.address,
-      orderNumber: order?.number || '', overdue: Boolean(since) && now() >= deadline(since),
+      orderNumber: order?.number || '', overdue: Boolean(since) && now() >= deadline(since, days), alert: alerting(c),
     };
   }
-  const list = ({ customerId, orderKey } = {}) => db.prepare('SELECT * FROM cases ORDER BY received_at DESC, id DESC').all()
-    .filter((c) => (!customerId || c.customer_id === customerId) && (!orderKey || c.order_key === orderKey)).map(view);
+  function list({ customerId, orderKey } = {}) {
+    const { days } = calendar();
+    return db.prepare('SELECT * FROM cases ORDER BY received_at DESC, id DESC').all()
+      .filter((c) => (!customerId || c.customer_id === customerId) && (!orderKey || c.order_key === orderKey)).map((c) => view(c, days));
+  }
+  const alerts = () => list().filter((c) => c.alert);
   const detail = (id) => ({
-    ...view(get(id)), draft: getDraft(id),
+    ...view(get(id), calendar().days), draft: getDraft(id),
     messages: db.prepare("SELECT id, at, kind, by, text, ja, state FROM messages WHERE case_id = ? AND kind <> 'draft' ORDER BY at, id").all(id),
     faq: (() => {
       const c = get(id);
@@ -289,14 +350,48 @@ function createCases(db, { config, customers, translate = null, send, now = () =
   async function digest() {
     const local = jst(now());
     const day = local.slice(0, 10);
-    if (!isOpenDay(day) || Number(local.slice(11, 13)) < config.digestHour) return null;
+    if (dayState(calendar().days, day) === 'off' || Number(local.slice(11, 13)) < config.digestHour) return null;
     const late = list().filter((c) => c.overdue);
+    const { warning } = calendar();
     if (!late.length || db.prepare('INSERT OR IGNORE INTO digests VALUES (?, ?)').run(day, at()).changes !== 1) return null;
     const mail = {
       to: config.notify, subject: `返事待ちが${late.length}件あります（${day}）`,
-      text: late.map((c) => `・対応${c.id} ${c.customerName}／${c.category}／${c.assignee || '担当なし'}／${c.subject}`).join('\n'),
+      text: late.map((c) => `・対応${c.id} ${c.customerName}／${c.category}／${c.assignee || '担当なし'}／${c.subject}`).join('\n') + (warning ? `\n\n※${warning}` : ''),
     };
     return { mail, state: await send(mail) };
+  }
+
+  // --- 保管期間 ---
+  // 注文に関わるやりとりは7年、ほかは3年。最後のやりとりから数え、終わった記録だけを候補にする。自動では消さない。
+  function expired() {
+    const done = doneStatuses();
+    return db.prepare("SELECT c.*, COALESCE(MAX(m.at), c.received_at) AS last_at, COALESCE(MAX(m.id), 0) AS last_id FROM cases c LEFT JOIN messages m ON m.case_id = c.id WHERE c.purged_at = '' GROUP BY c.id ORDER BY last_at").all()
+      .map((c) => {
+        const order = Boolean(c.order_key) || config.orderCategories.includes(c.category);
+        const years = order ? config.retentionYears.order : config.retentionYears.other;
+        const until = new Date(c.last_at);
+        until.setUTCFullYear(until.getUTCFullYear() + years);
+        return { id: c.id, token: `${c.id}:${c.last_id}`, lastAt: c.last_at, years, order, category: c.category, status: c.status, subject: c.subject, done: done.has(c.status), due: now() >= until };
+      }).filter((c) => c.due);
+  }
+  const retention = () => {
+    const all = expired();
+    return { candidates: all.filter((c) => c.done), unfinished: all.filter((c) => !c.done) };
+  };
+  // 一覧で確認した分だけを消す。確認のあとに動きがあった記録は消さない。
+  function purge(tokens, by) {
+    const who = clean(by, 40, '担当者');
+    const chosen = new Set(tokens);
+    if (!chosen.size) fail('消す記録を選んでください');
+    return transaction(db, () => {
+      const targets = retention().candidates.filter((c) => chosen.has(c.token));
+      for (const { id } of targets) {
+        db.prepare("UPDATE messages SET text = '', ja = '', by = '', state = '' WHERE case_id = ?").run(id);
+        db.prepare("UPDATE cases SET subject = ?, address = '', contact = '', purged_at = ? WHERE id = ?").run(DELETED, at(), id);
+        db.prepare('INSERT INTO purges VALUES (?, ?, ?)').run(id, at(), who);
+      }
+      return { deleted: targets.length, skipped: chosen.size - targets.length };
+    });
   }
 
   // --- テンプレート ---
@@ -320,7 +415,7 @@ function createCases(db, { config, customers, translate = null, send, now = () =
   }
 
   return { intake, draft, sendDraft, recordReply, confirmPasted, memo, update, list, detail, digest, options, addOption,
-    faqs, addFaq, setFaqAuto, templates, saveTemplate, translateOrder, deadline };
+    faqs, addFaq, setFaqAuto, alerts, seenAlert, calendar, retention, purge, templates, saveTemplate, translateOrder, deadline };
 }
 
 module.exports = { createCases, ROUTES, UserError };

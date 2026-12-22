@@ -12,7 +12,7 @@ const CATEGORIES = {
 
 // Priority order: the first matching category wins.
 const RULES = [
-  ['complaint', /broken|damag|defect|late|not (?:yet )?(?:arrived|received)|refund|complain|disappoint|不良|破損|壊れ|遅れ|届かない|返金|クレーム/i],
+  ['complaint', /broken|damag|defect|\blate\b|not (?:yet )?(?:arrived|received)|refund|complain|disappoint|不良|破損|壊れ|遅れ|届かない|返金|クレーム/i],
   ['nameire', /\bname\b|spell|engrav|embroider|initial|名入れ|綴り|刺しゅう|刺繍|イニシャル|文字/i],
   ['order', /order|shipping|deliver|tracking|invoice|\bship|注文|発送|送り状|届く|配送/i],
   ['inquiry', /\?|？|question|how (?:do|can|much|long)|price|size|available|教えて|問い合わせ|質問|いくら|いつ/i],
@@ -31,10 +31,12 @@ function detectLanguage(text = '') {
   const jp = (text.match(/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/g) || []).length;
   const th = (text.match(/[\u0e00-\u0e7f]/g) || []).length;
   const latin = (text.match(/[A-Za-z]/g) || []).length;
+  // 仮名が1文字もない漢字の文は中国語とみて、訳に回す。
+  const japanese = /[\u3040-\u30ff]/.test(text) ? 'ja' : 'zh';
   if (th > 0 && th >= jp) return 'th';
-  if (jp > 0 && jp >= latin) return 'ja';
+  if (jp > 0 && jp >= latin) return japanese;
   if (latin > 0) return 'en';
-  return jp > 0 ? 'ja' : 'unknown';
+  return jp > 0 ? japanese : 'unknown';
 }
 
 // Replace personal data with placeholders before any outside service sees the text.

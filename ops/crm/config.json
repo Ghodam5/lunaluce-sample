@@ -1,5 +1,17 @@
 {
-  "_provisional": ["すべての文面", "notify", "digestHour", "overdueBusinessDays", "faqMinApprovals", "supplierAddresses", "statuses", "categories", "calendar", "replySubjectPrefix"],
+  "_provisional": [
+    "すべての文面（お詫び文を含む）",
+    "notify",
+    "digestHour",
+    "overdueBusinessDays",
+    "faqMinApprovals",
+    "supplierAddresses（空のうちは発注元を見分けられない。「@ドメイン」でも指定できる）",
+    "statuses",
+    "categories",
+    "orderCategories（注文が付いていなくても7年にする分類）",
+    "calendarFile",
+    "replySubjectPrefix"
+  ],
   "shopName": "ルナ・ルーチェ",
   "from": "info@example.invalid",
   "notify": "staff@example.invalid",
@@ -11,11 +23,55 @@
   "digestHour": 9,
   "faqMinApprovals": 5,
   "supplierAddresses": [],
-  "statuses": [["未対応", "open"], ["対応中", "open"], ["終わった", "done"]],
-  "categories": ["問い合わせ", "名入れの文字の確認", "クレーム", "注文・発送", "その他"],
-  "calendar": { "weekly": [0, 6], "on": [], "off": [], "am": [], "long": [] },
+  "statuses": [
+    [
+      "未対応",
+      "open"
+    ],
+    [
+      "対応中",
+      "open"
+    ],
+    [
+      "終わった",
+      "done"
+    ]
+  ],
+  "categories": [
+    "問い合わせ",
+    "名入れの文字の確認",
+    "クレーム",
+    "注文・発送",
+    "その他"
+  ],
   "ack": {
-    "ja": { "subject": "【{shop}】お問い合わせを受け付けました", "body": "お問い合わせありがとうございます。\n内容を受け付けました。担当者から後ほどご連絡します。\n\n{shop}" },
-    "en": { "subject": "[{shop}] We have received your message", "body": "Thank you for contacting us.\nWe have received your message. A member of our staff will get back to you.\n\n{shop}" }
+    "ja": {
+      "subject": "【{shop}】お問い合わせを受け付けました",
+      "body": "お問い合わせありがとうございます。\n内容を受け付けました。担当者から後ほどご連絡します。\n\n{shop}"
+    },
+    "en": {
+      "subject": "[{shop}] We have received your message",
+      "body": "Thank you for contacting us.\nWe have received your message. A member of our staff will get back to you.\n\n{shop}"
+    }
+  },
+  "calendarFile": "",
+  "shopNameForeign": "Luna Luce",
+  "retentionYears": {
+    "order": 7,
+    "other": 3
+  },
+  "orderCategories": [
+    "注文・発送",
+    "名入れの文字の確認"
+  ],
+  "claimAck": {
+    "ja": {
+      "subject": "【{shop}】ご迷惑をおかけし申し訳ございません",
+      "body": "このたびはご迷惑をおかけし、誠に申し訳ございません。\nお送りいただいた内容を受け付けました。担当者が確認して、後ほどご連絡します。\n\n{shop}"
+    },
+    "en": {
+      "subject": "[{shop}] We are very sorry for the trouble",
+      "body": "We are very sorry for the trouble.\nWe have received your message. A member of our staff will check it and get back to you.\n\n{shop}"
+    }
   }
 }

@@ -15,19 +15,21 @@ const table = (heads, rows) => `<table><tr>${heads.map((h) => `<th>${h}</th>`).j
 const layout = (title, body, message = '') => `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style>
 body{font-family:system-ui,sans-serif;margin:0 auto;max-width:960px;padding:12px;line-height:1.6}table{border-collapse:collapse;width:100%;display:block;overflow-x:auto}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left;white-space:nowrap}
 .late{background:#fde2e2;color:#8a0000}label{display:block;margin:6px 0}input,select,textarea{font:inherit;padding:4px}textarea{width:100%;box-sizing:border-box}button{font:inherit;padding:4px 14px;margin:4px 0}
-.msg{border:1px solid #ccc;border-radius:6px;padding:8px;margin:8px 0;white-space:pre-wrap}.memo{background:#fff6d5}.out,.faq,.ack{background:#eef5ff}.note{background:#fff0c2;padding:6px}nav a{margin-right:14px}</style></head><body>
-<nav><a href="/cases">対応の一覧</a><a href="/cases/new">新しく記録する</a><a href="/customers">お客さん</a><a href="/settings">テンプレート・分類</a></nav>
+.msg{border:1px solid #ccc;border-radius:6px;padding:8px;margin:8px 0;white-space:pre-wrap}.memo{background:#fff6d5}.out,.faq,.ack{background:#eef5ff}.note{background:#fff0c2;padding:6px}.alert{background:#b00020;color:#fff;padding:8px;border-radius:6px}.alert a{color:#fff;margin-right:12px}nav a{margin-right:14px}</style></head><body>
+<nav><a href="/cases">対応の一覧</a><a href="/cases/new">新しく記録する</a><a href="/customers">お客さん</a><a href="/settings">テンプレート・分類</a><a href="/retention">保管期間</a></nav><!--alerts-->
 <h1>${escape(title)}</h1>${message ? `<p class="note">${escape(message)}</p>` : ''}${body}</body></html>`;
 
 const caseTable = (cases) => table(['受けた日', 'お客さん', '注文番号', '経路', '分類', '状態', '担当', '件名'], cases.map((c) =>
   `<tr${c.overdue ? ' class="late"' : ''}><td>${day(c.received_at)}${c.overdue ? '（返事待ち）' : ''}</td><td>${escape(c.customerName)}</td><td>${c.order_key ? orderLink(c.order_key, c.orderNumber) : ''}</td><td>${escape(c.routeName)}</td><td>${escape(c.category)}${c.supplier ? '（発注元）' : ''}</td><td>${escape(c.status)}</td><td>${escape(c.assignee)}</td><td><a href="/cases/${c.id}">${escape(c.subject)}</a></td></tr>`));
 
-function casesPage({ cases, statuses, tab, late, message }) {
+const banner = (alerts) => (alerts.length ? `<div class="alert" role="alert"><b>急ぎ ${alerts.length}件（クレーム・発注元）</b><br>${alerts.map((c) => `<a href="/cases/${c.id}">${c.supplier ? '発注元' : 'クレーム'}：${escape(c.customerName)}「${escape(c.subject)}」</a>`).join('')}</div>` : '');
+
+function casesPage({ cases, statuses, tab, late, warning, message }) {
   const tabs = [...statuses.map((s) => s.name), '全部'].map((name) => {
     const count = name === '全部' ? cases.length : cases.filter((c) => c.status === name).length;
     return `<a href="/cases?tab=${encodeURIComponent(name)}">${name === tab ? `<b>${escape(name)}</b>` : escape(name)} ${count}</a>`;
   }).join(' | ');
-  return layout('対応の一覧', `<p>${tabs}</p><p>返事待ち（赤）：${late}件</p>${caseTable(tab === '全部' ? cases : cases.filter((c) => c.status === tab))}`, message);
+  return layout('対応の一覧', `<p>${tabs}</p><p>返事待ち（赤）：${late}件</p>${warning ? `<p class="note">${escape(warning)}</p>` : ''}<meta http-equiv="refresh" content="60">${caseTable(tab === '全部' ? cases : cases.filter((c) => c.status === tab))}`, message);
 }
 
 const KIND = { in: '受けた', out: '返した', ack: '自動の受付返信', faq: '自動の答え', memo: '社内メモ（お客さんには見えません）' };
@@ -44,6 +46,7 @@ function casePage({ c, statuses, categories, templates, message, chosen = '', fa
   return layout(`対応${c.id}：${c.subject}`, `
     <p>お客さん：${c.customer_id ? `<a href="/customers/${c.customer_id}">${customerNo(c.customer_id)} ${escape(c.customerName)}</a>` : `${escape(c.customerName)}（未登録）`}
     ／注文：${c.order_key ? orderLink(c.order_key, c.orderNumber) : 'なし'}／${escape(c.routeName)}${c.address ? `（${escape(c.address)}）` : ''}${c.supplier ? '／発注元' : ''}${c.overdue ? ' <span class="late">返事待ち</span>' : ''}</p>
+    ${c.alert ? form(`/cases/${c.id}/seen`, input('担当者の名前', 'by', c.assignee, 'required maxlength="40"'), 'アラートを確認した') : ''}
     ${form(`/cases/${c.id}/update`, select('状態', 'status', statuses.map((s) => [s.name, s.name]), c.status) + select('分類', 'category', categories.map((s) => [s.name, s.name]), c.category) + input('担当', 'assignee', c.assignee, 'maxlength="40"') + input('お客さん番号（数字）', 'customerId', c.customer_id || '', 'inputmode="numeric"'), '変える')}
     <h2>やりとり</h2>${history}${check}
     <h2>返事を書く（日本語）</h2>${c.faq ? `<p class="note">よくある質問「${escape(c.faq.title)}」の答えがあります。<a href="/cases/${c.id}?faq=${c.faq.id}">下の欄に入れる</a></p>` : ''}
@@ -97,4 +100,11 @@ function settingsPage({ statuses, categories, templates, faqs, min, message }) {
     ${form('/settings/faq', input('質問の名前', 'title', '', 'required') + input('当てはめる言葉（「、」で区切る）', 'keywords', '', 'required') + area('日本語の答え', 'ja') + area('英語の答え（任意）', 'en'), '足す')}`, message);
 }
 
-module.exports = { casesPage, casePage, newPage, customersPage, customerPage, orderPage, settingsPage, layout, escape };
+function retentionPage({ candidates, unfinished, message }) {
+  const rows = candidates.map((c) => `<tr><td><input type="checkbox" name="token" value="${c.token}"></td><td><a href="/cases/${c.id}">${c.id}</a></td><td>${day(c.lastAt).slice(0, 10)}</td><td>${c.years}年（${c.order ? '注文関係' : 'その他'}）</td><td>${escape(c.category)}</td><td>${escape(c.subject)}</td></tr>`);
+  return layout('保管期間を過ぎた対応記録', `<p>最後のやりとりから、注文に関わるものは7年、ほかは3年。自動では消しません。選んで「消す」と、本文・件名・名前・アドレスが消えます（元に戻せません）。日付と分類は残ります。</p>
+    <form method="post" action="/retention">${table(['消す', '対応', '最後のやりとり', '保管期間', '分類', '件名'], rows)}${input('確認した人の名前', 'by', '', 'required maxlength="40"')}<button>選んだ記録の本文を消す</button></form>
+    <p>期間を過ぎていて、まだ終わっていない記録：${unfinished.length}件（先に状態を終わりにすると、候補に入ります）</p>`, message);
+}
+
+module.exports = { banner, retentionPage, casesPage, casePage, newPage, customersPage, customerPage, orderPage, settingsPage, layout, escape };

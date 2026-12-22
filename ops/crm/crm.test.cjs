@@ -15,7 +15,8 @@ const { buildRawReturn } = require('../mailbridge/filing.cjs');
 const base = require('./config.json');
 const samples = require('./sample-data.json');
 
-const translate = async (text, target) => ({ text: `<${target}>${text}`, detected: /[\u3040-\u30ff]/.test(text) ? 'ja' : /[\u0e00-\u0e7f]/.test(text) ? 'th' : 'en' });
+const detect = (s) => (/[\u3040-\u30ff]/.test(s) ? 'ja' : /[\u0e00-\u0e7f]/.test(s) ? 'th' : /[\u4e00-\u9fff]/.test(s) ? 'zh-CN' : /Bonjour/.test(s) ? 'fr' : 'en');
+const translate = async (text, target) => ({ text: `<${target}>${text}`, detected: detect(text) });
 const TEST_TO = ['hanako@example.com', 'john@example.org', 'staff@example.invalid'];
 
 function setup(t, { config = {}, translator = translate } = {}) {
@@ -250,4 +251,101 @@ test('MailBridgeの箱を読むだけで取り込む。開始日が空なら自�
   assert.equal(await read(), 0);
   assert.ok(opened.every(([, readOnly]) => readOnly === true));
   assert.equal(sent.length, 0);
+});
+
+test('クレームはお詫びの自動返信。普通の受付のあとでも1通出る。発注元には出さない', async (t) => {
+  const { cases, sent, mail } = setup(t, { config: { supplierAddresses: ['@supplier.example'], testRecipients: [...TEST_TO, 'b@supplier.example'] } });
+  await mail();
+  assert.match(sent[0].subject, /received/);
+  await mail({ body: 'It arrived broken.' });
+  await mail({ body: 'Still broken.' });
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].text, /very sorry/);
+  const s = await cases.intake({ route: 'mail', address: 'b@supplier.example', body: '納品の件です' });
+  assert.equal(sent.length, 2);
+  assert.deepEqual(cases.alerts().map((c) => c.id).sort(), [1, s.id].sort());
+});
+
+test('chocolate や plate はクレームにしない', (t) => {
+  const { classify } = require('../mailbridge/mailbridge.cjs');
+  assert.notEqual(classify('', 'Can I get a chocolate plate?'), 'complaint');
+  assert.equal(classify('', 'My parcel is late.'), 'complaint');
+});
+
+test('アラートは届いた瞬間に出て、確認か返事で消え、次に届くとまた出る', async (t) => {
+  const { cases, mail } = setup(t);
+  const { id } = await mail({ body: 'The item is damaged.' });
+  assert.equal(cases.alerts().length, 1);
+  assert.equal(cases.list()[0].overdue, false); // 1営業日を待たない
+  cases.seenAlert(id, '佐藤');
+  assert.equal(cases.alerts().length, 0);
+  await mail({ body: 'Any news? It is damaged.' });
+  assert.equal(cases.alerts().length, 1);
+  cases.recordReply(id, { text: '電話した', by: '佐藤' });
+  assert.equal(cases.alerts().length, 0);
+});
+
+test('自動返信は届いた言葉で返す。訳せなければ英語。中国語・フランス語を取り違えない', async (t) => {
+  const s = setup(t, { config: { testRecipients: ['t@example.org', 'c@example.org', 'f@example.org'] } });
+  const send = (address, body) => s.cases.intake({ route: 'mail', address, body });
+  await send('t@example.org', 'สวัสดีครับ');
+  await send('c@example.org', '你好，请问可以刻字吗');
+  await send('f@example.org', 'Bonjour, livrez-vous en France ?');
+  assert.deepEqual(s.sent.map((m) => m.text.slice(0, 7)), ['<th>お問い', '<zh-CN>', '<fr>お問い']);
+  assert.ok(s.sent.every((m) => m.text.includes('Luna Luce')));
+  const failing = setup(t, { translator: async (text, target) => { if (target !== 'ja') throw new Error('down'); return translate(text, target); } });
+  await failing.mail({ body: 'Bonjour' });
+  assert.match(failing.sent[0].text, /We have received/);
+});
+
+test('営業日はOMSのカレンダーで数える。年末年始は赤くしない。読めなければ知らせる', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cal-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'calendar.json');
+  fs.writeFileSync(file, JSON.stringify({ schema: 'luna-oms-calendar/1', revision: 1, days: { weekly: [0, 6], on: [], off: [], am: [], long: [{ from: '2026-12-26', to: '2027-01-04' }] } }));
+  const { cases, mail, clock } = setup(t, { config: { calendarFile: file } });
+  clock.at = new Date('2026-12-25T01:00:00Z');
+  await mail();
+  clock.at = new Date('2027-01-04T05:00:00Z');
+  assert.equal(cases.list()[0].overdue, false);
+  assert.equal(await cases.digest(), null);
+  clock.at = new Date('2027-01-05T01:00:00Z');
+  assert.equal(cases.list()[0].overdue, true);
+  assert.equal(cases.calendar().warning, '');
+  fs.writeFileSync(file, '{');
+  assert.match(cases.calendar().warning, /読めない/);
+});
+
+test('注文関係は7年、ほかは3年。一覧で確認した分だけ本文を消す', async (t) => {
+  const { db, cases, clock, mail } = setup(t);
+  const other = await mail({ subject: 'Hello', body: 'Do you have a catalogue?' });
+  const order = await cases.intake({ route: 'phone', body: 'L-1001の件', category: '問い合わせ' });
+  const open = await cases.intake({ route: 'other', body: '終わっていない話' });
+  for (const id of [other.id, order.id]) cases.update(id, { status: '終わった' });
+  clock.at = new Date('2029-12-21T00:00:00Z');
+  assert.equal(cases.retention().candidates.length, 0);
+  clock.at = new Date('2029-12-23T00:00:00Z');
+  const found = cases.retention();
+  assert.deepEqual([found.candidates.map((c) => c.id), found.unfinished.map((c) => c.id)], [[other.id], [open.id]]);
+  assert.deepEqual(cases.purge([`${other.id}:0`], '佐藤'), { deleted: 0, skipped: 1 }); // 一覧のあとに変わった分は消さない
+  assert.deepEqual(cases.purge([found.candidates[0].token], '佐藤'), { deleted: 1, skipped: 0 });
+  const gone = cases.detail(other.id);
+  assert.deepEqual([gone.address, gone.messages.every((m) => !m.text && !m.ja)], ['', true]);
+  assert.equal(cases.detail(order.id).messages[0].text, 'L-1001の件');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM purges').get().n, 1);
+  clock.at = new Date('2033-12-23T00:00:00Z');
+  assert.deepEqual(cases.retention().candidates.map((c) => c.id), [order.id]);
+});
+
+test('画面：急ぎの帯が出る。削除の画面は顧客情報を扱える人だけ', async (t) => {
+  const s = setup(t);
+  const tokens = { staffToken: 's'.repeat(32), adminToken: 'a'.repeat(32), apiToken: 'p'.repeat(32) };
+  const server = makeServer({ db: s.db, cases: s.cases, customers: s.customers, config: s.cfg, ...tokens });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  await s.mail({ body: 'broken' });
+  const get = (p, token) => fetch(`http://127.0.0.1:${server.address().port}${p}`, { headers: { authorization: `Basic ${Buffer.from(`u:${token}`).toString('base64')}` } });
+  for (const p of ['/cases', '/customers', '/settings']) assert.match(await (await get(p, tokens.staffToken)).text(), /急ぎ 1件/, p);
+  assert.equal((await get('/retention', tokens.staffToken)).status, 401);
+  assert.equal((await get('/retention', tokens.adminToken)).status, 200);
 });

@@ -47,6 +47,8 @@ function makeServer({ db, cases, customers, config, staffToken, adminToken, apiT
         return reply(res, 200, `\ufeff${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`, 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="customers.csv"' });
       }
       const password = basicPassword(req);
+      // 削除は顧客情報を扱える人だけ。
+      if (path === '/retention' && !same(password, adminToken)) return reply(res, 401, '顧客情報を見られる人のパスワードが必要です', 'text/plain; charset=utf-8', { 'WWW-Authenticate': 'Basic realm="customer-data", charset="UTF-8"' });
       if (!same(password, staffToken) && !same(password, adminToken)) return reply(res, 401, 'パスワードが必要です', 'text/plain; charset=utf-8', { 'WWW-Authenticate': 'Basic realm="oms-crm", charset="UTF-8"' });
       if (req.method === 'GET') return await show(res, url);
       if (req.method !== 'POST') return reply(res, 405, 'method not allowed', 'text/plain');
@@ -62,42 +64,47 @@ function makeServer({ db, cases, customers, config, staffToken, adminToken, apiT
     }
   });
 
+  function html(res, body) {
+    reply(res, 200, body.replace('<!--alerts-->', () => page.banner(cases.alerts())));
+  }
+
   async function show(res, url) {
     const path = url.pathname;
     const message = url.searchParams.get('done') ? '保存しました' : '';
     const lists = { statuses: cases.options('status'), categories: cases.options('category'), message };
     if (path === '/' || path === '/cases') {
       const all = cases.list();
-      return reply(res, 200, page.casesPage({ ...lists, cases: all, late: all.filter((c) => c.overdue).length, tab: url.searchParams.get('tab') || lists.statuses[0].name }));
+      return html(res, page.casesPage({ ...lists, cases: all, late: all.filter((c) => c.overdue).length, warning: cases.calendar().warning, tab: url.searchParams.get('tab') || lists.statuses[0].name }));
     }
-    if (path === '/cases/new') return reply(res, 200, page.newPage(lists));
+    if (path === '/cases/new') return html(res, page.newPage(lists));
     let m = /^\/cases\/(\d+)$/.exec(path);
     if (m) {
       const c = cases.detail(Number(m[1]));
       const template = cases.templates().find((t) => t.name === url.searchParams.get('template'));
       const faq = c.faq && String(c.faq.id) === url.searchParams.get('faq') ? c.faq : null;
-      return reply(res, 200, page.casePage({ ...lists, c, templates: cases.templates(), chosen: faq?.answers.ja || template?.body || '', faqId: faq?.id || '' }));
+      return html(res, page.casePage({ ...lists, c, templates: cases.templates(), chosen: faq?.answers.ja || template?.body || '', faqId: faq?.id || '' }));
     }
-    if (path === '/customers') return reply(res, 200, page.customersPage({ customers: customers.list(url.searchParams.get('q') || ''), query: url.searchParams.get('q') || '', message }));
+    if (path === '/customers') return html(res, page.customersPage({ customers: customers.list(url.searchParams.get('q') || ''), query: url.searchParams.get('q') || '', message }));
     m = /^\/customers\/(\d+)$/.exec(path);
-    if (m) return reply(res, 200, page.customerPage({ c: customers.detail(Number(m[1])), cases: cases.list({ customerId: Number(m[1]) }), message }));
+    if (m) return html(res, page.customerPage({ c: customers.detail(Number(m[1])), cases: cases.list({ customerId: Number(m[1]) }), message }));
     if (path === '/order') {
       const key = url.searchParams.get('key') || '';
       const order = db.prepare('SELECT * FROM orders WHERE key = ?').get(key) || fail('注文が見つかりません');
       const translated = url.searchParams.get('translate') ? await cases.translateOrder(key) : null;
-      return reply(res, 200, page.orderPage({ order, cases: cases.list({ orderKey: key }), translated, message }));
+      return html(res, page.orderPage({ order, cases: cases.list({ orderKey: key }), translated, message }));
     }
-    if (path === '/settings') return reply(res, 200, page.settingsPage({ ...lists, templates: cases.templates(), faqs: cases.faqs(), min: config.faqMinApprovals }));
+    if (path === '/retention') return html(res, page.retentionPage({ ...cases.retention(), message: url.searchParams.get('deleted') !== null ? `${Number(url.searchParams.get('deleted'))}件の本文を消しました` : '' }));
+    if (path === '/settings') return html(res, page.settingsPage({ ...lists, templates: cases.templates(), faqs: cases.faqs(), min: config.faqMinApprovals }));
     return reply(res, 404, page.layout('見つかりません', ''));
   }
 
   async function act(res, path, form) {
     const f = (name) => form.get(name) ?? '';
     if (path === '/cases/new') {
-      const { id } = await cases.intake({ route: f('route'), name: f('name'), address: f('address'), orderKey: f('orderKey'), subject: f('subject'), body: f('body'), category: f('category'), auto: true }); // 手で記録した分に自動返信はしない
+      const { id } = await cases.intake({ route: f('route'), name: f('name'), address: f('address'), orderKey: f('orderKey'), subject: f('subject'), body: f('body'), category: f('category'), byStaff: Boolean(f('category')), auto: true }); // 手で記録した分に自動返信はしない
       return go(res, `/cases/${id}`);
     }
-    let m = /^\/cases\/(\d+)\/(update|draft|send|reply|memo|pasted)$/.exec(path);
+    let m = /^\/cases\/(\d+)\/(update|draft|send|reply|memo|pasted|seen)$/.exec(path);
     if (m) {
       const id = Number(m[1]);
       if (m[2] === 'update') cases.update(id, { status: f('status'), category: f('category'), assignee: f('assignee'), customerId: Number(f('customerId')) || null });
@@ -105,6 +112,7 @@ function makeServer({ db, cases, customers, config, staffToken, adminToken, apiT
       if (m[2] === 'send') await cases.sendDraft(id, Number(f('messageId')));
       if (m[2] === 'reply') cases.recordReply(id, { text: f('text'), by: f('by') });
       if (m[2] === 'memo') cases.memo(id, { text: f('text'), by: f('by') });
+      if (m[2] === 'seen') cases.seenAlert(id, f('by'));
       if (m[2] === 'pasted') cases.confirmPasted(id, Number(f('messageId')));
       return go(res, `/cases/${id}?done=1`);
     }
@@ -115,6 +123,7 @@ function makeServer({ db, cases, customers, config, staffToken, adminToken, apiT
       else customers.merge(id, Number(f('from')));
       return go(res, `/customers/${id}?done=1`);
     }
+    if (path === '/retention') return go(res, `/retention?deleted=${cases.purge(form.getAll('token'), f('by')).deleted}`);
     if (path === '/settings/option') cases.addOption(f('kind'), f('name'), f('meaning') || 'open');
     else if (path === '/settings/template') cases.saveTemplate(f('name'), f('body'));
     else if (path === '/settings/faq') cases.addFaq({ title: f('title'), keywords: f('keywords').split(/[、,]/), answers: { ja: f('ja'), en: f('en') } });
