@@ -1,7 +1,6 @@
 #!/bin/bash
-# MailBridge をVPSに置く（一度だけ実行）。パスワードは入れない。
-# 作るもの：/opt/mailbridge/code（コード）と /opt/mailbridge/mailbridge.env（設定。権限600。パスワードの行は空）
-# 既に mailbridge.env がある場合は上書きしない。コードは毎回置き直す（読むだけの処理なので安全）。
+# MailBridge をVPSに置く（繰り返し実行してよい）。パスワードは入れない。
+# コードは /opt/mailbridge/code に置き直す。mailbridge.env は既にあれば上書きしない（パスワードを消さない）。
 set -eu
 ROOT=${MAILBRIDGE_ROOT:-/opt/mailbridge}
 mkdir -p "$ROOT/code"
@@ -353,6 +352,154 @@ async function main() {
 
 main().catch((e) => { console.error(e.message); process.exit(1); });
 MBEOF_END
+cat > "$ROOT/code/filing.cjs" <<'MBEOF_END'
+'use strict';
+// Plan A: no sending. Each classified reply is written as a message into a folder of the
+// MailBridge mailbox (IMAP APPEND). Pure functions here; the IMAP calls are in file-replies.cjs.
+
+const FOLDER_PREFIX = 'MailBridge/';
+const FOLDER_BY_CATEGORY = {
+  nameire: 'nameire',
+  order: 'order',
+  inquiry: 'inquiry',
+  complaint: 'complaint',
+  other: 'other',
+};
+const RETENTION_DAYS = 30;
+
+function folderFor(category) {
+  return FOLDER_PREFIX + (FOLDER_BY_CATEGORY[category] || 'other');
+}
+
+const encodeWord = (s) => `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`;
+
+// Build the raw RFC 822 text of the tagged copy. It is never sent; it is stored in a folder.
+function buildRawReturn({ result, storeAddress, messageIdSeed, now = new Date() }) {
+  const h = result.mail.headers;
+  if (h.From !== storeAddress) throw new Error('From must be the store mailbox');
+  const bodyB64 = Buffer.from(result.mail.body, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n').trimEnd();
+  const lines = [
+    `From: ${storeAddress}`,
+    `To: ${storeAddress}`,
+    h['Reply-To'] ? `Reply-To: ${h['Reply-To']}` : null,
+    `Subject: ${encodeWord(h.Subject)}`,
+    `Date: ${now.toUTCString()}`,
+    `Message-ID: <mailbridge-${messageIdSeed}-${now.getTime()}@luna-luce.jp>`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    `X-MailBridge-Category: ${h['X-MailBridge-Category']}`,
+    `X-MailBridge-Language: ${h['X-MailBridge-Language']}`,
+    `X-MailBridge-Original-From: ${h['X-MailBridge-Original-From'] || ''}`,
+  ].filter((l) => l !== null);
+  return lines.join('\r\n') + '\r\n\r\n' + bodyB64 + '\r\n';
+}
+
+// Messages (from a list with internalDate) older than the retention period. Count only; nothing is deleted here.
+function selectOld(messages, now = new Date(), days = RETENTION_DAYS) {
+  const cutoff = now.getTime() - days * 24 * 60 * 60 * 1000;
+  return messages.filter((m) => m.internalDate && new Date(m.internalDate).getTime() < cutoff);
+}
+
+module.exports = { FOLDER_PREFIX, folderFor, buildRawReturn, selectOld, RETENTION_DAYS };
+MBEOF_END
+cat > "$ROOT/code/file-replies.cjs" <<'MBEOF_END'
+'use strict';
+// Plan A runner. Default is DRY RUN (reads and prints, writes nothing).
+//   node file-replies.cjs            -> dry run: shows what would be filed and counts old originals
+//   node file-replies.cjs --write    -> files each new reply into MailBridge/<category> and marks the original as read
+// Never deletes anything. Retention deletion is a separate, later step after the owner confirms.
+const { ImapFlow } = require('imapflow');
+const { parseRawMessage } = require('./parse.cjs');
+const { processMessage } = require('./mailbridge.cjs');
+const { makeAnthropicTranslator } = require('./translator.cjs');
+const { folderFor, buildRawReturn, selectOld, FOLDER_PREFIX, RETENTION_DAYS } = require('./filing.cjs');
+
+function requireEnv(name) {
+  const v = process.env[name];
+  if (!v) throw new Error(`missing environment variable ${name}`);
+  return v;
+}
+
+// Core loop, separated from the connection so it can be tested with a fake client.
+async function fileNewReplies(client, { write, storeAddress, knownNames = [], translator = null, now = new Date() }) {
+  const uids = await client.search({ seen: false }, { uid: true });
+  const report = [];
+  for (const uid of uids) {
+    const msg = await client.fetchOne(uid, { source: true }, { uid: true });
+    const parsed = parseRawMessage(msg.source.toString('utf8'));
+    const result = await processMessage({
+      subject: parsed.subject, body: parsed.body, fromAddress: parsed.from,
+      knownNames, returnAddress: storeAddress, translator,
+    });
+    const folder = folderFor(result.category);
+    const row = { uid, category: result.category, language: result.language, folder, filed: false };
+    if (write) {
+      const raw = buildRawReturn({ result, storeAddress, messageIdSeed: uid, now });
+      await ensureFolder(client, folder);
+      await client.append(folder, raw, ['\\Seen'], now);
+      await client.messageFlagsAdd(uid, ['\\Seen'], { uid: true });
+      row.filed = true;
+    }
+    report.push(row);
+  }
+  return report;
+}
+
+async function ensureFolder(client, path) {
+  const list = await client.list();
+  if (!list.some((f) => f.path === path)) await client.mailboxCreate(path);
+}
+
+// Count-only: lists old messages in INBOX and in MailBridge/* folders. Nothing is changed.
+async function countOldOriginals(client, now = new Date()) {
+  const counts = {};
+  const folders = ['INBOX', ...(await client.list()).map((f) => f.path).filter((p) => p.startsWith(FOLDER_PREFIX))];
+  for (const path of folders) {
+    const lock = await client.getMailboxLock(path, { readOnly: true });
+    try {
+      const msgs = [];
+      for await (const m of client.fetch('1:*', { uid: true, internalDate: true })) msgs.push({ uid: m.uid, internalDate: m.internalDate });
+      counts[path] = { total: msgs.length, olderThanRetention: selectOld(msgs, now, RETENTION_DAYS).length };
+    } finally {
+      lock.release();
+    }
+  }
+  return counts;
+}
+
+async function main() {
+  const write = process.argv.includes('--write');
+  const storeAddress = process.env.MAILBRIDGE_RETURN_ADDRESS || 'mailbridge@luna-luce.jp';
+  const client = new ImapFlow({
+    host: requireEnv('MAILBRIDGE_IMAP_HOST'), port: Number(process.env.MAILBRIDGE_IMAP_PORT || 993), secure: true,
+    auth: { user: requireEnv('MAILBRIDGE_IMAP_USER'), pass: requireEnv('MAILBRIDGE_IMAP_PASS') }, logger: false,
+  });
+  const knownNames = (process.env.MAILBRIDGE_KNOWN_NAMES || '').split(',').filter(Boolean);
+  const translator = process.env.ANTHROPIC_API_KEY
+    ? makeAnthropicTranslator(process.env.ANTHROPIC_API_KEY, process.env.MAILBRIDGE_MODEL || 'claude-haiku-5-5') : null;
+  await client.connect();
+  try {
+    const lock = await client.getMailboxLock('INBOX', { readOnly: !write });
+    let rows;
+    try {
+      rows = await fileNewReplies(client, { write, storeAddress, knownNames, translator });
+    } finally {
+      lock.release();
+    }
+    console.log(JSON.stringify({ mode: write ? 'write' : 'dry-run', newMessages: rows.length, items: rows }));
+    console.log(JSON.stringify({ retentionCount: await countOldOriginals(client), retentionDays: RETENTION_DAYS, deleted: 0 }));
+  } finally {
+    await client.logout();
+  }
+}
+
+if (require.main === module) {
+  main().catch((e) => { console.error(e.message); process.exit(1); });
+}
+
+module.exports = { fileNewReplies, countOldOriginals };
+MBEOF_END
 if [ ! -f "$ROOT/mailbridge.env" ]; then
 cat > "$ROOT/mailbridge.env" <<'MBEOF_END'
 MAILBRIDGE_IMAP_HOST=sv42.sixcore.ne.jp
@@ -364,5 +511,4 @@ MAILBRIDGE_KNOWN_NAMES=
 MBEOF_END
 fi
 chmod 600 "$ROOT/mailbridge.env"
-echo "配置しました: $ROOT/code と $ROOT/mailbridge.env（権限600）"
-echo "次は、パスワードを1行入れるコマンドを実行してください。"
+echo "配置しました: $ROOT/code"
