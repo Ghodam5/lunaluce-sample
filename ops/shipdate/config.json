@@ -4,7 +4,12 @@
   "halfDayIsWorking": true,
   "arriveDaysBeforeWedding": 1,
   "targetRule": "earliest",
-  "production": { "default": 2, "byProduct": { "sample-cake": 2, "sample-board": 5, "sample-plain": 0 } },
+  "production": {
+    "_note": "営業日で数える。byProduct（商品コード）> byCategory（分類）> default の順で使う。1週間 = 営業日5日。",
+    "default": 2,
+    "byCategory": { "ウェルカムボード": 5, "焼き菓子": 5 },
+    "byProduct": {}
+  },
   "transit": {
     "default": 1,
     "unknown": 3,

@@ -64,7 +64,7 @@ function transitDays(order, config, warnings) {
 // 商品が複数なら、いちばん長い制作日数。
 function productionDays(order, config, warnings) {
   const days = (order.lines || []).map((line) => {
-    const own = config.production.byProduct[line.productCode];
+    const own = config.production.byProduct?.[line.productCode] ?? config.production.byCategory?.[line.category];
     if (own === undefined) warnings.add(`制作日数が未登録の商品（${line.productCode || line.name || '?'}）`);
     return own ?? config.production.default;
   });

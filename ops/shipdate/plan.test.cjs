@@ -2,7 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { planOrder, dailyPlan, prefectureOf } = require('./plan.cjs');
-const config = require('./config.json');
+// 試験は固定の日数を使う（config.json の日数を変えても壊れないように）
+const config = { ...require('./config.json'), production: { default: 2, byCategory: { board: 5 }, byProduct: { 'sample-cake': 2, 'sample-board': 5 } } };
 
 // 2026-12-22 は火曜。土日と 12/29〜1/4 を休みにした架空のカレンダー。
 const calendar = (() => {
@@ -79,6 +80,20 @@ test('longest line wins; unknown products and bad dates are reported', () => {
   const r = plan({ weddingDate: '2026-02-30', requestedDate: '2026-12-01', lines: [{ productCode: 'x' }] });
   assert.equal(r.basis, 'no-date');
   assert.match(r.warnings.join(), /未登録[\s\S]*式の日が日付として読めない[\s\S]*お届け希望日が注文日より前/);
+});
+
+test('production days: product beats category, category beats default', () => {
+  const days = (line) => plan({ lines: [line] }).productionDays;
+  assert.equal(days({ productCode: 'x', category: 'board' }), 5);
+  assert.equal(days({ productCode: 'sample-cake', category: 'board' }), 2);
+  assert.equal(days({ productCode: 'x' }), 2);
+});
+
+test('provisional values: one week (5 business days) for welcome boards and baked sweets', () => {
+  const real = require('./config.json');
+  for (const category of ['ウェルカムボード', '焼き菓子']) {
+    assert.equal(plan({ lines: [{ category }] }, { config: real }).productionDays, 5);
+  }
 });
 
 test('dates outside the calendar and a fully closed calendar', () => {

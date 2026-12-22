@@ -6,9 +6,9 @@ npm run demo  # 架空の注文5件の「今日作る一覧」
 ```
 ## 使い方
 `planOrder(order, { config, calendar, now })` / `dailyPlan(orders, 同じ)`。
-- order: `{ id, orderedAt, weddingDate?, requestedDate?, prefecture? | address?, needsProof?, confirmedAt?, produced?, cancelled?, override?: { makeDate?, shipDate? }, lines: [{ productCode }] }`
+- order: `{ id, orderedAt, weddingDate?, requestedDate?, prefecture? | address?, needsProof?, confirmedAt?, produced?, cancelled?, override?: { makeDate?, shipDate? }, lines: [{ productCode, category? }] }`
 - calendar: OMSが書き出す `businessDays`（`from, to, holidays, halfDays`）
 - 返り値の status: `impossible`（今から作っても間に合わない）/ `behind`（遅れているが間に合う）/ `today` / `ok`
 
 ## 仮の値（config.json）
-締切13:00、午前営業は営業日扱い、式の前日着、希望日と式の前日の早いほう、制作日数（既定2日）、配送日数（既定1日、北海道・九州2日、沖縄3日、不明3日。愛知発の目安で、ヤマトの表とは未照合）。
+締切13:00、午前営業は営業日扱い、式の前日着、希望日と式の前日の早いほう、制作日数（ウェルカムボード・焼き菓子は営業日5日、その他は既定2日。config.json の production で商品・分類ごとに変えられる）、配送日数（既定1日、北海道・九州2日、沖縄3日、不明3日。愛知発の目安で、ヤマトの表とは未照合）。

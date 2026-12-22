@@ -1,7 +1,9 @@
 'use strict';
 // 架空の注文で「今日作る一覧」を出す。 node demo.cjs
 const { dailyPlan, label, addDays } = require('./plan.cjs');
-const config = require('./config.json');
+const saved = require('./config.json');
+// sample-plain は「制作が要らない商品」の見本
+const config = { ...saved, production: { ...saved.production, byProduct: { ...saved.production.byProduct, 'sample-plain': 0 } } };
 
 const now = '2026-12-22T09:00:00+09:00';
 const holidays = [];
@@ -12,11 +14,11 @@ for (let d = '2026-12-01'; d <= '2027-12-01'; d = addDays(d, 1)) {
 const calendar = { from: '2026-12-01', to: '2027-12-01', holidays, halfDays: [] };
 const base = { orderedAt: '2026-12-20T10:00:00+09:00', needsProof: true, confirmedAt: '2026-12-21T10:00:00+09:00' };
 const orders = [
-  { ...base, id: 'R-001 架空', weddingDate: '2026-12-24', address: '東京都', lines: [{ productCode: 'sample-cake' }] },
-  { ...base, id: 'H-002 架空', weddingDate: '2026-12-27', address: '愛知県', lines: [{ productCode: 'sample-cake' }] },
-  { ...base, id: 'Y-003 架空', weddingDate: '2027-01-10', address: '北海道', lines: [{ productCode: 'sample-board' }] },
+  { ...base, id: 'R-001 架空', weddingDate: '2026-12-24', address: '東京都', lines: [{ productCode: 'sample-cake', category: '焼き菓子' }] },
+  { ...base, id: 'H-002 架空', weddingDate: '2026-12-27', address: '愛知県', lines: [{ productCode: 'sample-cake', category: '焼き菓子' }] },
+  { ...base, id: 'Y-003 架空', weddingDate: '2027-01-10', address: '北海道', lines: [{ productCode: 'sample-board', category: 'ウェルカムボード' }] },
   { ...base, id: 'H-004 架空', address: '大阪府', needsProof: false, lines: [{ productCode: 'sample-plain' }] },
-  { ...base, id: 'R-005 架空', weddingDate: '2027-01-16', address: '沖縄県', confirmedAt: null, lines: [{ productCode: 'sample-cake' }] },
+  { ...base, id: 'R-005 架空', weddingDate: '2027-01-16', address: '沖縄県', confirmedAt: null, lines: [{ productCode: 'sample-cake', category: '焼き菓子' }] },
 ];
 const plan = dailyPlan(orders, { config, calendar, now });
 const words = { impossible: '間に合わない', behind: '遅れ', today: '今日作る', ok: '' };
