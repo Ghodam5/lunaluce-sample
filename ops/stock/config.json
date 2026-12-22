@@ -1,0 +1,8 @@
+{
+  "_provisional": ["syncMinutes", "resendMinutes", "safetyPercent（少なめに出す割合。0＝そのまま）", "orderOnlyQuantity（取り寄せの材料だけで作る商品をモールに出す数）", "restoreFoodBeforeProduction（食品を作る前のキャンセルで戻すか）"],
+  "syncMinutes": 5,
+  "resendMinutes": 60,
+  "safetyPercent": 0,
+  "orderOnlyQuantity": 99,
+  "restoreFoodBeforeProduction": false
+}

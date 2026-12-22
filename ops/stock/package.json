@@ -1,0 +1,8 @@
+{
+  "name": "luna-luce-stock",
+  "private": true,
+  "version": "0.1.0",
+  "description": "在庫管理（試作）。実際のモールにはつながっていない。",
+  "engines": { "node": ">=24" },
+  "scripts": { "test": "node --test", "demo": "node demo.cjs" }
+}
