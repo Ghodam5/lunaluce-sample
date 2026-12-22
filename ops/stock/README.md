@@ -11,7 +11,7 @@ npm run demo   # http://127.0.0.1:8077
 - 商品番号は土台の台帳の番号（本店のSKUと同じ）。`createStock({ ledger })` を渡すと台帳にある番号だけ登録できる。楽天などのコードは対応表で足す。
 - 注文: `POST /api/orders` {id, channel: shop|rakuten|yahoo|amazon, lines:[{sku, quantity}]} で取り置き。`/api/cancel`。
 - 材料が減るのは、画面の「制作の記録」（または `/api/use` {id, run, lines:[{code: 商品番号, quantity}]}、失敗は `/api/spoil` {id, run, material, quantity, reason}）で保存したときだけ。`run` は記録1回の番号で、保存し直しは二重にならない。作業サーバーの state.json（`applyWorkState`）は工程が押されたことを覚えるだけで、数がなければ「制作数が未記録です」と出す。名入れ材料は出荷では減らさない。
-- 材料の登録で「制作しない完成品・梱包箱」にしたものは、出荷確定（`../shipconfirm` → `shipped`）で出した分だけ減る。注文を受けた時点で取り置き。キャンセルは未発送の取り置きだけ外し、出した分は戻さない。食品は明細ごとに仕入れ先への発注の状態（`/api/food` {id, code, status: none|ordering|ordered|failed|unknown}、画面にも欄がある）を持つ。仕入れ先へ発注する前の取り消しは取り置きを外す。発注が済んだ明細は取り消さない。発注中・失敗・分からないは取り置きを残してスタッフ確認。
+- 材料の登録で「制作しない完成品・梱包箱」にしたものは、出荷確定（`../shipconfirm` → `shipped`）で出した分だけ減る。注文を受けた時点で取り置き。キャンセルは未発送の取り置きだけ外し、出した分は戻さない。食品は明細ごとに仕入れ先への発注の状態（`/api/food` {id, code, status: none|ordering|failed|unknown}）を持つ。「発注済み」は画面の「発注した」ボタンで、その取り寄せ食品を待つ明細に注文の古い順で付く（数が足りない分は「分からない」）。手で選ぶのは取り消した注文の確認だけ。仕入れ先へ発注する前の取り消しは取り置きを外す。発注が済んだ明細は取り消さない。発注中・失敗・分からないは取り置きを残してスタッフ確認。
 - 全店への反映: `POST /api/sync` か定期実行（config の syncMinutes）。差し替え口は `adapters = { rakuten: { setStock(sku, qty) } }`。失敗は次の回にやり直す。同じ数でも resendMinutes ごとに送り直す。
 - 注文の取り込みが成功するたびに `POST /api/imported` {channel}。止まっている間は、モールの数を増やさない。
 - 発注リストと売り切れは `digestLines()` を朝のまとめに足す。

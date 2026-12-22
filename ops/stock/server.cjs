@@ -26,8 +26,10 @@ const PURCHASE = [['none', '未発注'], ['ordering', '発注中'], ['ordered', 
 function foodSection(store) {
   const lines = store.foodLines();
   if (!lines.length) return '';
-  return `<h2>食品の仕入れ先への発注（明細ごと）</h2><table><tr><th>注文</th><th>商品</th><th>数</th><th>状態</th></tr>${lines.map((l) => `<tr><td>${escape(l.id)}${l.cancelled ? '（取り消し）' : ''}</td><td>${escape(l.name)}</td><td>${l.quantity}</td><td>${l.status === 'ordered' ? '発注済み'
-    : form('/food', `${hidden('id', l.id)}${hidden('code', l.code)}<select name="status">${PURCHASE.map(([v, t]) => `<option value="${v}"${v === l.status ? ' selected' : ''}>${t}</option>`).join('')}</select>`, '保存')}</td></tr>`).join('')}</table>`;
+  // 手で選ぶのは、取り消した注文で確かめる物だけ。ふだんは「発注した」ボタンで付く。
+  const label = Object.fromEntries(PURCHASE);
+  return `<h2>食品の仕入れ先への発注（明細ごと）</h2><p>上の「発注した」を押すと、待っている明細が発注済みになります。</p><table><tr><th>注文</th><th>商品</th><th>数</th><th>状態</th></tr>${lines.map((l) => `<tr><td>${escape(l.id)}${l.cancelled ? '（取り消し）' : ''}</td><td>${escape(l.name)}</td><td>${l.quantity}</td><td>${!l.cancelled || l.status === 'ordered' ? label[l.status]
+    : `${label[l.status]}${form('/food', `${hidden('id', l.id)}${hidden('code', l.code)}<select name="status"><option value="none">発注していなかった（取り置きを外す）</option><option value="ordered">発注していた</option></select>`, '確認した')}`}</td></tr>`).join('')}</table>`;
 }
 
 function mainPage(store, message) {
@@ -35,7 +37,7 @@ function mainPage(store, message) {
   const low = new Set(list.map((m) => m.id));
   return layout('材料と発注', `${store.problems().map((p) => `<p class="note">${escape(p)}</p>`).join('')}
     <h2>発注するもの</h2>${list.length ? `<table><tr><th>材料</th><th>数</th><th>仕入れ先</th><th>届くまで</th><th>発注済み</th><th>発注した</th></tr>${list.map((m) =>
-      `<tr><td>${escape(m.name)}</td><td>${m.qty || '未設定'}</td><td>${escape(m.supplier)}</td><td>${m.leadDays}日</td><td>${m.onOrder}</td><td>${form('/ordered', `${hidden('id', m.id)}${num('qty', '発注した数', m.qty)}`, '発注した')}</td></tr>`).join('')}</table>` : '<p>今はありません。</p>'}
+      `<tr><td>${escape(m.name)}</td><td>${m.qty || '未設定'}</td><td>${escape(m.supplier)}</td><td>${m.leadDays}日</td><td>${m.onOrder}</td><td>${form('/ordered', `${hidden('id', m.id)}${hidden('run', crypto.randomUUID())}${num('qty', '発注した数', m.qty)}`, '発注した')}</td></tr>`).join('')}</table>` : '<p>今はありません。</p>'}
     ${foodSection(store)}
     <h2>材料</h2><table><tr><th>番号</th><th>名前</th><th>棚の数</th><th>注文の取り置き</th><th>使える数</th><th>発注中</th><th>届いた</th></tr>${store.materials().map((m) =>
       `<tr${low.has(m.id) ? ' class="low"' : ''}><td>${escape(m.code)}</td><td>${escape(m.name)}${m.food ? '（食品）' : ''}${m.mode === 'order' ? '（取り寄せ）' : ''}</td><td>${m.stock}</td><td>${m.reserved}</td><td>${m.available}</td><td>${m.onOrder}</td><td>${form('/receive', `${hidden('id', m.id)}${num('qty', '届いた数')}`, '入荷')}</td></tr>`).join('')}</table>
@@ -136,7 +138,7 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
         back = '/production';
       }
       else if (url.pathname === '/food') store.purchase(g('id'), g('code'), g('status'));
-      else if (url.pathname === '/ordered') store.ordered(Number(g('id')), g('qty'));
+      else if (url.pathname === '/ordered') store.ordered(Number(g('id')), g('qty'), g('run'));
       else if (url.pathname === '/receive') store.receive(Number(g('id')), g('qty'));
       else if (url.pathname === '/count') {
         store.stocktake(Object.fromEntries([...f].filter(([k]) => /^m\d+$/.test(k)).map(([k, v]) => [k.slice(1), v])), { reason: g('reason'), by: g('by') });

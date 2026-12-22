@@ -29,6 +29,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, state TEXT NOT NULL, need TEXT NOT NULL, unknown TEXT NOT NULL, lines TEXT NOT NULL DEFAULT '{}', pressed INTEGER NOT NULL DEFAULT 0) STRICT;
     CREATE TABLE IF NOT EXISTS uses (order_id TEXT NOT NULL, run TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, reason TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(order_id, run)) STRICT;
     CREATE TABLE IF NOT EXISTS food (order_id TEXT NOT NULL, code TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(order_id, code)) STRICT;
+    CREATE TABLE IF NOT EXISTS food_cover (order_id TEXT NOT NULL, code TEXT NOT NULL, material INTEGER NOT NULL, qty INTEGER NOT NULL, PRIMARY KEY(order_id, code, material)) STRICT;
     CREATE TABLE IF NOT EXISTS moves (at TEXT NOT NULL, material_id INTEGER NOT NULL, change INTEGER NOT NULL, stock INTEGER NOT NULL, reason TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS sent (channel TEXT NOT NULL, sku TEXT NOT NULL, qty INTEGER NOT NULL, at TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', PRIMARY KEY(channel, sku)) STRICT;
     CREATE TABLE IF NOT EXISTS imported (channel TEXT PRIMARY KEY, at TEXT NOT NULL) STRICT;
@@ -57,7 +58,39 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     db.prepare('UPDATE materials SET stock = stock + ? WHERE id = ?').run(change, id);
     db.prepare('INSERT INTO moves VALUES (?,?,?,?,?)').run(at(), id, change, material(id).stock, reason);
   }
-  const ordered = (id, qty) => { const n = int(qty, '発注した数', 1); material(id); db.prepare('UPDATE materials SET on_order = on_order + ? WHERE id = ?').run(n, id); };
+  // 「発注した」ボタン。食品の取り寄せ材料なら、待っている明細を注文の古い順に発注済みにする。
+  // 数が足りない分は、どの明細を頼んだか分からないので「分からない」にして、取り消し時にスタッフが確かめる。
+  // run はボタン1回の番号。同じ画面の押し直しは数えない。
+  const ordered = (id, qty, run = '') => tx(() => {
+    const n = int(qty, '発注した数', 1);
+    const m = material(id);
+    if (run) {
+      const added = db.prepare("INSERT OR IGNORE INTO uses VALUES (?,?,'order','{}','','',?)").run(`material:${m.id}`, String(run), at());
+      if (!added.changes) return false;
+    }
+    db.prepare('UPDATE materials SET on_order = on_order + ? WHERE id = ?').run(n, m.id);
+    if (m.food && m.mode === 'order') markOrdered(m, n);
+    return true;
+  });
+  function markOrdered(m, qty) {
+    let left = qty;
+    for (const row of db.prepare("SELECT * FROM orders WHERE state <> 'cancelled' AND lines <> '{}' ORDER BY rowid").all()) {
+      const made = counts(row.id, 'made');
+      const out = counts(row.id, 'ship');
+      for (const [code, quantity] of activeLines(row)) {
+        const part = partsOf(code).find((p) => p.material.id === m.id);
+        if (!part || statusOf(row.id, code) === 'ordered') continue;
+        // 前の発注で一部を頼んだ分は、残りだけを足す。
+        const had = db.prepare('SELECT qty FROM food_cover WHERE order_id = ? AND code = ? AND material = ?').get(row.id, code, m.id)?.qty || 0;
+        const want = part.per * (quantity - ((m.atShip ? out : made)[code] || 0)) - had;
+        const take = Math.min(left, Math.max(0, want));
+        if (want > 0 && !take) continue;
+        left -= take;
+        db.prepare('INSERT INTO food_cover VALUES (?,?,?,?) ON CONFLICT(order_id, code, material) DO UPDATE SET qty = excluded.qty').run(row.id, code, m.id, had + take);
+        setStatus(row.id, code, take >= want ? 'ordered' : 'unknown');
+      }
+    }
+  }
   const receive = (id, qty) => tx(() => {
     const n = int(qty, '届いた数', 1);
     material(id);
@@ -294,6 +327,8 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       if (!row || !JSON.parse(row.lines)[code] || !isFood(code)) fail('この注文の食品の明細ではありません');
       const before = statusOf(key, code) || 'none';
       if (before === status) return false;
+      // 発注済みは発注ボタンで付く。手で選べるのは、取り消した注文のスタッフ確認だけ。
+      if (status === 'ordered' && row.state !== 'cancelled') fail('「発注済み」は材料の「発注した」ボタンで付きます');
       if (before === 'ordered') fail('発注済みの食品は、状態を戻せません');
       if (row.state === 'cancelled' && before === 'none') fail('取り消した明細は発注できません');
       setStatus(key, code, status);
@@ -314,8 +349,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       if (!row || row.state === 'cancelled') return false;
       for (const [code] of Object.entries(JSON.parse(row.lines))) {
         if (!isFood(code) || statusOf(row.id, code)) continue;
-        // 記録がないのに、その食品の材料に発注中の数があれば、この注文の分かもしれない。
-        setStatus(row.id, code, partsOf(code).some((p) => p.material.food && p.material.onOrder > 0) ? 'unknown' : 'none');
+        setStatus(row.id, code, 'none'); // 発注ボタンの前
       }
       db.prepare("UPDATE orders SET state = 'cancelled' WHERE id = ?").run(row.id);
       recompute(row.id);

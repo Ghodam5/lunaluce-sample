@@ -68,12 +68,14 @@ test('食品：仕入れ先へ発注する前は取り消せる。発注済み�
   s.store.cancel('BEFORE');
   assert.deepEqual(held(s), [0, 0, 0]);
   s.order('DONE', 'r-gift-01', 10);
-  s.store.purchase('DONE', 'DEMO-GIFT', 'ordered');
+  assert.throws(() => s.store.purchase('DONE', 'DEMO-GIFT', 'ordered'), /ボタン/);
+  s.store.ordered(s.m('SWEETS').id, 10, 'press-1');
+  assert.equal(s.store.foodLines().find((l) => l.id === 'DONE').status, 'ordered');
   s.store.cancel('DONE');
   assert.deepEqual(held(s), [10, 10, 10]);
   assert.match(s.store.problems().join(), /取り消せない明細（仕入れ先へ発注済み）：DONE/);
   assert.throws(() => s.store.purchase('DONE', 'DEMO-GIFT', 'none'), /戻せません/);
-  assert.throws(() => s.store.purchase('BEFORE', 'DEMO-GIFT', 'ordered'), /取り消した明細/);
+  assert.throws(() => s.store.purchase('BEFORE', 'DEMO-GIFT', 'failed'), /取り消した明細/);
 });
 
 test('食品：発注中・失敗・分からないは自動で取り消さず、スタッフ確認の後に決まる', (t) => {
@@ -89,12 +91,25 @@ test('食品：発注中・失敗・分からないは自動で取り消さず�
   s.store.purchase('ING', 'DEMO-GIFT', 'ordered'); // 通っていた
   s.store.purchase('NG', 'DEMO-GIFT', 'none'); // 通っていなかった
   assert.deepEqual(held(s), [10, 10, 10]);
-  // 明細の記録がないのに、その食品に発注中の数がある
-  s.order('WHO', 'r-gift-01', 5);
-  s.store.ordered(s.m('SWEETS').id, 5);
-  s.store.cancel('WHO');
-  assert.equal(s.m('SWEETS').reserved, 15);
-  assert.match(s.store.problems().join(), /スタッフ確認：WHO .*分からない/);
+});
+
+test('発注ボタン：足りない数なら残りはスタッフ確認。押した後の注文は未発注。押し直しは増えない', (t) => {
+  const s = setup(t);
+  const status = () => Object.fromEntries(s.store.foodLines().map((l) => [l.id, l.status]));
+  s.order('OLD', 'r-gift-01', 10);
+  s.order('NEW', 'r-gift-01', 10);
+  assert.equal(s.store.ordered(s.m('SWEETS').id, 15, 'p1'), true);
+  assert.equal(s.store.ordered(s.m('SWEETS').id, 15, 'p1'), false);
+  assert.equal(s.m('SWEETS').onOrder, 15);
+  assert.deepEqual(status(), { OLD: 'ordered', NEW: 'unknown' });
+  s.store.ordered(s.m('SWEETS').id, 5, 'p2'); // 残りを頼み足す
+  assert.equal(status().NEW, 'ordered'); // 2回に分けても足りれば発注済み
+  s.order('LATE', 'r-gift-01', 3);
+  assert.equal(status().LATE, 'none');
+  s.store.cancel('LATE');
+  assert.equal(s.m('SWEETS').reserved, 20);
+  s.store.ordered(s.m('BODY-CLOCK').id, 5, 'p4'); // 食品でない材料は明細に触れない
+  assert.deepEqual(status(), { NEW: 'ordered', OLD: 'ordered' });
 });
 
 test('混ざった注文：発注済みの食品の明細だけ残る。ほかは取り置きを外し、使った材料と出した分は戻さない', (t) => {
@@ -102,7 +117,7 @@ test('混ざった注文：発注済みの食品の明細だけ残る。ほか�
   s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' });
   s.store.saveProduct({ code: 'DEMO-CUP', name: '完成品のカップ', parts: [{ material: 'CUP', qty: 1 }] });
   s.store.order({ id: 'MIX', channel: 'shop', lines: [{ sku: 'DEMO-GIFT', quantity: 10 }, { sku: 'DEMO-CUP', quantity: 10 }, { sku: 'DEMO-CLOCK', quantity: 2 }, { sku: 'NAZO', quantity: 1 }] });
-  s.store.purchase('MIX', 'DEMO-GIFT', 'ordered');
+  s.store.ordered(s.m('SWEETS').id, 10, 'mix');
   s.store.use('MIX', { run: 'm', lines: [{ code: 'DEMO-CLOCK', quantity: 1 }] });
   s.store.shipped('MIX', { run: 'box-1', channel: 'shop', lines: [{ sku: 'DEMO-CUP', quantity: 4 }] });
   s.store.cancel('MIX');
