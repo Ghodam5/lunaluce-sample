@@ -215,3 +215,36 @@ test('画面と入口：合言葉、ほかのサイトからの操作、差し�
   assert.equal((await fetch(`${base}/slips?id=${s.shop}`, { headers: basic })).status, 200);
   assert.equal((await api('/api/card-steps?id=NONE')).status, 400);
 });
+
+test('納品書の金額：普段は載せる。直接届けるギフトと、分からないときは載せない', async (t) => {
+  const s = setup(t);
+  assert.deepEqual([s.store.view(s.shop).priced, s.store.view(s.shop).total, s.store.view(s.rakuten).priced], [true, 15580, false]);
+  const tokens = { staffToken: 's'.repeat(32), apiToken: 'p'.repeat(32) };
+  const server = makeServer({ store: s.store, ...tokens });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const slip = async (id) => (await fetch(`http://127.0.0.1:${server.address().port}/slips?id=${id}`, { headers: { authorization: `Basic ${Buffer.from(`u:${tokens.staffToken}`).toString('base64')}` } })).text();
+  assert.match(await slip(s.shop), /15,580円/);
+  assert.ok(!(await slip(s.rakuten)).includes('円'));
+  s.store.assign({ ...samples[0], id: 'NO-TO', recipient: undefined });
+  assert.equal(s.store.view('NO-TO').priced, false);
+  assert.match(s.store.view('NO-TO').warnings.join(), /金額を載せません/);
+});
+
+test('届け先が変わって金額の有無が変わったら、納品書はチェックし直し', (t) => {
+  const s = setup(t);
+  const before = s.all(s.shop);
+  s.store.assign({ ...samples[0], recipient: { name: '別の人', address: '別の町' } });
+  assert.throws(() => s.store.ship(s.shop, { checked: before }), /納品書/);
+  const { isGift } = require('./enclosure.cjs');
+  assert.equal(isGift({ name: '山田 花子', phone: '090-1111-2222' }, { name: '山田花子', phone: '09011112222' }), false);
+});
+
+test('分けた注文の金額：箱ごとの計と、最初の箱に注文の合計', (t) => {
+  const s = setup(t);
+  const me = samples[0].buyer;
+  s.store.assign({ id: 'SP-1', channel: 'WELCART', buyer: me, recipient: me, shippingFee: 500, lines: [{ id: '1', name: 'a', quantity: 2, price: 100 }, { id: '2', name: 'b', quantity: 1, price: 1000 }],
+    parcels: [{ no: 1, lines: [{ lineId: '1', quantity: 2 }] }, { no: 2, lines: [{ lineId: '2', quantity: 1 }] }] });
+  const v = s.store.view('SP-1');
+  assert.deepEqual([v.total, v.boxes[1].lines[0].price], [1700, 1000]);
+});

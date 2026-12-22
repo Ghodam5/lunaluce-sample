@@ -1,5 +1,77 @@
 [
-  { "id": "WC-SAMPLE-1", "channel": "WELCART", "purchaseCount": 1, "total": 15580, "lines": [{ "sku": "PG-1", "name": "プチギフト（見本）" }] },
-  { "id": "RK-SAMPLE-2", "channel": "RAKUTEN", "purchaseCount": 2, "total": 3000, "lines": [{ "sku": "WB-1", "name": "ウェルカムボード（見本）" }] },
-  { "id": "YH-SAMPLE-3", "channel": "YAHOO", "purchaseCount": 1, "total": 8800, "lines": [{ "sku": "WD-1", "name": "ウェイトドール（見本）" }] }
+  {
+    "id": "WC-SAMPLE-1",
+    "channel": "WELCART",
+    "purchaseCount": 1,
+    "total": 15580,
+    "lines": [
+      {
+        "sku": "PG-1",
+        "name": "プチギフト（見本）",
+        "price": 300,
+        "quantity": 50
+      }
+    ],
+    "buyer": {
+      "name": "見本 花子",
+      "postal": "000-0000",
+      "address": "見本市1-1"
+    },
+    "recipient": {
+      "name": "見本 花子",
+      "postal": "000-0000",
+      "address": "見本市1-1"
+    },
+    "shippingFee": 580
+  },
+  {
+    "id": "RK-SAMPLE-2",
+    "channel": "RAKUTEN",
+    "purchaseCount": 2,
+    "total": 3000,
+    "lines": [
+      {
+        "sku": "WB-1",
+        "name": "ウェルカムボード（見本）",
+        "price": 3000,
+        "quantity": 1
+      }
+    ],
+    "buyer": {
+      "name": "見本 花子",
+      "postal": "000-0000",
+      "address": "見本市1-1"
+    },
+    "recipient": {
+      "name": "見本 太郎",
+      "postal": "111-1111",
+      "address": "見本市2-2"
+    },
+    "shippingFee": 0
+  },
+  {
+    "id": "YH-SAMPLE-3",
+    "channel": "YAHOO",
+    "purchaseCount": 1,
+    "total": 8800,
+    "lines": [
+      {
+        "sku": "WD-1",
+        "name": "ウェイトドール（見本）",
+        "price": 8800,
+        "quantity": 1
+      }
+    ],
+    "buyer": {
+      "name": "見本 花子",
+      "postal": "000-0000",
+      "address": "見本市1-1"
+    },
+    "recipient": {
+      "name": "見本 花子",
+      "postal": "000-0000",
+      "address": "見本市1-1"
+    },
+    "shippingFee": 0
+  }
 ]

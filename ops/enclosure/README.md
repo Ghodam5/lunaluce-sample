@@ -7,5 +7,6 @@
 - 作業画面の工程: `GET /api/card-steps?id=注文番号`。OMSの作業カードの steps の「ship」の前に足す（作業サーバーは変更不要）。
 - 出荷: 封入物と納品書が全部チェックされていないと発送にしない。`POST /api/ship` {id, box, checked:[工程id]}（足りないと409）。確認だけは `/api/ship-check`、取り消しは `/api/unship`。または作業サーバーの state.json を `applyWorkState` に読ませる。
 - 分けた注文: `parcels`（注文の分割の便）を渡すと箱ごとの納品書になる。封入物は最初の箱だけ。見本は `/slips?id=注文番号`。
+- 納品書の金額: `buyer` と `recipient`（name, postal, address, phone）、`lines[].price`（税込の単価）、shippingFee・codFee・discount を渡す。直接届けるギフト（どれかが違う）と、情報がないときは金額なし。
 - 朝の知らせ: 顧客対応管理の `createCases` に `digestSections: [() => store.digestLines()]`。
 - 仮の値は `config.json` の `_provisional`。初めの残りの数は0なので、数えて入れるまで「少ない」と出る。

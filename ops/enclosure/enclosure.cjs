@@ -25,6 +25,13 @@ const count = (value, label, min = 0) => {
   if (!Number.isInteger(n) || n < min || n > 1e7) fail(`${label}は${min}以上の整数にしてください`);
   return n;
 };
+// 注文した人と届け先が違う（直接届けるギフト）かどうか。どちらかの情報がなければ分からない（null）。
+const same = (v) => String(v ?? '').normalize('NFKC').replace(/[\s\-‐ー―−]/g, '').toLowerCase();
+function isGift(buyer, recipient) {
+  if (!same(buyer?.name) || !same(recipient?.name)) return null;
+  return ['name', 'postal', 'address', 'phone'].some((k) => same(buyer[k]) && same(recipient[k]) && same(buyer[k]) !== same(recipient[k]));
+}
+const yen = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
 const channelList = (list) => {
   const out = [...new Set(list || [])];
   if (!out.length || !out.every((c) => CHANNELS[c])) fail('販路を選んでください');
@@ -122,7 +129,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
 
   // 箱ごとの商品。分けていなければ1箱。parcels は注文の分割の便（{ no, lines: [{ lineId, quantity }] }）。
   function boxesOf(lines, parcels) {
-    if (!parcels?.length) return [{ no: 1, lines: lines.map((l) => ({ name: l.name, quantity: l.quantity })) }];
+    if (!parcels?.length) return [{ no: 1, lines: lines.map((l) => ({ name: l.name, quantity: l.quantity, price: l.price })) }];
     const total = new Map();
     const boxes = parcels.map((p) => {
       if (!Number.isInteger(p.no) || p.no < 1 || p.no > 9 || !p.lines?.length) fail('箱の指定が正しくありません');
@@ -130,7 +137,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
         const line = lines.find((l) => l.id === String(x.lineId)) || fail('箱に、注文にない商品があります');
         if (!Number.isInteger(x.quantity) || x.quantity < 1) fail('箱の中の数が正しくありません');
         total.set(line.id, (total.get(line.id) || 0) + x.quantity);
-        return { name: line.name, quantity: x.quantity };
+        return { name: line.name, quantity: x.quantity, price: line.price };
       }) };
     }).sort((a, b) => a.no - b.no);
     if (new Set(boxes.map((b) => b.no)).size !== boxes.length || lines.some((l) => total.get(l.id) !== l.quantity)) fail('箱の中身の合計が注文と合いません');
@@ -141,13 +148,15 @@ function createEnclosures({ file, config, now = () => new Date() }) {
   function assign(order) {
     const id = String(order.id ?? '');
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) fail('注文番号が正しくありません');
-    const lines = (order.lines || []).map((l, i) => ({ id: String(l.id ?? i + 1), sku: String(l.sku || ''), name: String(l.name || ''), quantity: Number.isInteger(l.quantity) && l.quantity > 0 ? l.quantity : 1 }));
+    const lines = (order.lines || []).map((l, i) => ({ id: String(l.id ?? i + 1), sku: String(l.sku || ''), name: String(l.name || ''), quantity: Number.isInteger(l.quantity) && l.quantity > 0 ? l.quantity : 1, price: yen(l.price) }));
     const info = {
       channel: config.channelMap[order.channel] || (CHANNELS[order.channel] ? order.channel : ''),
       purchaseCount: Number.isInteger(order.purchaseCount) ? order.purchaseCount : 0,
       total: Number(order.total) || 0,
       lines,
       boxes: boxesOf(lines, order.parcels),
+      gift: isGift(order.buyer, order.recipient), // 名前や住所そのものは保存しない
+      fees: { shippingFee: yen(order.shippingFee) ?? 0, codFee: yen(order.codFee) ?? 0, discount: yen(order.discount) ?? 0 },
     };
     tx(() => {
       const before = orderRow(id);
@@ -180,7 +189,12 @@ function createEnclosures({ file, config, now = () => new Date() }) {
       }
       picked.push(it);
     }
-    return { id, channel: info.channel, items: picked, boxes, manual: row.manual, rules: JSON.parse(row.rules), shipped: boxes.every((b) => b.shipped), started: shipped.length > 0, warnings };
+    // 金額は、ギフトでないと分かっていて、値段がそろっているときだけ載せる。
+    const priced = info.gift === false && info.lines.length > 0 && info.lines.every((l) => l.price !== null);
+    if (info.gift === null) warnings.push('注文した人か届け先の情報がないので、納品書に金額を載せません');
+    else if (!info.gift && !priced) warnings.push('値段が届いていないので、納品書に金額を載せられません');
+    const total = priced ? info.lines.reduce((sum, l) => sum + l.price * l.quantity, info.fees.shippingFee + info.fees.codFee - info.fees.discount) : null;
+    return { id, channel: info.channel, gift: info.gift, priced, fees: info.fees, total, items: picked, boxes, manual: row.manual, rules: JSON.parse(row.rules), shipped: boxes.every((b) => b.shipped), started: shipped.length > 0, warnings };
   }
 
   function editable(id) {
@@ -207,7 +221,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     const enclosures = box === v.boxes[0] || box.no === v.boxes[0].no
       ? v.items.map((it) => ({ id: `enc-b${box.no}-i${it.id}`, label: `${head}同梱：${it.name}`.slice(0, 30), note: (it.coupon && it.expires ? `入れた（期限 ${it.expires}）` : '箱に入れた').slice(0, 60) }))
       : [];
-    const hash = crypto.createHash('sha256').update(JSON.stringify(box.lines)).digest('hex').slice(0, 6);
+    const hash = crypto.createHash('sha256').update(JSON.stringify(v.priced ? [box.lines, v.fees] : box.lines.map((l) => [l.name, l.quantity]))).digest('hex').slice(0, 6);
     return [...enclosures, { id: `enc-b${box.no}-slip-${hash}`, label: `${head}同梱：納品書`, note: (many ? `箱${box.no}の商品の納品書を入れた` : '納品書を入れた') }];
   }
 
@@ -325,4 +339,4 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     cardSteps, addToSteps, check, ship, unship, applyWorkState, held, digestLines, close: () => db.close() };
 }
 
-module.exports = { createEnclosures, UserError, Blocked, CHANNELS };
+module.exports = { createEnclosures, isGift, UserError, Blocked, CHANNELS };

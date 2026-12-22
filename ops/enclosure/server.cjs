@@ -55,11 +55,24 @@ function orderPage(store, id, message) {
     ${v.manual ? form('/order-reset', `<input type="hidden" name="order" value="${escape(id)}">`, '自動に戻す') : ''}`}`, message);
 }
 
-// 箱ごとに1枚。その箱の商品だけ。お店のURLは載せない。金額を載せるかは未決定。
+// 箱ごとに1枚。その箱の商品だけ。お店のURLは載せない。金額は、直接届けるギフトのときは載せない。
+const money = (n) => `${n.toLocaleString('ja-JP')}円`;
 function slipsPage(store, id) {
   const v = store.view(id);
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>納品書 ${escape(id)}</title><style>body{font-family:system-ui,sans-serif}section{page-break-after:always;max-width:600px;margin:24px auto}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:4px 8px;text-align:left}</style></head><body>${v.boxes.map((b) =>
-    `<section><h1>納品書</h1><p>注文番号：${escape(id)}${v.boxes.length > 1 ? `　${v.boxes.length}箱に分けたうちの箱${b.no}` : ''}</p><table><tr><th>商品</th><th>数</th></tr>${b.lines.map((l) => `<tr><td>${escape(l.name)}</td><td>${l.quantity}</td></tr>`).join('')}</table></section>`).join('')}</body></html>`;
+  const many = v.boxes.length > 1;
+  const sheet = (b, first) => {
+    const rows = b.lines.map((l) => `<tr><td>${escape(l.name)}</td><td>${l.quantity}</td>${v.priced ? `<td>${money(l.price)}</td><td>${money(l.price * l.quantity)}</td>` : ''}</tr>`).join('');
+    let sums = '';
+    if (v.priced) {
+      if (many) sums += `<p>この箱の商品の計：${money(b.lines.reduce((s, l) => s + l.price * l.quantity, 0))}</p>`;
+      if (first) {
+        const fees = [['送料', v.fees.shippingFee], ['代引手数料', v.fees.codFee], ['値引き', -v.fees.discount]].filter(([, n]) => n).map(([k, n]) => `${k}：${money(n)}<br>`).join('');
+        sums += `<p>${fees}<b>ご注文の合計（税込）：${money(v.total)}</b></p>`;
+      }
+    }
+    return `<section><h1>納品書</h1><p>注文番号：${escape(id)}${many ? `　${v.boxes.length}箱に分けたうちの箱${b.no}` : ''}</p><table><tr><th>商品</th><th>数</th>${v.priced ? '<th>単価（税込）</th><th>金額</th>' : ''}</tr>${rows}</table>${sums}</section>`;
+  };
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>納品書 ${escape(id)}</title><style>body{font-family:system-ui,sans-serif}section{page-break-after:always;max-width:600px;margin:24px auto}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:4px 8px;text-align:left}</style></head><body>${v.boxes.map((b, i) => sheet(b, i === 0)).join('')}</body></html>`;
 }
 
 function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
