@@ -1,0 +1,8 @@
+{
+  "name": "luna-luce-crm",
+  "private": true,
+  "version": "0.1.0",
+  "description": "顧客管理と顧客対応管理（試作）。本番の送信先にはつながっていない。",
+  "engines": { "node": ">=24" },
+  "scripts": { "test": "node --test", "demo": "node demo.cjs" }
+}

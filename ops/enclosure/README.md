@@ -1,0 +1,13 @@
+# 封入物管理（10番）の試作
+
+架空データの試作。OMS本体・受注・印刷・送り状にはつないでいない。
+
+- テスト: `npm test`　画面の見本: DEMO_STAFF_TOKEN / DEMO_API_TOKEN を入れて `npm run demo`
+- 注文を渡す: `POST /api/orders`（id, channel, purchaseCount, total, lines[{sku,name}]）
+- 作業画面の工程: `GET /api/card-steps?id=注文番号`。OMSの作業カードの steps の「ship」の前に足す（作業サーバーは変更不要）。
+- 出荷: 封入物と納品書が全部チェックされていないと発送にしない。`POST /api/ship` {id, box, checked:[工程id]}（足りないと409）。確認だけは `/api/ship-check`、取り消しは `/api/unship`。または作業サーバーの state.json を `applyWorkState` に読ませる。
+- 分けた注文: `parcels`（注文の分割の便）を渡すと箱ごとの納品書になる。封入物は最初の箱だけ。
+- 詰め直し: 中身が変わった箱は工程 id が変わり、チェックし直し。出荷済みの箱は固定で、変える内容は 400 で断り、正しい内容が届くまでその注文の出荷を止める。見本は `/slips?id=注文番号`。
+- 納品書の金額: `buyer` と `recipient`（name, postal, address, phone）、`lines[].price`（税込の単価）、shippingFee・codFee・discount を渡す。直接届けるギフト（どれかが違う）と、情報がないときは金額なし。
+- 朝の知らせ: 顧客対応管理の `createCases` に `digestSections: [() => store.digestLines()]`。
+- 仮の値は `config.json` の `_provisional`。初めの残りの数は0なので、数えて入れるまで「少ない」と出る。

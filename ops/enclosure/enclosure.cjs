@@ -1,0 +1,376 @@
+'use strict';
+// 封入物管理：条件で自動に決める／注文ごとに手で変える／残りを数える／作業画面のチェック欄を作る。
+const crypto = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+
+class UserError extends Error {}
+// チェックが足りないので出荷できない。
+class Blocked extends UserError {
+  constructor(missing, why = 'チェックがない') {
+    super(`${why}ので出荷できません：${missing.map((m) => m.label).join('、')}`);
+    this.missing = missing;
+  }
+}
+const fail = (message) => { throw new UserError(message); };
+const CHANNELS = { shop: '本店', rakuten: '楽天', yahoo: 'Yahoo!', amazon: 'Amazon' };
+
+const text = (value, max, label) => {
+  const v = String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
+  if (!v) fail(`${label}を入力してください`);
+  if (v.length > max) fail(`${label}は${max}文字までです`);
+  return v;
+};
+const count = (value, label, min = 0) => {
+  const n = Number(value === '' || value == null ? min : value);
+  if (!Number.isInteger(n) || n < min || n > 1e7) fail(`${label}は${min}以上の整数にしてください`);
+  return n;
+};
+// 注文した人と届け先が違う（直接届けるギフト）かどうか。どちらかの情報がなければ分からない（null）。
+const same = (v) => String(v ?? '').normalize('NFKC').replace(/[\s\-‐ー―−]/g, '').toLowerCase();
+function isGift(buyer, recipient) {
+  if (!same(buyer?.name) || !same(recipient?.name)) return null;
+  return ['name', 'postal', 'address', 'phone'].some((k) => same(buyer[k]) && same(recipient[k]) && same(buyer[k]) !== same(recipient[k]));
+}
+const yen = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+const channelList = (list) => {
+  const out = [...new Set(list || [])];
+  if (!out.length || !out.every((c) => CHANNELS[c])) fail('販路を選んでください');
+  return out;
+};
+
+function createEnclosures({ file, config, now = () => new Date() }) {
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA busy_timeout=3000;
+    CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, channels TEXT NOT NULL, shop_only INTEGER NOT NULL,
+      coupon INTEGER NOT NULL, expires TEXT NOT NULL DEFAULT '', terms TEXT NOT NULL DEFAULT '', stock INTEGER NOT NULL, low INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1) STRICT;
+    CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, priority INTEGER NOT NULL, extra INTEGER NOT NULL, channels TEXT NOT NULL,
+      min_count INTEGER NOT NULL, max_count INTEGER NOT NULL, products TEXT NOT NULL, min_total INTEGER NOT NULL, items TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1) STRICT;
+    CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, info TEXT NOT NULL, items TEXT NOT NULL, rules TEXT NOT NULL, manual TEXT NOT NULL DEFAULT '', shipped TEXT NOT NULL DEFAULT '[]') STRICT;
+    CREATE TABLE IF NOT EXISTS stale (order_id TEXT PRIMARY KEY, reason TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS held (order_id TEXT PRIMARY KEY, items TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS stock_log (at TEXT NOT NULL, item_id INTEGER NOT NULL, change INTEGER NOT NULL, stock INTEGER NOT NULL, reason TEXT NOT NULL) STRICT;`);
+  const at = () => now().toISOString();
+  const today = () => new Date(now().getTime() + 9 * 3600e3).toISOString().slice(0, 10);
+  const tx = (work) => {
+    db.exec('BEGIN IMMEDIATE');
+    try { const r = work(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+  };
+
+  const toItem = (r) => r && { id: r.id, name: r.name, channels: JSON.parse(r.channels), shopOnly: Boolean(r.shop_only), coupon: Boolean(r.coupon), expires: r.expires, terms: r.terms, stock: r.stock, low: r.low, active: Boolean(r.active) };
+  const item = (id) => toItem(db.prepare('SELECT * FROM items WHERE id = ?').get(id)) || fail('封入物が見つかりません');
+  const items = () => db.prepare('SELECT * FROM items ORDER BY id').all().map(toItem);
+  const rules = () => db.prepare('SELECT * FROM rules ORDER BY extra, priority, id').all().map((r) => ({
+    id: r.id, name: r.name, priority: r.priority, extra: Boolean(r.extra), channels: JSON.parse(r.channels), minCount: r.min_count, maxCount: r.max_count,
+    products: JSON.parse(r.products), minTotal: r.min_total, items: JSON.parse(r.items), active: Boolean(r.active),
+  }));
+
+  function saveItem(input) {
+    const before = input.id ? item(Number(input.id)) : null;
+    const name = text(input.name, 24, '名前');
+    if (/\d{2,}-\d{2,}|@/.test(name)) fail('名前に電話番号やメールアドレスは使えません'); // 作業画面で消されるため
+    // 「本店への案内」は一度付けたら外せない（楽天などに入ると規約違反になるおそれ）。
+    const shopOnly = Boolean(before?.shopOnly || input.shopOnly);
+    const channels = shopOnly ? ['shop'] : channelList(input.channels);
+    const expires = String(input.expires ?? '').trim();
+    if (expires && !/^\d{4}-\d\d-\d\d$/.test(expires)) fail('期限は 2027-03-31 の形で入れてください');
+    const values = [name, JSON.stringify(channels), shopOnly ? 1 : 0, input.coupon ? 1 : 0, expires, String(input.terms ?? '').trim().slice(0, 500), count(input.low, '知らせる数'), input.active === false ? 0 : 1];
+    if (db.prepare('SELECT 1 FROM items WHERE name = ? AND id <> ?').get(name, before?.id ?? 0)) fail('同じ名前があります');
+    if (before) {
+      db.prepare('UPDATE items SET name=?, channels=?, shop_only=?, coupon=?, expires=?, terms=?, low=?, active=? WHERE id=?').run(...values, before.id);
+      return before.id;
+    }
+    return Number(db.prepare('INSERT INTO items(name, channels, shop_only, coupon, expires, terms, low, active, stock) VALUES (?,?,?,?,?,?,?,?,?)').run(...values, count(input.stock, '残りの数')).lastInsertRowid);
+  }
+
+  function setStock(id, stock, reason) {
+    const value = count(stock, '残りの数');
+    tx(() => {
+      const before = item(id);
+      db.prepare('UPDATE items SET stock = ? WHERE id = ?').run(value, id);
+      db.prepare('INSERT INTO stock_log VALUES (?,?,?,?,?)').run(at(), id, value - before.stock, value, text(reason || '手で直した', 100, '理由'));
+    });
+  }
+
+  const blocked = (it, channel) => !it.channels.includes(channel);
+  function saveRule(input) {
+    const channels = channelList(input.channels);
+    const chosen = [...new Set((input.items || []).map(Number))].map(item);
+    if (!chosen.length) fail('入れるものを選んでください');
+    for (const it of chosen) {
+      const bad = channels.filter((c) => blocked(it, c));
+      if (bad.length) fail(`「${it.name}」は${bad.map((c) => CHANNELS[c]).join('・')}の注文に入れられません`);
+    }
+    const min = count(input.minCount, '購入回数（以上）');
+    const max = count(input.maxCount, '購入回数（以下）');
+    if (max && max < min) fail('購入回数の範囲が逆です');
+    const values = [text(input.name, 40, '条件の名前'), count(input.priority, '優先'), input.extra ? 1 : 0, JSON.stringify(channels), min, max,
+      JSON.stringify((input.products || []).map((p) => p.trim()).filter(Boolean)), count(input.minTotal, '合計金額'), JSON.stringify(chosen.map((i) => i.id)), input.active === false ? 0 : 1];
+    if (input.id) {
+      if (db.prepare('UPDATE rules SET name=?, priority=?, extra=?, channels=?, min_count=?, max_count=?, products=?, min_total=?, items=?, active=? WHERE id=?').run(...values, Number(input.id)).changes !== 1) fail('条件が見つかりません');
+      return Number(input.id);
+    }
+    return Number(db.prepare('INSERT INTO rules(name, priority, extra, channels, min_count, max_count, products, min_total, items, active) VALUES (?,?,?,?,?,?,?,?,?,?)').run(...values).lastInsertRowid);
+  }
+  const toggleRule = (id, on) => { if (db.prepare('UPDATE rules SET active = ? WHERE id = ?').run(on ? 1 : 0, id).changes !== 1) fail('条件が見つかりません'); };
+
+  // 条件を当てはめる。普通の条件は一番上の1つだけ、「追加」の条件は当てはまるものを全部。
+  function decide(info) {
+    const matches = (r) => r.active && r.channels.includes(info.channel)
+      && (!r.minCount || info.purchaseCount >= r.minCount) && (!r.maxCount || (info.purchaseCount >= 1 && info.purchaseCount <= r.maxCount))
+      && info.total >= r.minTotal
+      && (!r.products.length || r.products.some((p) => info.lines.some((l) => l.sku === p || l.name.includes(p))));
+    const all = rules().filter(matches);
+    const used = [...all.filter((r) => !r.extra).slice(0, 1), ...all.filter((r) => r.extra)];
+    return { itemIds: [...new Set(used.flatMap((r) => r.items))], rules: used.map((r) => r.name) };
+  }
+
+  const orderRow = (id) => db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+  const known = (id) => orderRow(id) || fail('注文がまだ取り込まれていません');
+  const shippedBoxes = (row) => JSON.parse(row.shipped);
+
+  // 箱ごとの商品。分けていなければ1箱。parcels は注文の分割の便（{ no, lines: [{ lineId, quantity }] }）。
+  function boxesOf(lines, parcels) {
+    if (!parcels?.length) return [{ no: 1, lines: lines.map((l) => ({ name: l.name, quantity: l.quantity, price: l.price })) }];
+    const total = new Map();
+    const boxes = parcels.map((p) => {
+      if (!Number.isInteger(p.no) || p.no < 1 || p.no > 9 || !p.lines?.length) fail('箱の指定が正しくありません');
+      return { no: p.no, lines: p.lines.map((x) => {
+        const line = lines.find((l) => l.id === String(x.lineId)) || fail('箱に、注文にない商品があります');
+        if (!Number.isInteger(x.quantity) || x.quantity < 1) fail('箱の中の数が正しくありません');
+        total.set(line.id, (total.get(line.id) || 0) + x.quantity);
+        return { name: line.name, quantity: x.quantity, price: line.price };
+      }) };
+    }).sort((a, b) => a.no - b.no);
+    if (new Set(boxes.map((b) => b.no)).size !== boxes.length || lines.some((l) => total.get(l.id) !== l.quantity)) fail('箱の中身の合計が注文と合いません');
+    return boxes;
+  }
+
+  const staleReason = (id) => db.prepare('SELECT reason FROM stale WHERE order_id = ?').get(id)?.reason || '';
+  const contents = (box) => JSON.stringify(box.lines.map((l) => [l.name, l.quantity]).sort());
+
+  // 注文を受け取る（何度でも）。受けられない内容が来たら、古い中身のまま出さないように出荷を止める。
+  function assign(order) {
+    const id = String(order.id ?? '');
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) fail('注文番号が正しくありません');
+    try {
+      accept(id, order);
+    } catch (error) {
+      const row = orderRow(id);
+      if (error instanceof UserError && row && !view(id).shipped) {
+        db.prepare('INSERT INTO stale VALUES (?, ?) ON CONFLICT(order_id) DO UPDATE SET reason = excluded.reason').run(id, error.message);
+      }
+      throw error;
+    }
+    return view(id);
+  }
+
+  // 手で変えた封入物は変えない。1箱でも出した後は、出していない箱の中身だけ入れ替える。
+  function accept(id, order) {
+    const lines = (order.lines || []).map((l, i) => ({ id: String(l.id ?? i + 1), sku: String(l.sku || ''), name: String(l.name || ''), quantity: Number.isInteger(l.quantity) && l.quantity > 0 ? l.quantity : 1, price: yen(l.price) }));
+    const info = {
+      channel: config.channelMap[order.channel] || (CHANNELS[order.channel] ? order.channel : ''),
+      purchaseCount: Number.isInteger(order.purchaseCount) ? order.purchaseCount : 0,
+      total: Number(order.total) || 0,
+      lines,
+      boxes: boxesOf(lines, order.parcels),
+      gift: isGift(order.buyer, order.recipient), // 名前や住所そのものは保存しない
+      fees: { shippingFee: yen(order.shippingFee) ?? 0, codFee: yen(order.codFee) ?? 0, discount: yen(order.discount) ?? 0 },
+    };
+    tx(() => {
+      const before = orderRow(id);
+      const shipped = before ? shippedBoxes(before) : [];
+      if (shipped.length) {
+        const old = JSON.parse(before.info);
+        for (const no of shipped) {
+          const now = info.boxes.find((b) => b.no === no);
+          if (!now || contents(now) !== contents(old.boxes.find((b) => b.no === no))) fail(`出荷済みの箱${no}の中身は変えられません`);
+        }
+        if (old.boxes.every((b) => shipped.includes(b.no)) && info.boxes.length !== shipped.length) fail('出荷済みの箱だけの注文に、箱は足せません');
+        db.prepare('UPDATE orders SET info = ? WHERE id = ?').run(JSON.stringify({ ...info, channel: old.channel }), id);
+      } else {
+        const got = decide(info);
+        const picked = before?.manual ? before.items : JSON.stringify(got.itemIds);
+        db.prepare('INSERT INTO orders(id, info, items, rules) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET info=excluded.info, items=excluded.items, rules=excluded.rules')
+          .run(id, JSON.stringify(info), picked, JSON.stringify(got.rules));
+      }
+      db.prepare('DELETE FROM stale WHERE order_id = ?').run(id);
+    });
+  }
+
+  function view(id) {
+    const row = known(id);
+    const info = JSON.parse(row.info);
+    const shipped = shippedBoxes(row);
+    const boxes = info.boxes.map((b) => ({ ...b, shipped: shipped.includes(b.no) }));
+    const sent = boxes[0].shipped; // 封入物は最初の箱に入れる
+    const warnings = [];
+    const picked = [];
+    if (!info.channel) warnings.push('販路が分からないので自動で決めていません。手で選んでください');
+    for (const itemId of JSON.parse(row.items)) {
+      const it = item(itemId);
+      // 発送のあとは記録をそのまま見せる。
+      if (!sent) {
+        if (info.channel && blocked(it, info.channel)) { warnings.push(`「${it.name}」は${CHANNELS[info.channel]}に入れられないので外しました`); continue; }
+        if (!it.active) { warnings.push(`「${it.name}」は使わない設定なので外しました`); continue; }
+        if (it.coupon && it.expires && it.expires < today()) { warnings.push(`「${it.name}」は期限（${it.expires}）が過ぎているので外しました`); continue; }
+        if (it.coupon && (!it.expires || !it.terms)) warnings.push(`「${it.name}」の期限と条件が未登録です`);
+      }
+      picked.push(it);
+    }
+    // 金額は、ギフトでないと分かっていて、値段がそろっているときだけ載せる。
+    const priced = info.gift === false && info.lines.length > 0 && info.lines.every((l) => l.price !== null);
+    if (info.gift === null) warnings.push('注文した人か届け先の情報がないので、納品書に金額を載せません');
+    else if (!info.gift && !priced) warnings.push('値段が届いていないので、納品書に金額を載せられません');
+    const total = priced ? info.lines.reduce((sum, l) => sum + l.price * l.quantity, info.fees.shippingFee + info.fees.codFee - info.fees.discount) : null;
+    return { id, channel: info.channel, gift: info.gift, priced, fees: info.fees, total, items: picked, boxes, manual: row.manual, rules: JSON.parse(row.rules), shipped: boxes.every((b) => b.shipped), started: shipped.length > 0, stale: staleReason(id), warnings };
+  }
+
+  function editable(id) {
+    const row = known(id);
+    if (shippedBoxes(row).length) fail('発送を始めた注文は変えられません');
+    return row;
+  }
+  function setManual(id, itemIds, by) {
+    const { channel } = JSON.parse(editable(id).info);
+    const chosen = [...new Set(itemIds.map(Number))].map(item);
+    for (const it of chosen) if (channel ? blocked(it, channel) : it.shopOnly) fail(`「${it.name}」はこの販路の注文に入れられません`);
+    db.prepare('UPDATE orders SET items = ?, manual = ? WHERE id = ?').run(JSON.stringify(chosen.map((i) => i.id)), text(by, 40, '担当者'), id);
+  }
+  function resetManual(id) {
+    const row = editable(id);
+    db.prepare("UPDATE orders SET manual = '', items = ? WHERE id = ?").run(JSON.stringify(decide(JSON.parse(row.info)).itemIds), id);
+  }
+
+  // 出荷の前に必ずチェックする物。最初の箱に封入物、どの箱にもその箱の納品書。
+  // id に箱の番号と中身の印を入れる。詰め直した箱は id が変わるので、チェックし直しになる。
+  const stamp = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 6);
+  function required(v, box) {
+    const many = v.boxes.length > 1;
+    const head = many ? `箱${box.no} ` : '';
+    const first = box.no === v.boxes[0].no;
+    const packed = stamp(box.lines.map((l) => [l.name, l.quantity]));
+    // 納品書は紙に出る内容で印を作る。料金と合計は最初の箱の紙にだけ出る。
+    const printed = stamp(v.priced ? [box.lines, first ? [v.fees, v.total] : null] : box.lines.map((l) => [l.name, l.quantity]));
+    const enclosures = first
+      ? v.items.map((it) => ({ id: `enc-b${box.no}-i${it.id}-${packed}`, label: `${head}同梱：${it.name}`.slice(0, 30), note: (it.coupon && it.expires ? `入れた（期限 ${it.expires}）` : '箱に入れた').slice(0, 60) }))
+      : [];
+    return [...enclosures, { id: `enc-b${box.no}-slip-${printed}`, label: `${head}同梱：納品書`, note: (many ? `箱${box.no}の商品の納品書を入れた` : '納品書を入れた') }];
+  }
+
+  // スマホの作業画面の工程に足す分。OMSの作業サーバーの決まり（id は英小文字と数字、名前30字・説明60字）に合わせる。
+  function cardSteps(id) {
+    const v = view(id);
+    return v.boxes.flatMap((box) => required(v, box));
+  }
+  // 「出荷」の直前に差し込む。作業カードの工程は20個まで。
+  function addToSteps(id, steps) {
+    const own = steps.filter((s) => !s.id.startsWith('enc-'));
+    const extra = cardSteps(id);
+    if (own.length + extra.length > 20) fail('工程が20個を超えるので、作業画面に出せません');
+    const ship = own.findIndex((s) => s.id === 'ship');
+    const where = ship < 0 ? own.length : ship;
+    return [...own.slice(0, where), ...extra, ...own.slice(where)];
+  }
+
+  // box を省くと、まだ出していない箱すべて。checked はチェック済みの工程 id。
+  const staleStep = (v) => ({ id: 'stale', label: `注文の内容を送り直してください（${v.stale}）` });
+  function missingFor(v, boxes, checked) {
+    if (v.stale && boxes.length) return [staleStep(v)];
+    const done = new Set(checked);
+    return boxes.flatMap((b) => required(v, b)).filter((s) => !done.has(s.id));
+  }
+  function targets(v, box) {
+    const list = box == null ? v.boxes.filter((b) => !b.shipped) : v.boxes.filter((b) => b.no === box);
+    if (box != null && !list.length) fail('その箱はありません');
+    return list;
+  }
+  function check(id, { box, checked = [] } = {}) {
+    const v = view(id);
+    const missing = missingFor(v, targets(v, box), checked);
+    return { ok: !missing.length, missing };
+  }
+
+  // チェックが全部そろっていれば発送にする。残りは最初の箱を出したときに1回だけ減る。
+  function ship(id, { box, checked = [] } = {}) {
+    return tx(() => {
+      const v = view(id);
+      const list = targets(v, box).filter((b) => !b.shipped);
+      if (!list.length) return false;
+      const missing = missingFor(v, list, checked);
+      if (missing.length) throw new Blocked(missing, v.stale ? '注文の変更を反映できていない' : 'チェックがない');
+      const first = list.some((b) => b.no === v.boxes[0].no);
+      if (first) {
+        for (const it of v.items) move(it.id, -1, `発送 ${id}`);
+        db.prepare('UPDATE orders SET items = ? WHERE id = ?').run(JSON.stringify(v.items.map((i) => i.id)), id);
+      }
+      db.prepare('UPDATE orders SET shipped = ? WHERE id = ?').run(JSON.stringify([...shippedBoxes(known(id)), ...list.map((b) => b.no)]), id);
+      db.prepare('DELETE FROM held WHERE order_id = ?').run(id);
+      return true;
+    });
+  }
+  function unship(id, { box } = {}) {
+    return tx(() => {
+      const v = view(id);
+      const list = v.boxes.filter((b) => b.shipped && (box == null || b.no === box));
+      if (!list.length) return false;
+      if (list.some((b) => b.no === v.boxes[0].no)) for (const it of v.items) move(it.id, 1, `発送の取り消し ${id}`);
+      const left = shippedBoxes(known(id)).filter((no) => !list.some((b) => b.no === no));
+      db.prepare('UPDATE orders SET shipped = ? WHERE id = ?').run(JSON.stringify(left), id);
+      return true;
+    });
+  }
+  function move(itemId, change, reason) {
+    db.prepare('UPDATE items SET stock = stock + ? WHERE id = ?').run(change, itemId);
+    db.prepare('INSERT INTO stock_log VALUES (?,?,?,?,?)').run(at(), itemId, change, item(itemId).stock, reason);
+  }
+
+  // 作業サーバーの記録（state.json の中身）を読むだけ。「出荷」（分けた注文は ship-2 など）が押されていても、
+  // チェックが足りない分は発送にせず、止めている一覧に入れる。チェックが付けば次に読んだとき発送になる。
+  function applyWorkState(state) {
+    for (const [id, entry] of Object.entries(state)) {
+      if (!orderRow(id)) continue;
+      db.prepare('DELETE FROM held WHERE order_id = ?').run(id);
+      const done = Object.keys(entry?.steps || {});
+      const v = view(id);
+      const missing = [];
+      for (const box of v.boxes.filter((b) => !b.shipped && (done.includes('ship') || done.includes(`ship-${b.no}`)))) {
+        const lack = missingFor(v, [box], done);
+        if (lack.length) missing.push(...lack.map((s) => s.label.replace('同梱：', '')));
+        else ship(id, { box: box.no, checked: done });
+      }
+      if (missing.length) db.prepare('INSERT INTO held VALUES (?, ?)').run(id, JSON.stringify(missing));
+    }
+    return held();
+  }
+  const held = () => db.prepare('SELECT order_id, items FROM held ORDER BY order_id').all().map((r) => ({ id: r.order_id, items: JSON.parse(r.items) }));
+
+  const reserved = (itemId) => db.prepare('SELECT items, info, shipped FROM orders').all()
+    .filter((r) => !shippedBoxes(r).includes(JSON.parse(r.info).boxes[0].no) && JSON.parse(r.items).includes(itemId)).length;
+  // どの条件にも使わず、使う予定もない物は「少ない」と知らせない。
+  const stockList = () => {
+    const used = new Set(rules().filter((r) => r.active).flatMap((r) => r.items));
+    return items().map((it) => {
+      const n = reserved(it.id);
+      return { ...it, reserved: n, lowNow: it.active && (used.has(it.id) || n > 0) && it.stock - n <= it.low };
+    });
+  };
+  // 朝の知らせに足す行。
+  function digestLines() {
+    const low = stockList().filter((i) => i.lowNow).map((i) => `・封入物が少ない：${i.name} 残り${i.stock}（発送前の注文で使う分 ${i.reserved}）`);
+    const expiring = items().filter((i) => i.active && i.coupon && i.expires && i.expires <= new Date(now().getTime() + 14 * 86400e3).toISOString().slice(0, 10))
+      .map((i) => `・クーポンの期限：${i.name} ${i.expires}`);
+    return [...low, ...expiring, ...held().map((m) => `・チェックがなく出荷を止めています：${m.id}（${m.items.join('、')}）`)];
+  }
+
+  function seed() {
+    if (db.prepare('SELECT 1 FROM items').get()) return;
+    const ids = Object.fromEntries(config.seedItems.map((i) => [i.key, saveItem(i)]));
+    for (const r of config.seedRules) saveRule({ ...r, items: r.items.map((k) => ids[k]) });
+  }
+  seed();
+
+  return { items: stockList, item, saveItem, setStock, rules, saveRule, toggleRule, assign, view, setManual, resetManual,
+    cardSteps, addToSteps, check, ship, unship, applyWorkState, held, digestLines, close: () => db.close() };
+}
+
+module.exports = { createEnclosures, isGift, UserError, Blocked, CHANNELS };

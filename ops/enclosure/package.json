@@ -1,0 +1,8 @@
+{
+  "name": "luna-luce-enclosure",
+  "private": true,
+  "version": "0.1.0",
+  "description": "封入物管理（試作）",
+  "engines": { "node": ">=24" },
+  "scripts": { "test": "node --test", "demo": "node demo.cjs" }
+}

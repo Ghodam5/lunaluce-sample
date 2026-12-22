@@ -1,0 +1,19 @@
+{
+  "orders": [
+    { "channel": "shop", "id": "1", "number": "L-1001", "placedAt": "2026-12-01T01:00:00Z", "total": 15580,
+      "buyer": { "name": "見本 花子", "phone": "090-0000-0001", "email": "hanako@example.com" },
+      "member": { "weddingDate": "2027-01-10", "brideEmail": "hanako@example.com", "groomEmail": "taro@example.com", "consent": true, "ownEmail": "hanako@example.com" },
+      "lines": [{ "name": "プチギフト（見本）", "quantity": 50, "options": { "名入れ": "Taro & Hanako" } }] },
+    { "channel": "rakuten", "id": "2", "number": "R-2002", "placedAt": "2026-12-10T01:00:00Z", "total": 3000,
+      "buyer": { "name": "見本花子", "phone": "09000000001", "email": "relay@example.net" },
+      "lines": [{ "name": "ウェルカムボード（見本）", "quantity": 1, "options": {} }] },
+    { "channel": "shop", "id": "3", "number": "L-1003", "placedAt": "2026-12-15T01:00:00Z", "total": 8800,
+      "buyer": { "name": "Sample John", "phone": "+81 90-0000-0002", "email": "john@example.org" },
+      "lines": [{ "name": "ウェイトドール（見本）", "quantity": 1, "options": { "message": "Happy wedding" } }] }
+  ],
+  "messages": [
+    { "route": "mail", "externalId": "<demo1@example.com>", "address": "hanako@example.com", "subject": "名入れの綴りについて", "body": "L-1001の名入れは Hanako で合っていますか？", "receivedAt": "2026-12-18T00:00:00Z" },
+    { "route": "mail", "externalId": "<demo2@example.org>", "address": "john@example.org", "subject": "Shipping date", "body": "When will my order L-1003 be shipped?", "receivedAt": "2026-12-21T02:00:00Z" },
+    { "route": "rakuten", "externalId": "demo3", "name": "見本花子", "subject": "のしについて", "body": "のしは付けられますか？", "orderKey": "rakuten:2" }
+  ]
+}
