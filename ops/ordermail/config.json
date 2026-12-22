@@ -1,5 +1,5 @@
 {
-  "_provisional": ["shopName", "from", "replyTo", "trackingUrl", "channels", "partialShipment", "auto", "autoSince", "templates.json の件名と本文すべて"],
+  "_provisional": ["shopName", "from", "replyTo", "trackingUrl", "channels", "partialShipment", "auto", "autoSince", "pollMinutes", "templates.json の件名と本文すべて"],
   "shopName": "ルナ・ルーチェ",
   "from": "sender@example.invalid",
   "replyTo": "reply@example.invalid",
@@ -9,5 +9,6 @@
   "testRecipients": [],
   "partialShipment": "each",
   "auto": { "received": false, "shipped": true },
-  "autoSince": ""
+  "autoSince": "",
+  "pollMinutes": 5
 }

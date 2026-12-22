@@ -61,7 +61,7 @@ function createOutbox({ file, config, templates, transport, now = () => new Date
 
   async function deliver(item, by) {
     const { key, mail } = item;
-    if (config.mode === 'preview') return { key, state: '見本のみ（送っていない）' };
+    if (config.mode === 'preview') return { key, state: '見本のみ（送っていない）', mail };
     if (!isTestAddress(mail.to, config)) return { key, state: '止めた（試験用でない宛先）' };
     if (!reserve.run(key, item.scene, item.orderId, item.tracking, mail.to, mail.subject, by, now()).changes) return { key, state: '送らなかった（ほかで送信中か送信済み）' };
     try {

@@ -9,7 +9,7 @@ npm run demo  # 架空の注文の見本を表示し、out/ に .eml を作る
 - `template.cjs` 差し込み。空でもよい項目はその行ごと消し、足りなければ出さない
 - `shipments.cjs` 伝票番号 → 発送メールの元（便ごと）。合わないものは保留
 - `outbox.cjs` `preview` → `send`（確認した内容のままのときだけ）、`runAuto`、`testSend`、`resolve`、`history`
-- `ledger.cjs` Codexの伝票台帳を読み取り専用で読み、保存された便ごとの番号で `sendSaved`。読みに行くタイミングは未接続
+- `ledger.cjs` Codexの伝票台帳を読み取り専用で読み、保存された便ごとの番号で `sendSaved`。`worker.cjs` が数分おき（`pollMinutes`、今は5分）に読む
 - `eml.cjs` 見本を .eml にする
 
 ## つなぐ相手に必要なもの
@@ -19,7 +19,7 @@ npm run demo  # 架空の注文の見本を表示し、out/ に .eml を作る
 - 送る手段：`transport(mail)`。相手がはっきり断ったときは `error.definite = true`
 
 ## 仮の値（config.json・templates.json）
-店名／差出人と返信先（.invalid の仮）／追跡ページ／本店の注文だけ／一部発送は便ごと／発送は自動・受付は手動／自動の開始時刻は空（空の間は自動で出ない）／件名と本文すべて
+店名／差出人と返信先（.invalid の仮）／追跡ページ／本店の注文だけ／一部発送は便ごと／発送は自動・受付は手動／自動の開始時刻は空（空の間は自動で出ない）／読みに行く間隔5分／件名と本文すべて
 
 ## まだないもの
 画面、本番の送信（SMTP）、受注とのつなぎ、発送後の状態を進める連絡、モール向け、名入れ確認のメール。
