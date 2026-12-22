@@ -4,6 +4,6 @@
   "version": "0.1.0",
   "description": "MailBridge: classify and translate inbound mail, return a tagged copy. Sends nothing, stores nothing.",
   "scripts": {
-    "test": "node --test mailbridge.test.cjs"
+    "test": "node --test"
   }
 }

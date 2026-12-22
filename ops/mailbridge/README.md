@@ -7,3 +7,9 @@ info@luna-luce.jp に届いたメールを、言語判定・個人情報の伏�
 
 テスト: `npm test`（外部依存なし）
 実機の接続（XServerの転送、受け取り口、翻訳APIの鍵）は未実装・未確認。
+
+## 追加：受信メールの解析と試し実行
+- `parse.cjs`：生のメール（RFC 822）から差出人・件名・本文（最初のtext/plain）を読む。日本語の件名（RFC 2047）と base64・quoted-printable に対応。
+- `dryrun.cjs <message.eml>`：1通を分類し、戻すメールを標準出力に出す。送らない・書かない。
+  - 翻訳は環境変数 ANTHROPIC_API_KEY があるときだけ動く（鍵は表示しない）。無いときは訳なしで分類だけ。
+- 未実装：mailbridge@luna-luce.jp の受信箱を読む部分（IMAPの接続と認証が必要）、戻し用アドレスからの送信、SPF。
