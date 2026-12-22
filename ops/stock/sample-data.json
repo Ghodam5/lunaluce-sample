@@ -1,10 +1,10 @@
 {
   "materials": [
     { "code": "BODY-CLOCK", "name": "時計の本体（名入れ前）", "stock": 12, "reorderPoint": 10, "reorderQty": 30, "supplier": "架空クロック商会", "leadDays": 14 },
-    { "code": "BOX-L", "name": "箱（大）", "stock": 80, "reorderPoint": 50, "reorderQty": 200, "supplier": "架空紙器", "leadDays": 7 },
+    { "code": "BOX-L", "deduct": "ship", "name": "箱（大）", "stock": 80, "reorderPoint": 50, "reorderQty": 200, "supplier": "架空紙器", "leadDays": 7 },
     { "code": "SEAL", "name": "名入れシール", "stock": 0, "reorderPoint": 100, "reorderQty": 500, "supplier": "架空印刷", "leadDays": 5 },
-    { "code": "BOX-S", "name": "箱（小）", "stock": 300, "reorderPoint": 100, "reorderQty": 500, "supplier": "架空紙器", "leadDays": 7 },
-    { "code": "SWEETS", "name": "焼き菓子", "food": true, "mode": "order", "stock": 0, "reorderPoint": 0, "reorderQty": 0, "supplier": "架空製菓", "leadDays": 10 }
+    { "code": "BOX-S", "deduct": "ship", "name": "箱（小）", "stock": 300, "reorderPoint": 100, "reorderQty": 500, "supplier": "架空紙器", "leadDays": 7 },
+    { "code": "SWEETS", "deduct": "ship", "name": "焼き菓子", "food": true, "mode": "order", "stock": 0, "reorderPoint": 0, "reorderQty": 0, "supplier": "架空製菓", "leadDays": 10 }
   ],
   "products": [
     { "code": "DEMO-CLOCK", "name": "名入れ時計（架空）", "parts": [{ "material": "BODY-CLOCK", "qty": 1 }, { "material": "BOX-L", "qty": 1 }] },

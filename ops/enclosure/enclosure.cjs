@@ -130,14 +130,16 @@ function createEnclosures({ file, config, now = () => new Date() }) {
 
   // 箱ごとの商品。分けていなければ1箱。parcels は注文の分割の便（{ no, lines: [{ lineId, quantity }] }）。
   function boxesOf(lines, parcels) {
-    if (!parcels?.length) return [{ no: 1, lines: lines.map((l) => ({ name: l.name, quantity: l.quantity, price: l.price })) }];
+    if (!parcels?.length) return [{ no: 1, lines: lines.map((l) => ({ name: l.name, quantity: l.quantity, price: l.price })), skus: lines.map((l) => ({ sku: l.sku, quantity: l.quantity })) }];
     const total = new Map();
     const boxes = parcels.map((p) => {
       if (!Number.isInteger(p.no) || p.no < 1 || p.no > 9 || !p.lines?.length) fail('箱の指定が正しくありません');
-      return { no: p.no, lines: p.lines.map((x) => {
+      const skus = [];
+      return { no: p.no, skus, lines: p.lines.map((x) => {
         const line = lines.find((l) => l.id === String(x.lineId)) || fail('箱に、注文にない商品があります');
         if (!Number.isInteger(x.quantity) || x.quantity < 1) fail('箱の中の数が正しくありません');
         total.set(line.id, (total.get(line.id) || 0) + x.quantity);
+        skus.push({ sku: line.sku, quantity: x.quantity });
         return { name: line.name, quantity: x.quantity, price: line.price };
       }) };
     }).sort((a, b) => a.no - b.no);

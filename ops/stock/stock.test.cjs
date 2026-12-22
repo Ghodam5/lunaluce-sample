@@ -60,16 +60,55 @@ test('キャンセル：作る前は戻る。作った後・出荷後は戻さ�
   assert.equal(s.order('A', 'r-clock-01', 2).state, 'cancelled');
 });
 
-test('食品はキャンセルでも戻さない。取り寄せで手元にない分は減らさない', (t) => {
+test('食品は取り消しの対象外。取り置きは残り、材料も動かさない', (t) => {
   const s = setup(t);
-  s.order('A', 'r-gift-01', 10);
-  s.store.cancel('A'); // まだ仕入れていない
-  assert.equal(s.m('SWEETS').stock, 0);
   s.store.receive(s.m('SWEETS').id, 30);
   s.order('B', 'r-gift-01', 10);
   s.store.cancel('B');
-  assert.equal(s.m('SWEETS').stock, 20);
-  assert.equal(s.m('SEAL').stock, 1000); // 食品でない材料は戻る
+  assert.deepEqual([s.m('SWEETS').stock, s.m('SWEETS').reserved, s.m('SEAL').stock, s.m('SEAL').reserved], [30, 10, 1000, 10]);
+  s.order('C', 'r-gift-01', 5);
+  s.order('C', 'r-gift-01', 2); // 数が減る変更も受けない
+  assert.equal(s.m('SWEETS').reserved, 15);
+  // 取り消しの後も、食品は作って出せる
+  s.store.use('B', { run: 'm', lines: [{ code: 'DEMO-GIFT', quantity: 10 }] });
+  s.store.shipped('B', { run: 'box-1', channel: 'rakuten', lines: [{ sku: 'r-gift-01', quantity: 10 }] });
+  assert.deepEqual([s.m('SWEETS').stock, s.m('SEAL').stock, s.m('SWEETS').reserved], [20, 990, 5]);
+});
+
+const finished = (s) => {
+  s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' });
+  s.store.saveProduct({ code: 'DEMO-CUP', name: '完成品のカップ', parts: [{ material: 'CUP', qty: 1 }, { material: 'BOX-L', qty: 1 }] });
+  const cup = () => [s.m('CUP').stock, s.m('CUP').reserved, s.m('BOX-L').stock, s.m('BOX-L').reserved];
+  const ship = (id, box, quantity) => s.store.shipped(id, { run: 'box-' + box, channel: 'shop', lines: [{ sku: 'DEMO-CUP', quantity }] });
+  s.store.order({ id: 'F', channel: 'shop', lines: [{ sku: 'DEMO-CUP', quantity: 10 }] });
+  return { cup, ship };
+};
+
+test('完成品と梱包箱：受注で取り置き、出荷確定した分だけ減る。やり直しても二重に減らない', (t) => {
+  const s = setup(t);
+  const { cup, ship } = finished(s);
+  assert.deepEqual(cup(), [20, 10, 80, 10]);
+  assert.equal(s.store.sellable('DEMO-CUP'), 10); // 取り置きは他の注文に売らない
+  assert.equal(ship('F', 1, 4), true);
+  assert.equal(ship('F', 1, 4), false);
+  assert.deepEqual(cup(), [16, 6, 76, 6]);
+  assert.throws(() => ship('F', 2, 7), /多く/);
+  s.store.order({ id: 'F', channel: 'shop', lines: [{ sku: 'DEMO-CUP', quantity: 10 }] }); // 取り込み直し
+  assert.deepEqual(cup(), [16, 6, 76, 6]);
+  assert.equal(s.store.productions().some((o) => o.id === 'F'), false); // 制作の画面には出さない
+  ship('F', 2, 6);
+  assert.deepEqual(cup(), [10, 0, 70, 0]);
+});
+
+test('途中の取り消し：未発送の取り置きだけ外す。出荷した分は戻さない', (t) => {
+  const s = setup(t);
+  const { cup, ship } = finished(s);
+  ship('F', 1, 4);
+  s.store.cancel('F');
+  s.store.cancel('F');
+  assert.deepEqual(cup(), [16, 0, 76, 0]);
+  assert.equal(ship('F', 1, 4), false);
+  assert.equal(s.store.sellable('DEMO-CUP'), 16);
 });
 
 test('工程や出荷の印では減らさない。押されたのに数がなければ「制作数が未記録です」', (t) => {
@@ -98,8 +137,12 @@ test('30個のうち10個、後で20個。保存し直しは二重にならな�
   assert.deepEqual(seal(), [990, 20]);
   s.store.use('P', { run: 'r2', lines: [{ code: 'DEMO-GIFT', quantity: 20 }] });
   assert.deepEqual(seal(), [970, 0]);
+  // 菓子と箱は出荷するまで取り置き
+  assert.equal(s.order('P', 'r-gift-01', 30).state, 'reserved');
+  assert.deepEqual([s.m('SWEETS').reserved, s.m('BOX-S').reserved], [30, 30]);
+  s.store.shipped('P', { run: 'box-1', channel: 'rakuten', lines: [{ sku: 'r-gift-01', quantity: 30 }] });
   assert.equal(s.order('P', 'r-gift-01', 30).state, 'used');
-  assert.deepEqual(seal(), [970, 0]);
+  assert.deepEqual(seal(), [970, 0]); // 名入れ材料は出荷では減らない
 });
 
 test('失敗は、その材料だけ数の分減って理由が残る。保存し直しで二重にならない', (t) => {

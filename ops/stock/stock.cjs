@@ -23,7 +23,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   const db = new DatabaseSync(file);
   db.exec(`PRAGMA busy_timeout=3000;
     CREATE TABLE IF NOT EXISTS materials (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, food INTEGER NOT NULL, mode TEXT NOT NULL,
-      stock INTEGER NOT NULL, reorder_point INTEGER NOT NULL, reorder_qty INTEGER NOT NULL, supplier TEXT NOT NULL, lead_days INTEGER NOT NULL, on_order INTEGER NOT NULL DEFAULT 0) STRICT;
+      stock INTEGER NOT NULL, reorder_point INTEGER NOT NULL, reorder_qty INTEGER NOT NULL, supplier TEXT NOT NULL, lead_days INTEGER NOT NULL, on_order INTEGER NOT NULL DEFAULT 0, at_ship INTEGER NOT NULL DEFAULT 0) STRICT;
     CREATE TABLE IF NOT EXISTS products (code TEXT PRIMARY KEY, name TEXT NOT NULL, parts TEXT NOT NULL, ratios TEXT NOT NULL DEFAULT '') STRICT;
     CREATE TABLE IF NOT EXISTS codes (channel TEXT NOT NULL, sku TEXT NOT NULL, product TEXT NOT NULL, PRIMARY KEY(channel, sku)) STRICT;
     CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, state TEXT NOT NULL, need TEXT NOT NULL, unknown TEXT NOT NULL, lines TEXT NOT NULL DEFAULT '{}', pressed INTEGER NOT NULL DEFAULT 0) STRICT;
@@ -39,7 +39,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   };
 
   // --- 材料 ---
-  const toMaterial = (r) => ({ id: r.id, code: r.code, name: r.name, food: Boolean(r.food), mode: r.mode, stock: r.stock, reorderPoint: r.reorder_point, reorderQty: r.reorder_qty, supplier: r.supplier, leadDays: r.lead_days, onOrder: r.on_order });
+  const toMaterial = (r) => ({ id: r.id, code: r.code, name: r.name, food: Boolean(r.food), mode: r.mode, stock: r.stock, reorderPoint: r.reorder_point, reorderQty: r.reorder_qty, supplier: r.supplier, leadDays: r.lead_days, onOrder: r.on_order, atShip: Boolean(r.at_ship) });
   const material = (id) => toMaterial(db.prepare('SELECT * FROM materials WHERE id = ?').get(id) || fail('材料が見つかりません'));
   const byCode = (code) => { const r = db.prepare('SELECT * FROM materials WHERE code = ?').get(code); return r ? toMaterial(r) : null; };
 
@@ -47,9 +47,9 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     const code = text(input.code, 64, '材料の番号');
     const before = byCode(code);
     const mode = input.mode === 'order' ? 'order' : 'keep'; // order＝取り寄せ（注文が来てから発注）
-    const values = [text(input.name, 60, '材料の名前'), input.food ? 1 : 0, mode, int(input.reorderPoint, '発注する数の線'), int(input.reorderQty, 'いつもの発注量'), text(input.supplier, 60, '仕入れ先', true), int(input.leadDays, '届くまでの日数')];
-    if (before) db.prepare('UPDATE materials SET name=?, food=?, mode=?, reorder_point=?, reorder_qty=?, supplier=?, lead_days=? WHERE id=?').run(...values, before.id);
-    else db.prepare('INSERT INTO materials(name, food, mode, reorder_point, reorder_qty, supplier, lead_days, code, stock) VALUES (?,?,?,?,?,?,?,?,?)').run(...values, code, int(input.stock, '今の数'));
+    const values = [text(input.name, 60, '材料の名前'), input.food ? 1 : 0, mode, int(input.reorderPoint, '発注する数の線'), int(input.reorderQty, 'いつもの発注量'), text(input.supplier, 60, '仕入れ先', true), int(input.leadDays, '届くまでの日数'), input.deduct === 'ship' ? 1 : 0]; // ship＝制作しない完成品・梱包箱（出荷確定で減らす）
+    if (before) db.prepare('UPDATE materials SET name=?, food=?, mode=?, reorder_point=?, reorder_qty=?, supplier=?, lead_days=?, at_ship=? WHERE id=?').run(...values, before.id);
+    else db.prepare('INSERT INTO materials(name, food, mode, reorder_point, reorder_qty, supplier, lead_days, at_ship, code, stock) VALUES (?,?,?,?,?,?,?,?,?,?)').run(...values, code, int(input.stock, '今の数'));
     return byCode(code).id;
   }
   function move(id, change, reason) {
@@ -126,35 +126,54 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     db.prepare('UPDATE products SET ratios = ? WHERE code = ?').run(value ? JSON.stringify(value) : '', code);
   }
 
-  // --- 注文：取り置き → 作った（使った） ／ キャンセル ---
+  // --- 注文：取り置き → 制作の記録・出荷確定で減らす ／ キャンセル ---
+  // 名入れ材料は制作数と失敗の記録で、制作しない完成品・梱包箱は出荷確定で、出した分だけ減らす。
   const orderRow = (id) => db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
   const reservedMap = () => {
     const out = {};
-    for (const row of db.prepare("SELECT need FROM orders WHERE state = 'reserved'").all()) {
+    for (const row of db.prepare('SELECT need FROM orders').all()) {
       for (const [id, n] of Object.entries(JSON.parse(row.need))) out[id] = (out[id] || 0) + n;
     }
     return out;
   };
   const note = (key, value) => db.prepare('INSERT INTO notes VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET text = excluded.text').run(key, value);
-  // 戻さないときに減らす数。取り寄せの食品は、手元にある分まで（まだ発注していない物は減らさない）。
-  const writeOff = (m, n) => (!m.food || config.restoreFoodBeforeProduction ? 0 : m.mode === 'order' ? Math.min(n, Math.max(0, m.stock)) : n);
 
   const records = (orderId) => db.prepare('SELECT * FROM uses WHERE order_id = ? ORDER BY at, rowid').all(orderId)
     .map((r) => ({ run: r.run, kind: r.kind, ...JSON.parse(r.detail), reason: r.reason, by: r.by, at: r.at }));
-  // 作ったと記録した数（商品番号ごと）。失敗は入れない。
-  const madeCounts = (orderId) => {
+  // 記録した数（商品番号ごと）。kind は 'made'（制作）か 'ship'（出荷確定）。失敗は入れない。
+  const counts = (orderId, kind) => {
     const out = {};
-    for (const r of records(orderId).filter((x) => x.kind === 'made')) {
+    for (const r of records(orderId).filter((x) => x.kind === kind)) {
       for (const [code, n] of Object.entries(r.products)) out[code] = (out[code] || 0) + n;
     }
     return out;
   };
-  const remaining = (lines, made) => Object.fromEntries(Object.entries(lines).map(([code, n]) => [code, n - (made[code] || 0)]).filter(([, n]) => n > 0));
-  const needFor = (products) => {
+  const partsOf = (code) => Object.entries(needOf(code)).map(([id, per]) => ({ material: material(Number(id)), per }));
+  // 食品を含む商品は、受けた時点で食品会社に発注するので取り消さない。
+  const isFood = (code) => partsOf(code).some((p) => p.material.food);
+  const isMade = (code) => partsOf(code).some((p) => !p.material.atShip);
+  // まだ生きている明細。取り消した注文は食品だけが残る。
+  const activeLines = (row) => Object.entries(JSON.parse(row.lines)).filter(([code]) => row.state !== 'cancelled' || isFood(code));
+  // 取り置きと状態を、注文の数と記録から計算し直す。
+  function recompute(key) {
+    const row = orderRow(key);
+    const made = counts(key, 'made');
+    const out = counts(key, 'ship');
     const need = {};
-    for (const [code, n] of Object.entries(products)) needOf(code, n, [], need);
-    return need;
-  };
+    for (const [code, quantity] of activeLines(row)) {
+      for (const { material: m, per } of partsOf(code)) {
+        const left = quantity - ((m.atShip ? out : made)[code] || 0);
+        if (left > 0) need[m.id] = (need[m.id] || 0) + per * left;
+      }
+    }
+    const done = row.lines !== '{}' && !Object.keys(need).length;
+    const state = row.state === 'cancelled' ? 'cancelled' : done ? 'used' : 'reserved';
+    db.prepare('UPDATE orders SET need = ?, state = ? WHERE id = ?').run(JSON.stringify(need), state, key);
+    return state;
+  }
+
+  const codeOf = (channel, sku) => db.prepare('SELECT product FROM codes WHERE channel = ? AND sku = ?').get(channel, String(sku))?.product;
+  // 注文を受けた時点で取り置く。何度取り込んでも、記録した分は戻らない。
   function order({ id, channel, lines }) {
     const key = text(id, 64, '注文番号');
     if (!CHANNELS[channel]) fail('お店が分かりません');
@@ -162,36 +181,23 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     const unknown = [];
     for (const line of lines || []) {
       const qty = int(line.quantity, '数', 1);
-      const code = db.prepare('SELECT product FROM codes WHERE channel = ? AND sku = ?').get(channel, String(line.sku))?.product;
+      const code = codeOf(channel, line.sku);
       if (!code || !product(code).parts.length) unknown.push(`${CHANNELS[channel]}の「${line.sku}」`);
       else ordered[code] = (ordered[code] || 0) + qty;
     }
     return tx(() => {
       const before = orderRow(key);
-      // 作った分は取り置きに戻さない。
-      const made = madeCounts(key);
-      const left = needFor(remaining(ordered, made));
-      const done = before && before.state === 'used';
-      if (before && before.state !== 'reserved') {
-        if (done && before.lines !== JSON.stringify(ordered)) note(`changed:${key}`, `作った後に注文が変わっています：${key}（在庫は自動では直しません）`);
-        return { state: before.state, unknown };
+      if (before?.state === 'cancelled') return { state: 'cancelled', unknown };
+      // 食品は取り消せないので、注文の変更で減っても減らさない。
+      for (const [code, n] of Object.entries(before ? JSON.parse(before.lines) : {})) {
+        if (isFood(code) && n > (ordered[code] || 0)) ordered[code] = n;
       }
-      // 食品は、数が減る変更も戻さない（減った分は使ったことにする）。
-      if (before) {
-        for (const [materialId, n] of Object.entries(JSON.parse(before.need))) {
-          const less = n - (left[materialId] || 0);
-          const loss = less > 0 ? writeOff(material(Number(materialId)), less) : 0;
-          if (loss) move(Number(materialId), -loss, `食品は戻さない（注文変更 ${key}）`);
-        }
-      }
-      const state = Object.keys(ordered).length && !Object.keys(remaining(ordered, made)).length ? 'used' : 'reserved';
-      db.prepare('INSERT INTO orders(id, state, need, unknown, lines) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state, need=excluded.need, unknown=excluded.unknown, lines=excluded.lines')
-        .run(key, state, JSON.stringify(left), JSON.stringify(unknown), JSON.stringify(ordered));
-      return { state, unknown };
+      db.prepare("INSERT INTO orders(id, state, need, unknown, lines) VALUES (?, 'reserved', '{}', ?, ?) ON CONFLICT(id) DO UPDATE SET unknown=excluded.unknown, lines=excluded.lines")
+        .run(key, JSON.stringify(unknown), JSON.stringify(ordered));
+      return { state: recompute(key), unknown };
     });
   }
 
-  // 材料が減るのは、制作数か失敗を記録したときだけ。作業カードの工程や出荷では減らさない。
   // run は記録1回ごとの番号。同じ中身の保存し直しは数えず、中身が違えば受けない。
   function record(orderId, run, kind, detail, reason, by, apply) {
     const key = text(orderId, 64, '注文番号');
@@ -206,25 +212,48 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       const row = orderRow(key) || fail('取り置きのある注文ではありません');
       db.prepare('INSERT INTO uses VALUES (?,?,?,?,?,?,?)').run(key, runId, kind, JSON.stringify(detail), reason, who, at());
       apply(row, key);
+      recompute(key);
       return true;
     });
   }
+  // 数を足して、注文より多くないかを見て、そのときに減る材料（atShip かどうか）を減らす。
+  function consume(row, key, kind, products, atShip, reason) {
+    const ordered = JSON.parse(row.lines);
+    const total = counts(key, kind); // 今回の分を含む
+    for (const [code, quantity] of Object.entries(products)) {
+      if (!ordered[code]) fail(`この注文にない商品です：${code}`);
+      if (total[code] > ordered[code]) fail(kind === 'made' ? '注文の数より多くなっています。作り直しで壊した分は、失敗として記録してください' : '注文の数より多く出荷しようとしています');
+      for (const { material: m, per } of partsOf(code)) if (m.atShip === atShip) move(m.id, -per * quantity, reason);
+    }
+  }
+  const tally = (lines, label) => {
+    const products = {};
+    for (const line of lines || []) products[String(line.code)] = (products[String(line.code)] || 0) + int(line.quantity, label, 1);
+    return products;
+  };
   // 作った数の記録。lines は今回作った商品と数 [{ code: 商品番号, quantity }]。
   function use(id, { run, lines, by } = {}) {
-    const products = {};
-    for (const line of lines || []) products[String(line.code)] = (products[String(line.code)] || 0) + int(line.quantity, '作った数', 1);
+    const products = tally(lines, '作った数');
     if (!Object.keys(products).length) fail('作った数を入れてください');
     return record(id, run, 'made', { products }, '', by, (row, key) => {
-      if (row.state === 'cancelled') fail('キャンセルした注文です');
-      const ordered = JSON.parse(row.lines);
-      const made = madeCounts(key); // 今回の分を含む
-      for (const code of Object.keys(products)) {
-        if (!ordered[code]) fail(`この注文にない商品です：${code}`);
-        if (made[code] > ordered[code]) fail('注文の数より多くなっています。作り直しで壊した分は、失敗として記録してください');
-      }
-      for (const [materialId, n] of Object.entries(needFor(products))) move(Number(materialId), -n, `制作 ${key}`);
-      const left = remaining(ordered, made);
-      db.prepare('UPDATE orders SET need = ?, state = ? WHERE id = ?').run(JSON.stringify(needFor(left)), Object.keys(left).length ? 'reserved' : 'used', key);
+      if (row.state === 'cancelled' && !Object.keys(products).every(isFood)) fail('キャンセルした注文です');
+      consume(row, key, 'made', products, false, `制作 ${key}`);
+    });
+  }
+  // 出荷確定した便の分。lines はその箱の商品と数 [{ sku, quantity }]。run は便ごと（例 box-1）。
+  function shipped(id, { run, channel, lines } = {}) {
+    const key = String(id);
+    if (!orderRow(key)) { note(`noorder:${key}`, `在庫に取り置きのない注文を出荷しました：${key}（在庫は減らしていません）`); return false; }
+    const found = [];
+    for (const line of lines || []) {
+      const code = codeOf(channel, line.sku);
+      if (code) found.push({ code, quantity: line.quantity });
+      else note(`nosku:${key}:${line.sku}`, `対応表にない商品を出荷しました：${key}「${line.sku}」（在庫は減らしていません）`);
+    }
+    const products = tally(found, '出した数');
+    return record(key, `ship:${run}`, 'ship', { products }, '', '', (row) => {
+      if (row.state === 'cancelled' && !Object.keys(products).every(isFood)) note(`cancelled:${key}`, `取り消した注文が出荷されています：${key}`);
+      consume(row, key, 'ship', products, true, `出荷 ${key}`);
     });
   }
   // 制作の失敗：使えなくなった材料と数と理由。取り置き（これから作る分）は減らさない。
@@ -235,35 +264,31 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     return record(id, run, 'fail', detail, why, by, (row, key) => move(found.id, -detail.quantity, `失敗 ${key}：${why}`));
   }
 
-  // 制作の画面に出す一覧。
+  // 制作の画面に出す一覧。制作しない商品は出さない。
   function productions() {
-    return db.prepare("SELECT * FROM orders WHERE state <> 'cancelled' AND lines <> '{}' ORDER BY state, id").all().map((row) => {
-      const made = madeCounts(row.id);
+    return db.prepare("SELECT * FROM orders WHERE lines <> '{}' ORDER BY state, id").all().map((row) => {
+      const made = counts(row.id, 'made');
       return {
-        id: row.id, pressed: Boolean(row.pressed), records: records(row.id),
-        lines: Object.entries(JSON.parse(row.lines)).map(([code, quantity]) => ({ code, name: product(code)?.name || code, quantity, made: made[code] || 0 })),
+        id: row.id, pressed: Boolean(row.pressed), records: records(row.id).filter((r) => r.kind !== 'ship'),
+        lines: activeLines(row).filter(([code]) => isMade(code)).map(([code, quantity]) => ({ code, name: product(code)?.name || code, quantity, made: made[code] || 0 })),
       };
-    });
+    }).filter((o) => o.lines.length);
   }
   // 工程を押したのに、作った数の記録が足りない注文。
   const unrecorded = () => productions().filter((o) => o.pressed && o.lines.some((l) => l.made < l.quantity))
     .map((o) => `制作数が未記録です：${o.id}（残り${o.lines.reduce((sum, l) => sum + Math.max(0, l.quantity - l.made), 0)}個）`);
 
-  // 作る前のキャンセルは取り置きを外すだけ。作った後・出荷後は戻さない。食品は作る前でも戻さない。
+  // キャンセルは、まだ出していない分の取り置きを外す。出した分も使った分も戻さない。食品は対象外。
   function cancel(id) {
     return tx(() => {
       const row = orderRow(id);
       if (!row || row.state === 'cancelled') return false;
-      if (row.state === 'reserved') {
-        for (const [materialId, n] of Object.entries(JSON.parse(row.need))) {
-          const loss = writeOff(material(Number(materialId)), n);
-          if (loss) move(Number(materialId), -loss, `食品は戻さない（キャンセル ${id}）`);
-        }
-      }
       db.prepare("UPDATE orders SET state = 'cancelled' WHERE id = ?").run(id);
+      recompute(row.id);
       return true;
     });
   }
+
   // OMSの作業サーバーの記録を読む。印刷・彫刻・製造が押されたことだけ覚えて、材料は減らさない。
   const MADE = /^(print|laser|make)$/;
   function applyWorkState(state) {
@@ -375,7 +400,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     return [...(list.length ? ['【発注するもの】', ...list] : []), ...soldOut().map((p) => `・売り切れ：${p.name}（${p.code}）`), ...problems().map((t) => `・${t}`)];
   }
 
-  return { use, spoil, productions, saveMaterial, materials, ordered, receive, stocktake, saveProduct, product, products, mapCode, codes, setRatios,
+  return { use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, stocktake, saveProduct, product, products, mapCode, codes, setRatios,
     order, cancel, applyWorkState, sellable, quantities, markImported, importFresh, sync, reorderList, soldOut, problems, digestLines, close: () => db.close() };
 }
 

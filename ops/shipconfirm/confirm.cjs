@@ -3,7 +3,7 @@
 // 箱のチェックが終わっていない箱は確定できない。在庫が動くのも、発送メールの下書きも、ここから一度だけ。
 const { DatabaseSync } = require('node:sqlite');
 
-function createShipConfirm({ file, enclosures, now = () => new Date() }) {
+function createShipConfirm({ file, enclosures, stock = null, now = () => new Date() }) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS confirmed (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, shipped_at TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY(order_id, parcel)) STRICT;'
     + 'CREATE TABLE IF NOT EXISTS drafts (key TEXT PRIMARY KEY, tracking TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL) STRICT');
@@ -18,7 +18,9 @@ function createShipConfirm({ file, enclosures, now = () => new Date() }) {
     if (yamatoReceived !== true) throw new Error('ヤマトの読み取りと半券の受け取りを確かめてから押してください');
     enclosures.ship(orderId, { box, checked }); // チェック不足はここで止まる。出荷済みなら何もしない
     const added = db.prepare('INSERT OR IGNORE INTO confirmed VALUES (?,?,?,?)').run(orderId, box, now().toISOString(), by).changes === 1;
-    // 材料はここでは減らさない。制作で使った時に記録する（../stock の use）。
+    // 制作しない完成品・梱包箱は、この箱で出した分だけ減らす。名入れ材料は減らさない（制作の記録で減らす）。
+    const view = enclosures.view(orderId);
+    stock?.shipped(orderId, { run: `box-${box}`, channel: view.channel, lines: view.boxes.find((b) => b.no === box).skus });
     return { added };
   }
 

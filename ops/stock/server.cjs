@@ -18,7 +18,7 @@ body{font-family:system-ui,sans-serif;margin:0 auto;max-width:960px;padding:12px
 <nav><a href="/">材料と発注</a>　<a href="/production">制作の記録</a>　<a href="/count">棚卸し</a>　<a href="/products">商品・お店のコード</a></nav><h1>${escape(title)}</h1>${message ? `<p class="note">${escape(message)}</p>` : ''}${body}</body></html>`;
 
 const materialForm = (m = {}) => form('/material', `${field('材料の番号', 'code', m.code, `required maxlength="64"${m.code ? ' readonly' : ''}`)}${field('名前', 'name', m.name, 'required maxlength="60"')}
-  <div>${check('食品（キャンセル・返品でも戻さない）', 'food', '1', m.food)}${check('取り寄せ（注文が来てから発注。残りが0でも売り切れにしない）', 'mode', 'order', m.mode === 'order')}</div>
+  <div>${check('食品（注文を受けたら取り消さない）', 'food', '1', m.food)}${check('制作しない完成品・梱包箱（出荷確定で減らす）', 'deduct', 'ship', m.atShip)}${check('取り寄せ（注文が来てから発注。残りが0でも売り切れにしない）', 'mode', 'order', m.mode === 'order')}</div>
   ${m.code ? '' : field('今の数', 'stock', 0, 'type="number" min="0"')}${field('この数を切ったら発注', 'reorderPoint', m.reorderPoint ?? 0, 'type="number" min="0"')}${field('いつもの発注量', 'reorderQty', m.reorderQty ?? 0, 'type="number" min="0"')}
   ${field('仕入れ先', 'supplier', m.supplier, 'maxlength="60"')}${field('届くまでの日数', 'leadDays', m.leadDays ?? 0, 'type="number" min="0"')}`, '保存');
 
@@ -46,7 +46,7 @@ function productionPage(store, message) {
       <details><summary>失敗を記録する</summary>${form('/spoil', `${hidden('id', o.id)}${hidden('run', crypto.randomUUID())}<label>使えなくなった材料 <select name="material">${materials.map((m) => `<option value="${escape(m.code)}">${escape(m.name)}</option>`).join('')}</select></label>${field('数', 'quantity', '', 'type="number" min="1" required')}${field('理由', 'reason', '', 'required maxlength="100"')}${field('担当', 'by', '', 'maxlength="40"')}`, '失敗を保存')}</details>
       ${o.records.length ? `<ul>${o.records.map((r) => `<li>${r.kind === 'fail' ? `失敗：${escape(materials.find((m) => m.code === r.material)?.name || r.material)} ${r.quantity}個（${escape(r.reason)}）` : `制作：${Object.entries(r.products).map(([c, n]) => `${escape(o.lines.find((l) => l.code === c)?.name || c)} ${n}個`).join('、')}`}${r.by ? `　${escape(r.by)}` : ''}</li>`).join('')}</ul>` : ''}</section>`;
   };
-  return layout('制作の記録', `<p>材料が減るのは、ここで保存したときだけです。工程の印や出荷では減りません。</p>${store.productions().map(card).join('') || '<p>今はありません。</p>'}`, message);
+  return layout('制作の記録', `<p>名入れ材料が減るのは、ここで保存したときだけです。工程の印や出荷では減りません（完成品・梱包箱は出荷確定で減ります）。</p>${store.productions().map(card).join('') || '<p>今はありません。</p>'}`, message);
 }
 
 const countPage = (store, message) => layout('棚卸し', `<p>数えた材料だけ入れてください。空欄は変えません。</p>${form('/count', `<table><tr><th>番号</th><th>名前</th><th>今の記録</th><th>数えた数</th></tr>${store.materials().map((m) =>
@@ -116,7 +116,7 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
       const f = new URLSearchParams(await read(req));
       const g = (name) => f.get(name) ?? '';
       let back = '/';
-      if (url.pathname === '/material') store.saveMaterial({ code: g('code'), name: g('name'), food: f.has('food'), mode: g('mode'), stock: g('stock'), reorderPoint: g('reorderPoint'), reorderQty: g('reorderQty'), supplier: g('supplier'), leadDays: g('leadDays') });
+      if (url.pathname === '/material') store.saveMaterial({ code: g('code'), name: g('name'), food: f.has('food'), mode: g('mode'), deduct: g('deduct'), stock: g('stock'), reorderPoint: g('reorderPoint'), reorderQty: g('reorderQty'), supplier: g('supplier'), leadDays: g('leadDays') });
       else if (url.pathname === '/production') {
         const lines = [...f].filter(([k, v]) => k.startsWith('q_') && v.trim() && v.trim() !== '0').map(([k, v]) => ({ code: k.slice(2), quantity: Number(v) }));
         store.use(g('id'), { run: g('run'), lines, by: g('by') });

@@ -30,7 +30,7 @@ function setup(t) {
   enclosures.assign({ ...order, parcels: plan.parcels, recipient: order.buyer });
   enclosures.setManual('9001', [card], '試験');
   const file = path.join(dir, 'confirm.db');
-  const open = () => createShipConfirm({ file, enclosures });
+  const open = () => createShipConfirm({ file, enclosures, stock });
   let store = open();
   const outbox = createOutbox({ file: ':memory:', config: { ...require('../ordermail/config.json'), mode: 'preview' }, templates: require('../ordermail/templates.json'), transport: null });
   const jobs = (rows = receipts, orders = [order]) => shippingJobs(orders, { 9001: plan }, rows, { partialShipment: 'each' }, store.list());
@@ -137,4 +137,21 @@ test('自動送信（試験用の宛先）：押し直しても1通。有効に�
   s.press(1);
   await on.runAuto(s.jobs().jobs);
   assert.equal(sent.length, 1);
+});
+
+test('出荷確定で完成品と梱包箱は出した分だけ。押し直し・再起動でも二重に減らない', (t) => {
+  const s = setup(t);
+  s.stock.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' });
+  s.stock.saveMaterial({ code: 'CARTON', name: '梱包箱', stock: 30, deduct: 'ship' });
+  s.stock.saveProduct({ code: 'CUPS', name: '完成品のカップ', parts: [{ material: 'CUP', qty: 1 }, { material: 'CARTON', qty: 1 }] });
+  s.stock.order({ id: 'F1', channel: 'shop', lines: [{ sku: 'CUPS', quantity: 10 }] });
+  const lines = [{ id: '1', sku: 'CUPS', name: '完成品のカップ', quantity: 10 }];
+  s.enclosures.assign({ id: 'F1', channel: 'shop', lines, parcels: [{ no: 1, lines: [{ lineId: '1', quantity: 4 }] }, { no: 2, lines: [{ lineId: '1', quantity: 6 }] }] });
+  const press = () => s.store.confirm('F1', { box: 1, checked: s.enclosures.cardSteps('F1').map((x) => x.id), by: '試験', yamatoReceived: true });
+  const state = () => ['CUP', 'CARTON'].map((c) => s.stock.materials().find((m) => m.code === c)).flatMap((m) => [m.stock, m.reserved]);
+  assert.deepEqual(state(), [20, 10, 30, 10]);
+  press(); press(); s.reopen(); press();
+  assert.deepEqual(state(), [16, 6, 26, 6]);
+  s.stock.cancel('F1');
+  assert.deepEqual(state(), [16, 0, 26, 0]);
 });
