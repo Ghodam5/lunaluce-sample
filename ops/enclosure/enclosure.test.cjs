@@ -16,14 +16,16 @@ function setup(t) {
   t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const byName = (name) => store.items().find((i) => i.name === name);
   const names = (id) => store.view(id).items.map((i) => i.name);
+  const all = (id) => store.cardSteps(id).map((s) => s.id); // 全部チェックした状態
   const [shop, rakuten, yahoo] = samples.map((o) => store.assign(o).id);
-  return { store, clock, byName, names, shop, rakuten, yahoo };
+  return { store, clock, byName, names, all, shop, rakuten, yahoo };
 }
 
-test('最初の条件：本店はLINEとクーポン、楽天はお礼カードと楽天クーポン、Yahoo・Amazonはお礼カードだけ', (t) => {
+test('最初の条件：本店はLINEとクーポン、楽天・Yahoo・Amazonはお礼カードだけ。楽天クーポンは入れない', (t) => {
   const s = setup(t);
   assert.deepEqual(s.names(s.shop), ['LINEの案内', '本店クーポン']);
-  assert.deepEqual(s.names(s.rakuten), ['お礼カード', '楽天店で使えるクーポン']);
+  assert.deepEqual(s.names(s.rakuten), ['お礼カード']);
+  assert.deepEqual(s.byName('楽天店で使えるクーポン').channels, ['rakuten']); // 後で入れられる設定はある
   assert.deepEqual(s.names(s.yahoo), ['お礼カード']);
   s.store.assign({ id: 'AM-1', channel: 'AMAZON', lines: [] });
   assert.deepEqual(s.names('AM-1'), ['お礼カード']);
@@ -36,7 +38,7 @@ test('本店への案内は、条件でも手でも楽天などに入れられ�
   assert.throws(() => s.store.setManual(s.rakuten, [line.id], '佐藤'), /入れられません/);
   s.store.saveItem({ id: line.id, name: line.name, shopOnly: false, channels: ['shop', 'rakuten'], low: 10, active: true });
   assert.deepEqual([s.byName('LINEの案内').shopOnly, s.byName('LINEの案内').channels], [true, ['shop']]);
-  s.store.assign({ id: 'MAN-1', channel: 'MANUAL', lines: [] });
+  s.store.assign({ id: 'MAN-1', channel: 'PHONE?', lines: [] });
   assert.match(s.store.view('MAN-1').warnings[0], /販路が分からない/);
   assert.throws(() => s.store.setManual('MAN-1', [line.id], '佐藤'), /入れられません/);
 });
@@ -47,7 +49,7 @@ test('リピーター用を「追加」で足せる。商品と金額でも絞�
   s.store.saveRule({ name: 'リピーター', priority: 1, extra: true, channels: ['shop', 'rakuten'], minCount: 2, items: [id] });
   s.store.assign(samples[1]);
   s.store.assign(samples[0]);
-  assert.deepEqual(s.names(s.rakuten), ['お礼カード', '楽天店で使えるクーポン', 'リピーターカード']);
+  assert.deepEqual(s.names(s.rakuten), ['お礼カード', 'リピーターカード']);
   assert.ok(!s.names(s.shop).includes('リピーターカード'));
   s.store.saveRule({ name: '高額の本店', priority: 1, channels: ['shop'], products: ['プチギフト'], minTotal: 15000, items: [id] });
   s.store.assign(samples[0]);
@@ -66,8 +68,9 @@ test('手で変えた分は、取り込み直しても変わらない。自動�
 test('発送で1回だけ減り、取り消すと戻る。発送後は条件を変えても変わらない', (t) => {
   const s = setup(t);
   s.store.setStock(s.byName('お礼カード').id, 100);
-  assert.equal(s.store.ship(s.yahoo), true);
-  assert.equal(s.store.ship(s.yahoo), false);
+  const checked = s.all(s.yahoo);
+  assert.equal(s.store.ship(s.yahoo, { checked }), true);
+  assert.equal(s.store.ship(s.yahoo, { checked }), false);
   assert.equal(s.byName('お礼カード').stock, 99);
   s.store.toggleRule(3, false);
   s.store.assign(samples[2]);
@@ -76,9 +79,62 @@ test('発送で1回だけ減り、取り消すと戻る。発送後は条件を�
   assert.equal(s.byName('お礼カード').stock, 100);
 });
 
+test('封入物と納品書が全部チェックされていないと出荷できない', (t) => {
+  const s = setup(t);
+  const [card, slip] = s.store.cardSteps(s.yahoo);
+  assert.deepEqual([card.label, slip.label], ['同梱：お礼カード', '同梱：納品書']);
+  for (const checked of [[], [card.id], [slip.id]]) assert.throws(() => s.store.ship(s.yahoo, { checked }), /出荷できません/);
+  assert.equal(s.store.view(s.yahoo).started, false);
+  assert.equal(s.store.check(s.yahoo, { checked: [card.id] }).missing[0].label, '同梱：納品書');
+  assert.equal(s.store.ship(s.yahoo, { checked: [card.id, slip.id] }), true);
+});
+
+test('封入物がない注文でも納品書は必ず要る', (t) => {
+  const s = setup(t);
+  s.store.setManual(s.yahoo, [], '佐藤');
+  assert.throws(() => s.store.ship(s.yahoo), /納品書/);
+});
+
+test('分けた注文：箱ごとの納品書。カードとクーポンは最初の箱だけ。残りは1回だけ減る', (t) => {
+  const s = setup(t);
+  const order = { id: 'WC-SPLIT-1', channel: 'WELCART', lines: [{ id: '1', name: 'プチギフト', quantity: 40 }, { id: '2', name: 'ボード', quantity: 1 }],
+    parcels: [{ no: 1, lines: [{ lineId: '1', quantity: 40 }] }, { no: 2, lines: [{ lineId: '2', quantity: 1 }] }] };
+  s.store.assign(order);
+  const steps = s.store.cardSteps(order.id);
+  assert.deepEqual(steps.map((x) => x.label), ['箱1 同梱：LINEの案内', '箱1 同梱：本店クーポン', '箱1 同梱：納品書', '箱2 同梱：納品書']);
+  assert.ok(steps.every((x) => /^[a-z][a-z0-9-]{0,23}$/.test(x.id)));
+  const line = s.byName('LINEの案内').stock;
+  const box1 = steps.slice(0, 3).map((x) => x.id);
+  assert.throws(() => s.store.ship(order.id, { box: 2, checked: box1 }), /箱2/);
+  s.store.ship(order.id, { box: 1, checked: box1 });
+  s.store.ship(order.id, { box: 2, checked: [steps[3].id] });
+  assert.equal(s.byName('LINEの案内').stock, line - 1);
+  assert.equal(s.store.view(order.id).shipped, true);
+  assert.throws(() => s.store.assign({ ...order, id: 'WC-SPLIT-2', parcels: [order.parcels[0]] }), /合計が注文と合いません/);
+});
+
+test('箱の中身が変わったら、納品書はチェックし直しになる', (t) => {
+  const s = setup(t);
+  const order = { id: 'WC-CHG', channel: 'YAHOO', lines: [{ id: '1', name: 'ギフト', quantity: 2 }] };
+  s.store.assign(order);
+  const before = s.all(order.id);
+  s.store.assign({ ...order, lines: [{ id: '1', name: 'ギフト', quantity: 3 }] });
+  assert.throws(() => s.store.ship(order.id, { checked: before }), /納品書/);
+});
+
+test('電話などの手入力の注文は本店と同じに選び、手で変えられる', (t) => {
+  const s = setup(t);
+  s.store.assign({ id: 'TEL-1', channel: 'MANUAL', lines: [] });
+  assert.deepEqual(s.names('TEL-1'), ['LINEの案内', '本店クーポン']);
+  s.store.setManual('TEL-1', [s.byName('お礼カード').id], '佐藤');
+  assert.deepEqual(s.names('TEL-1'), ['お礼カード']);
+});
+
 test('残りが少ないと朝の知らせに載る。発送前の注文で使う分も引いて数える', (t) => {
   const s = setup(t);
   for (const i of s.store.items()) s.store.setStock(i.id, 100);
+  assert.deepEqual(s.store.digestLines(), []);
+  s.store.setStock(s.byName('楽天店で使えるクーポン').id, 0); // 使っていない物は知らせない
   assert.deepEqual(s.store.digestLines(), []);
   s.store.setStock(s.byName('お礼カード').id, 52); // 発送前が2件、知らせる数は50
   assert.match(s.store.digestLines()[0], /お礼カード 残り52/);
@@ -101,6 +157,8 @@ test('朝の知らせは、返事待ちがなくても封入物の行だけで�
 test('クーポンは期限が過ぎたら入れない。期限・条件が無ければ注意を出す', (t) => {
   const s = setup(t);
   const c = s.byName('楽天店で使えるクーポン');
+  s.store.saveRule({ name: '楽天クーポン（後で入れる場合）', priority: 1, extra: true, channels: ['rakuten'], items: [c.id] });
+  s.store.assign(samples[1]);
   assert.match(s.store.view(s.rakuten).warnings.join(), /期限と条件が未登録/);
   s.store.saveItem({ id: c.id, name: c.name, channels: ['rakuten'], coupon: true, expires: '2027-03-31', terms: '3000円以上で300円引き（見本）', low: 50, active: true });
   assert.deepEqual(s.store.view(s.rakuten).warnings, []);
@@ -113,23 +171,23 @@ test('作業画面の工程は出荷の前に入り、OMSの作業サーバー�
   const s = setup(t);
   const own = ['pick', 'check', 'pack', 'ship'].map((id) => ({ id, label: id, note: '' }));
   const steps = s.store.addToSteps(s.rakuten, own);
-  assert.deepEqual(steps.map((x) => x.id), ['pick', 'check', 'pack', 'enc-3', 'enc-4', 'ship']);
+  assert.deepEqual(steps.map((x) => x.id.replace(/slip-.*/, 'slip')), ['pick', 'check', 'pack', 'enc-b1-i3', 'enc-b1-slip', 'ship']);
   assert.ok(steps.every((x) => /^[a-z][a-z0-9-]{0,23}$/.test(x.id) && x.label.length <= 30 && x.note.length <= 60));
   assert.deepEqual(s.store.addToSteps(s.rakuten, steps).length, steps.length); // 2回足しても増えない
   assert.throws(() => s.store.saveItem({ name: '090-1234-5678', channels: ['shop'] }), /使えません/);
 });
 
-test('作業の記録から出荷を拾い、チェックなしで出た封入物を知らせる', (t) => {
+test('作業の記録で出荷が押されても、チェックが足りなければ止め、付いたら発送にする', (t) => {
   const s = setup(t);
   const done = { by: 'u', at: 'x' };
-  const state = { [s.rakuten]: { steps: { ship: done, 'enc-3': done } }, [s.yahoo]: { steps: { pack: done } }, 'UNKNOWN-1': { steps: { ship: done } } };
-  const missed = s.store.applyWorkState(state);
-  assert.deepEqual(missed, [{ id: s.rakuten, items: ['楽天店で使えるクーポン'] }]);
+  const [card, slip] = s.all(s.rakuten);
+  const state = { [s.rakuten]: { steps: { ship: done, [card]: done } }, [s.yahoo]: { steps: { pack: done } }, 'UNKNOWN-1': { steps: { ship: done } } };
+  assert.deepEqual(s.store.applyWorkState(state), [{ id: s.rakuten, items: ['納品書'] }]);
+  assert.equal(s.store.view(s.rakuten).started, false);
+  assert.match(s.store.digestLines().join(), /出荷を止めています/);
+  state[s.rakuten].steps[slip] = done;
+  assert.deepEqual(s.store.applyWorkState(state), []);
   assert.ok(s.store.view(s.rakuten).shipped && !s.store.view(s.yahoo).shipped);
-  assert.match(s.store.digestLines().join(), /チェックなしで出荷/);
-  assert.equal(s.store.applyWorkState(state).length, 1); // 2回読んでも増えない
-  s.store.clearMissed(s.rakuten, '佐藤');
-  assert.ok(!s.store.digestLines().join().includes('チェックなし'));
 });
 
 test('画面と入口：合言葉、ほかのサイトからの操作、差し込まれた文字', async (t) => {
@@ -150,6 +208,10 @@ test('画面と入口：合言葉、ほかのサイトからの操作、差し�
   assert.equal((await post('/order', { order: s.rakuten, items: s.byName('LINEの案内').id, by: '佐藤' })).status, 400);
   const api = (p, token = tokens.apiToken) => fetch(base + p, { headers: { authorization: `Bearer ${token}` } });
   assert.equal((await api(`/api/card-steps?id=${s.shop}`, tokens.staffToken)).status, 401);
-  assert.equal((await (await api(`/api/card-steps?id=${s.shop}`)).json()).steps.length, 2);
+  assert.equal((await (await api(`/api/card-steps?id=${s.shop}`)).json()).steps.length, 3);
+  const ship = await fetch(`${base}/api/ship`, { method: 'POST', headers: { authorization: `Bearer ${tokens.apiToken}` }, body: JSON.stringify({ id: s.shop, checked: [] }) });
+  assert.equal(ship.status, 409);
+  assert.equal((await ship.json()).missing.length, 3);
+  assert.equal((await fetch(`${base}/slips?id=${s.shop}`, { headers: basic })).status, 200);
   assert.equal((await api('/api/card-steps?id=NONE')).status, 400);
 });

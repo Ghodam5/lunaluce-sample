@@ -2,7 +2,7 @@
 // 社内の人の画面と、OMSから呼ぶ入口。画面は Basic 認証、入口は Bearer の合言葉。
 const http = require('node:http');
 const crypto = require('node:crypto');
-const { UserError, CHANNELS } = require('./enclosure.cjs');
+const { UserError, Blocked, CHANNELS } = require('./enclosure.cjs');
 
 const escape = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const same = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
@@ -36,7 +36,7 @@ function ruleForm(items, r = {}) {
 function mainPage(store, message) {
   const items = store.items();
   const names = (ids) => ids.map((id) => items.find((i) => i.id === id)?.name).join('、');
-  const alerts = store.missed().map((m) => `<div class="note">チェックなしで出荷：<a href="/order?id=${encodeURIComponent(m.id)}">${escape(m.id)}</a>（${escape(m.items.join('、'))}）${form('/missed', `<input type="hidden" name="order" value="${escape(m.id)}">${field('担当者の名前', 'by', '', 'required maxlength="40"')}`, '確認した')}</div>`).join('');
+  const alerts = store.held().map((m) => `<div class="note">チェックがなく出荷を止めています：<a href="/order?id=${encodeURIComponent(m.id)}">${escape(m.id)}</a>（${escape(m.items.join('、'))}）。スマホの作業画面でチェックすると解けます。</div>`).join('');
   return layout('封入物と条件', `${alerts}<h2>封入物</h2><table><tr><th>名前</th><th>残り</th><th>発送前に使う分</th><th>入れてよい販路</th><th>期限・条件</th></tr>${items.map((i) =>
     `<tr${i.lowNow ? ' class="low"' : ''}><td>${escape(i.name)}${i.active ? '' : '（使わない）'}</td><td>${i.stock}${form('/stock', `<input type="hidden" name="id" value="${i.id}"><input name="stock" type="number" min="0" value="${Math.max(i.stock, 0)}" aria-label="残りの数">`, '数え直した')}</td><td>${i.reserved}</td><td>${i.channels.map((c) => CHANNELS[c]).join('・')}</td><td>${escape(i.expires)} ${escape(i.terms)}</td></tr>`).join('')}</table>
     ${items.map((i) => `<details><summary>「${escape(i.name)}」を直す</summary>${itemForm(i)}</details>`).join('')}<details><summary>封入物を足す</summary>${itemForm()}</details>
@@ -48,10 +48,18 @@ function mainPage(store, message) {
 function orderPage(store, id, message) {
   const v = store.view(id);
   const all = store.items().filter((i) => i.active && (v.channel ? i.channels.includes(v.channel) : !i.shopOnly));
-  return layout(`注文 ${id} に入れるもの`, `<p>販路：${escape(CHANNELS[v.channel] || '不明')}／${v.manual ? `手で変更（${escape(v.manual)}）` : `自動（${escape(v.rules.join('、') || '当てはまる条件なし')}）`}${v.shipped ? '／発送済み' : ''}</p>
+  return layout(`注文 ${id} に入れるもの`, `<p>販路：${escape(CHANNELS[v.channel] || '不明')}／${v.manual ? `手で変更（${escape(v.manual)}）` : `自動（${escape(v.rules.join('、') || '当てはまる条件なし')}）`}${v.shipped ? '／発送済み' : v.started ? '／一部の箱を発送' : ''}</p>
     ${v.warnings.map((w) => `<p class="note">${escape(w)}</p>`).join('')}<ul>${v.items.map((i) => `<li>${escape(i.name)}${i.coupon ? `（期限 ${escape(i.expires || '未定')}）` : ''}</li>`).join('') || '<li>なし</li>'}</ul>
-    ${v.shipped ? '' : `<h2>この注文だけ変える</h2>${form('/order', `<input type="hidden" name="order" value="${escape(id)}">${all.map((i) => check(i.name, 'items', i.id, v.items.some((x) => x.id === i.id))).join('')}${field('担当者の名前', 'by', '', 'required maxlength="40"')}`, '変える')}
+    <h2>箱と納品書</h2><ul>${v.boxes.map((b) => `<li>箱${b.no}${b.shipped ? '（発送済み）' : ''}：${escape(b.lines.map((l) => `${l.name}×${l.quantity}`).join('、'))}</li>`).join('')}</ul><p><a href="/slips?id=${encodeURIComponent(id)}">箱ごとの納品書を開く（見本）</a></p>
+    ${v.started ? '' : `<h2>この注文だけ変える</h2>${form('/order', `<input type="hidden" name="order" value="${escape(id)}">${all.map((i) => check(i.name, 'items', i.id, v.items.some((x) => x.id === i.id))).join('')}${field('担当者の名前', 'by', '', 'required maxlength="40"')}`, '変える')}
     ${v.manual ? form('/order-reset', `<input type="hidden" name="order" value="${escape(id)}">`, '自動に戻す') : ''}`}`, message);
+}
+
+// 箱ごとに1枚。その箱の商品だけ。お店のURLは載せない。金額を載せるかは未決定。
+function slipsPage(store, id) {
+  const v = store.view(id);
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>納品書 ${escape(id)}</title><style>body{font-family:system-ui,sans-serif}section{page-break-after:always;max-width:600px;margin:24px auto}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:4px 8px;text-align:left}</style></head><body>${v.boxes.map((b) =>
+    `<section><h1>納品書</h1><p>注文番号：${escape(id)}${v.boxes.length > 1 ? `　${v.boxes.length}箱に分けたうちの箱${b.no}` : ''}</p><table><tr><th>商品</th><th>数</th></tr>${b.lines.map((l) => `<tr><td>${escape(l.name)}</td><td>${l.quantity}</td></tr>`).join('')}</table></section>`).join('')}</body></html>`;
 }
 
 function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
@@ -75,16 +83,20 @@ function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
       const url = new URL(req.url, 'http://local');
       if (api) {
         if (!same((req.headers.authorization || '').replace(/^Bearer /, ''), apiToken)) return reply(res, 401, 'unauthorized', 'text/plain');
-        if (req.method === 'POST' && url.pathname === '/api/orders') {
-          let data;
+        let data = {};
+        if (req.method === 'POST') {
           try { data = JSON.parse(await read(req)); } catch { throw new UserError('JSONが読めません'); }
+        }
+        if (req.method === 'POST' && url.pathname === '/api/orders') {
           const v = store.assign(data);
           return json(res, { ...v, steps: store.cardSteps(v.id) });
         }
         const id = url.searchParams.get('id') || '';
         if (req.method === 'GET' && url.pathname === '/api/card-steps') return json(res, { steps: store.cardSteps(id), warnings: store.view(id).warnings });
-        if (req.method === 'POST' && url.pathname === '/api/ship') return json(res, { shipped: store.ship(id) });
-        if (req.method === 'POST' && url.pathname === '/api/unship') return json(res, { unshipped: store.unship(id) });
+        const how = { box: data.box, checked: Array.isArray(data.checked) ? data.checked : [] };
+        if (req.method === 'POST' && url.pathname === '/api/ship-check') return json(res, store.check(String(data.id), how));
+        if (req.method === 'POST' && url.pathname === '/api/ship') return json(res, { shipped: store.ship(String(data.id), how) });
+        if (req.method === 'POST' && url.pathname === '/api/unship') return json(res, { unshipped: store.unship(String(data.id), how) });
         return reply(res, 404, 'not found', 'text/plain');
       }
       const password = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString('utf8').split(':').slice(1).join(':');
@@ -92,6 +104,7 @@ function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
       if (req.method === 'GET') {
         const message = url.searchParams.has('done') ? '保存しました' : '';
         if (url.pathname === '/') return reply(res, 200, mainPage(store, message));
+        if (url.pathname === '/slips') return reply(res, 200, slipsPage(store, url.searchParams.get('id') || ''));
         if (url.pathname === '/order') return reply(res, 200, orderPage(store, url.searchParams.get('id') || '', message));
         return reply(res, 404, layout('見つかりません', ''));
       }
@@ -102,7 +115,6 @@ function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
       if (url.pathname === '/item') store.saveItem({ id: g('id'), name: g('name'), channels: f.getAll('channels'), shopOnly: f.has('shopOnly'), coupon: f.has('coupon'), expires: g('expires'), terms: g('terms'), stock: g('stock'), low: g('low'), active: f.has('active') });
       else if (url.pathname === '/stock') store.setStock(Number(g('id')), g('stock'), '数え直した');
       else if (url.pathname === '/rule') store.saveRule({ id: g('id'), name: g('name'), priority: g('priority'), extra: f.has('extra'), channels: f.getAll('channels'), minCount: g('minCount'), maxCount: g('maxCount'), products: g('products').split(/[、,]/), minTotal: g('minTotal'), items: f.getAll('items'), active: g('id') ? store.rules().find((r) => r.id === Number(g('id')))?.active : true });
-      else if (url.pathname === '/missed') store.clearMissed(g('order'), g('by'));
       else if (url.pathname === '/toggle') store.toggleRule(Number(g('id')), g('on') === '1');
       else if (url.pathname === '/order' || url.pathname === '/order-reset') {
         if (url.pathname === '/order') store.setManual(g('order'), f.getAll('items'), g('by'));
@@ -115,7 +127,8 @@ function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
       const known = error instanceof UserError;
       if (!known) onError(error);
       const message = known ? error.message : 'エラーが起きました';
-      return api ? reply(res, known ? 400 : 500, JSON.stringify({ error: message }), 'application/json') : reply(res, known ? 400 : 500, layout('できませんでした', '<p><a href="/">最初に戻る</a></p>', message));
+      const status = error instanceof Blocked ? 409 : known ? 400 : 500;
+      return api ? reply(res, status, JSON.stringify({ error: message, missing: error.missing }), 'application/json') : reply(res, known ? 400 : 500, layout('できませんでした', '<p><a href="/">最初に戻る</a></p>', message));
     }
   });
 }
