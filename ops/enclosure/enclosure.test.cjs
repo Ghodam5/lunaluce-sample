@@ -171,7 +171,7 @@ test('作業画面の工程は出荷の前に入り、OMSの作業サーバー�
   const s = setup(t);
   const own = ['pick', 'check', 'pack', 'ship'].map((id) => ({ id, label: id, note: '' }));
   const steps = s.store.addToSteps(s.rakuten, own);
-  assert.deepEqual(steps.map((x) => x.id.replace(/slip-.*/, 'slip')), ['pick', 'check', 'pack', 'enc-b1-i3', 'enc-b1-slip', 'ship']);
+  assert.deepEqual(steps.map((x) => x.id.replace(/-[0-9a-f]{6}$/, '')), ['pick', 'check', 'pack', 'enc-b1-i3', 'enc-b1-slip', 'ship']);
   assert.ok(steps.every((x) => /^[a-z][a-z0-9-]{0,23}$/.test(x.id) && x.label.length <= 30 && x.note.length <= 60));
   assert.deepEqual(s.store.addToSteps(s.rakuten, steps).length, steps.length); // 2回足しても増えない
   assert.throws(() => s.store.saveItem({ name: '090-1234-5678', channels: ['shop'] }), /使えません/);
@@ -247,4 +247,50 @@ test('分けた注文の金額：箱ごとの計と、最初の箱に注文の�
     parcels: [{ no: 1, lines: [{ lineId: '1', quantity: 2 }] }, { no: 2, lines: [{ lineId: '2', quantity: 1 }] }] });
   const v = s.store.view('SP-1');
   assert.deepEqual([v.total, v.boxes[1].lines[0].price], [1700, 1000]);
+});
+
+const boxed = (units) => ({ id: 'RP-1', channel: 'WELCART', lines: [{ id: 'a', name: '合成品', quantity: units.reduce((x, y) => x + y, 0) }], parcels: units.map((quantity, i) => ({ no: i + 1, lines: [{ lineId: 'a', quantity }] })) });
+const ids = (store, box) => store.cardSteps('RP-1').map((s) => s.id).filter((id) => id.startsWith(`enc-b${box}-`));
+
+test('1箱目の出荷後に2箱目を詰め直すと、古いチェックでは出荷できない', (t) => {
+  const s = setup(t);
+  s.store.assign(boxed([10, 30]));
+  const [one, two] = [ids(s.store, 1), ids(s.store, 2)];
+  s.store.ship('RP-1', { box: 1, checked: one });
+  const stock = s.store.items().map((i) => i.stock);
+  s.store.assign(boxed([10, 20, 10]));
+  assert.deepEqual(s.store.view('RP-1').boxes.map((b) => [b.lines[0].quantity, b.shipped]), [[10, true], [20, false], [10, false]]);
+  assert.equal(s.store.check('RP-1', { box: 2, checked: two }).ok, false);
+  assert.throws(() => s.store.ship('RP-1', { box: 2, checked: two }), /出荷できません/);
+  assert.deepEqual(ids(s.store, 1), one); // 詰め直していない箱はそのまま
+  assert.deepEqual(s.store.items().map((i) => i.stock), stock);
+  assert.equal(s.store.ship('RP-1', { box: 2, checked: ids(s.store, 2) }), true);
+});
+
+test('詰め直した箱だけチェックが無効になる（封入物も）', (t) => {
+  const s = setup(t);
+  s.store.assign(boxed([10, 20, 10]));
+  const before = [1, 2, 3].map((n) => ids(s.store, n));
+  s.store.assign(boxed([10, 15, 15]));
+  assert.deepEqual([1, 2, 3].map((n) => s.store.check('RP-1', { box: n, checked: before[n - 1] }).ok), [true, false, false]);
+  s.store.assign(boxed([5, 25, 10]));
+  assert.ok(ids(s.store, 1).every((id) => !before[0].includes(id))); // 1箱目のクーポンなども再確認
+});
+
+test('受けられない詰め直しは成功にせず、直るまで出荷を止める', (t) => {
+  const s = setup(t);
+  s.store.assign(boxed([10, 30]));
+  const [one, two] = [ids(s.store, 1), ids(s.store, 2)];
+  s.store.ship('RP-1', { box: 1, checked: one });
+  assert.throws(() => s.store.assign(boxed([15, 25])), /出荷済みの箱/);
+  assert.equal(s.store.check('RP-1', { box: 2, checked: two }).ok, false);
+  assert.throws(() => s.store.ship('RP-1', { box: 2, checked: two }), /出荷できません/);
+  s.store.applyWorkState({ 'RP-1': { steps: Object.fromEntries([...two, 'ship-2'].map((k) => [k, {}])) } });
+  assert.equal(s.store.view('RP-1').boxes[1].shipped, false);
+  assert.match(s.store.digestLines().join(), /RP-1/);
+  assert.throws(() => s.store.assign({ ...boxed([10, 30]), parcels: [{ no: 1, lines: [{ lineId: 'a', quantity: 10 }] }] }), /合計/);
+  s.store.assign(boxed([10, 30])); // 正しい内容が届けば解ける
+  assert.equal(s.store.ship('RP-1', { box: 2, checked: two }), true);
+  assert.doesNotThrow(() => s.store.assign(boxed([10, 30]))); // 全部出した後の再送は成功
+  assert.throws(() => s.store.assign(boxed([10, 20, 10])), /出荷済みの箱/);
 });

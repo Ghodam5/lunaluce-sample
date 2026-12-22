@@ -6,8 +6,8 @@ const { DatabaseSync } = require('node:sqlite');
 class UserError extends Error {}
 // チェックが足りないので出荷できない。
 class Blocked extends UserError {
-  constructor(missing) {
-    super(`チェックがないので出荷できません：${missing.map((m) => m.label).join('、')}`);
+  constructor(missing, why = 'チェックがない') {
+    super(`${why}ので出荷できません：${missing.map((m) => m.label).join('、')}`);
     this.missing = missing;
   }
 }
@@ -46,6 +46,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, priority INTEGER NOT NULL, extra INTEGER NOT NULL, channels TEXT NOT NULL,
       min_count INTEGER NOT NULL, max_count INTEGER NOT NULL, products TEXT NOT NULL, min_total INTEGER NOT NULL, items TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1) STRICT;
     CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, info TEXT NOT NULL, items TEXT NOT NULL, rules TEXT NOT NULL, manual TEXT NOT NULL DEFAULT '', shipped TEXT NOT NULL DEFAULT '[]') STRICT;
+    CREATE TABLE IF NOT EXISTS stale (order_id TEXT PRIMARY KEY, reason TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS held (order_id TEXT PRIMARY KEY, items TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS stock_log (at TEXT NOT NULL, item_id INTEGER NOT NULL, change INTEGER NOT NULL, stock INTEGER NOT NULL, reason TEXT NOT NULL) STRICT;`);
   const at = () => now().toISOString();
@@ -144,10 +145,27 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     return boxes;
   }
 
-  // 注文を受け取る（何度でも）。手で変えた分と、1箱でも発送した注文は変えない。
+  const staleReason = (id) => db.prepare('SELECT reason FROM stale WHERE order_id = ?').get(id)?.reason || '';
+  const contents = (box) => JSON.stringify(box.lines.map((l) => [l.name, l.quantity]).sort());
+
+  // 注文を受け取る（何度でも）。受けられない内容が来たら、古い中身のまま出さないように出荷を止める。
   function assign(order) {
     const id = String(order.id ?? '');
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) fail('注文番号が正しくありません');
+    try {
+      accept(id, order);
+    } catch (error) {
+      const row = orderRow(id);
+      if (error instanceof UserError && row && !view(id).shipped) {
+        db.prepare('INSERT INTO stale VALUES (?, ?) ON CONFLICT(order_id) DO UPDATE SET reason = excluded.reason').run(id, error.message);
+      }
+      throw error;
+    }
+    return view(id);
+  }
+
+  // 手で変えた封入物は変えない。1箱でも出した後は、出していない箱の中身だけ入れ替える。
+  function accept(id, order) {
     const lines = (order.lines || []).map((l, i) => ({ id: String(l.id ?? i + 1), sku: String(l.sku || ''), name: String(l.name || ''), quantity: Number.isInteger(l.quantity) && l.quantity > 0 ? l.quantity : 1, price: yen(l.price) }));
     const info = {
       channel: config.channelMap[order.channel] || (CHANNELS[order.channel] ? order.channel : ''),
@@ -160,13 +178,23 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     };
     tx(() => {
       const before = orderRow(id);
-      if (before && shippedBoxes(before).length) return;
-      const got = decide(info);
-      const picked = before?.manual ? before.items : JSON.stringify(got.itemIds);
-      db.prepare('INSERT INTO orders(id, info, items, rules) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET info=excluded.info, items=excluded.items, rules=excluded.rules')
-        .run(id, JSON.stringify(info), picked, JSON.stringify(got.rules));
+      const shipped = before ? shippedBoxes(before) : [];
+      if (shipped.length) {
+        const old = JSON.parse(before.info);
+        for (const no of shipped) {
+          const now = info.boxes.find((b) => b.no === no);
+          if (!now || contents(now) !== contents(old.boxes.find((b) => b.no === no))) fail(`出荷済みの箱${no}の中身は変えられません`);
+        }
+        if (old.boxes.every((b) => shipped.includes(b.no)) && info.boxes.length !== shipped.length) fail('出荷済みの箱だけの注文に、箱は足せません');
+        db.prepare('UPDATE orders SET info = ? WHERE id = ?').run(JSON.stringify({ ...info, channel: old.channel }), id);
+      } else {
+        const got = decide(info);
+        const picked = before?.manual ? before.items : JSON.stringify(got.itemIds);
+        db.prepare('INSERT INTO orders(id, info, items, rules) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET info=excluded.info, items=excluded.items, rules=excluded.rules')
+          .run(id, JSON.stringify(info), picked, JSON.stringify(got.rules));
+      }
+      db.prepare('DELETE FROM stale WHERE order_id = ?').run(id);
     });
-    return view(id);
   }
 
   function view(id) {
@@ -194,7 +222,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     if (info.gift === null) warnings.push('注文した人か届け先の情報がないので、納品書に金額を載せません');
     else if (!info.gift && !priced) warnings.push('値段が届いていないので、納品書に金額を載せられません');
     const total = priced ? info.lines.reduce((sum, l) => sum + l.price * l.quantity, info.fees.shippingFee + info.fees.codFee - info.fees.discount) : null;
-    return { id, channel: info.channel, gift: info.gift, priced, fees: info.fees, total, items: picked, boxes, manual: row.manual, rules: JSON.parse(row.rules), shipped: boxes.every((b) => b.shipped), started: shipped.length > 0, warnings };
+    return { id, channel: info.channel, gift: info.gift, priced, fees: info.fees, total, items: picked, boxes, manual: row.manual, rules: JSON.parse(row.rules), shipped: boxes.every((b) => b.shipped), started: shipped.length > 0, stale: staleReason(id), warnings };
   }
 
   function editable(id) {
@@ -214,15 +242,19 @@ function createEnclosures({ file, config, now = () => new Date() }) {
   }
 
   // 出荷の前に必ずチェックする物。最初の箱に封入物、どの箱にもその箱の納品書。
-  // id に箱の番号を入れ、納品書は中身が変わったら id も変える（チェックし直しになる）。
+  // id に箱の番号と中身の印を入れる。詰め直した箱は id が変わるので、チェックし直しになる。
+  const stamp = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 6);
   function required(v, box) {
     const many = v.boxes.length > 1;
     const head = many ? `箱${box.no} ` : '';
-    const enclosures = box === v.boxes[0] || box.no === v.boxes[0].no
-      ? v.items.map((it) => ({ id: `enc-b${box.no}-i${it.id}`, label: `${head}同梱：${it.name}`.slice(0, 30), note: (it.coupon && it.expires ? `入れた（期限 ${it.expires}）` : '箱に入れた').slice(0, 60) }))
+    const first = box.no === v.boxes[0].no;
+    const packed = stamp(box.lines.map((l) => [l.name, l.quantity]));
+    // 納品書は紙に出る内容で印を作る。料金と合計は最初の箱の紙にだけ出る。
+    const printed = stamp(v.priced ? [box.lines, first ? [v.fees, v.total] : null] : box.lines.map((l) => [l.name, l.quantity]));
+    const enclosures = first
+      ? v.items.map((it) => ({ id: `enc-b${box.no}-i${it.id}-${packed}`, label: `${head}同梱：${it.name}`.slice(0, 30), note: (it.coupon && it.expires ? `入れた（期限 ${it.expires}）` : '箱に入れた').slice(0, 60) }))
       : [];
-    const hash = crypto.createHash('sha256').update(JSON.stringify(v.priced ? [box.lines, v.fees] : box.lines.map((l) => [l.name, l.quantity]))).digest('hex').slice(0, 6);
-    return [...enclosures, { id: `enc-b${box.no}-slip-${hash}`, label: `${head}同梱：納品書`, note: (many ? `箱${box.no}の商品の納品書を入れた` : '納品書を入れた') }];
+    return [...enclosures, { id: `enc-b${box.no}-slip-${printed}`, label: `${head}同梱：納品書`, note: (many ? `箱${box.no}の商品の納品書を入れた` : '納品書を入れた') }];
   }
 
   // スマホの作業画面の工程に足す分。OMSの作業サーバーの決まり（id は英小文字と数字、名前30字・説明60字）に合わせる。
@@ -241,7 +273,9 @@ function createEnclosures({ file, config, now = () => new Date() }) {
   }
 
   // box を省くと、まだ出していない箱すべて。checked はチェック済みの工程 id。
+  const staleStep = (v) => ({ id: 'stale', label: `注文の内容を送り直してください（${v.stale}）` });
   function missingFor(v, boxes, checked) {
+    if (v.stale && boxes.length) return [staleStep(v)];
     const done = new Set(checked);
     return boxes.flatMap((b) => required(v, b)).filter((s) => !done.has(s.id));
   }
@@ -263,7 +297,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
       const list = targets(v, box).filter((b) => !b.shipped);
       if (!list.length) return false;
       const missing = missingFor(v, list, checked);
-      if (missing.length) throw new Blocked(missing);
+      if (missing.length) throw new Blocked(missing, v.stale ? '注文の変更を反映できていない' : 'チェックがない');
       const first = list.some((b) => b.no === v.boxes[0].no);
       if (first) {
         for (const it of v.items) move(it.id, -1, `発送 ${id}`);

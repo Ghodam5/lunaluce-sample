@@ -70,7 +70,7 @@ function slipsPage(store, id) {
         sums += `<p>${fees}<b>ご注文の合計（税込）：${money(v.total)}</b></p>`;
       }
     }
-    return `<section><h1>納品書</h1><p>注文番号：${escape(id)}${many ? `　${v.boxes.length}箱に分けたうちの箱${b.no}` : ''}</p><table><tr><th>商品</th><th>数</th>${v.priced ? '<th>単価（税込）</th><th>金額</th>' : ''}</tr>${rows}</table>${sums}</section>`;
+    return `<section><h1>納品書</h1><p>注文番号：${escape(id)}${many ? `　分けて送るうちの箱${b.no}` : ''}</p><table><tr><th>商品</th><th>数</th>${v.priced ? '<th>単価（税込）</th><th>金額</th>' : ''}</tr>${rows}</table>${sums}</section>`;
   };
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>納品書 ${escape(id)}</title><style>body{font-family:system-ui,sans-serif}section{page-break-after:always;max-width:600px;margin:24px auto}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:4px 8px;text-align:left}</style></head><body>${v.boxes.map((b, i) => sheet(b, i === 0)).join('')}</body></html>`;
 }
