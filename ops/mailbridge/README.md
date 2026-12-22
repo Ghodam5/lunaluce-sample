@@ -36,3 +36,14 @@ info@luna-luce.jp に届いたメールを、言語判定・個人情報の伏�
 2. 中身は上の MAILBRIDGE_* の行。MAILBRIDGE_IMAP_PASS の行だけ、Proton Passの値を入れる。
 3. 動作確認（読むだけ）：`docker run --rm --env-file /opt/mailbridge/mailbridge.env -v /opt/mailbridge/code:/app -w /app node:24-alpine sh -c "npm ci --omit=dev && node inbox-check.cjs"`
    - `/opt/mailbridge/code` には、このフォルダーの中身を置く。
+
+## 配置の手順（ヨシさんはパスワードの1行だけ）
+1. `install-on-vps.sh` を Hostinger のターミナル（VPSのブラウザー画面）に丸ごと貼って実行する。コードを `/opt/mailbridge/code` に置き、`/opt/mailbridge/mailbridge.env`（権限600、パスワードは空）を作る。既にenvがあれば上書きしない。
+2. パスワードを1行入れる（Proton Passの値をコピーして貼り、Enter。画面には表示されない）。
+   ```
+   read -rsp "Proton Passのパスワードを貼ってEnter: " P; echo; F=/opt/mailbridge/mailbridge.env; { grep -v '^MAILBRIDGE_IMAP_PASS=' "$F"; printf 'MAILBRIDGE_IMAP_PASS=%s\n' "$P"; } > "$F.new" && mv "$F.new" "$F" && chmod 600 "$F"; unset P
+   ```
+3. 読むだけの確認（既読にしない・消さない・送らない）。件数と分類だけ出る。
+   ```
+   cd /opt/mailbridge/code && docker run --rm --env-file /opt/mailbridge/mailbridge.env -v /opt/mailbridge/code:/app -w /app node:24-alpine sh -c "npm install --omit=dev --no-audit --no-fund && node inbox-check.cjs"
+   ```
