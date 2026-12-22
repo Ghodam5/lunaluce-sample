@@ -3,6 +3,7 @@
 // stock は棚にある数（注文の取り置き分を含む）。使える数 = stock - 取り置き。
 const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
+const { createPermissions } = require('./permissions.cjs');
 
 class UserError extends Error {}
 const fail = (message) => { throw new UserError(message); };
@@ -376,11 +377,16 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   }
 
   // --- 打ち間違いの訂正：誰でも申請でき、確定は管理者（config.approvers）だけ ---
-  const approvers = () => Object.values(config.approvers || {}).filter(Boolean);
+  // 誰が何をできるかはログイン名で決める（permissions.cjs）。
+  const permissions = createPermissions(config.permissions);
+  const approveOf = (kind) => (kind === 'order' ? 'correction.approve.order' : 'correction.approve.stock');
+  const approvers = () => [...new Set(['made', 'order'].flatMap((k) => permissions.holders(approveOf(k))))];
+  const canApprove = (by, kind) => permissions.can(by, approveOf(kind));
   const original = (owner, run) => db.prepare("SELECT * FROM uses WHERE order_id = ? AND run = ? AND kind IN ('made','fail','order')").get(owner, run);
   // value は直した後の数。made は { 商品番号: 数 }、fail と order は数。0 は「なかった」。
   function requestCorrection({ owner, run, value, reason, by } = {}) {
     const who = text(by, 40, '申請する人');
+    if (!permissions.can(who, 'correction.request')) fail('訂正を申請する権限がありません');
     const why = text(reason, 100, '訂正の理由');
     return tx(() => {
       const record = original(String(owner), String(run)) || fail('訂正できる記録がありません');
@@ -448,12 +454,11 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     }
     return '';
   }
-  // by と role は OMS のログインから渡す。指名されたログイン名で、権限が管理者のときだけ。
-  const canApprove = (by, role) => role === 'admin' && approvers().includes(by);
-  function decideCorrection(id, { by, role, approve } = {}) {
-    if (!canApprove(by, role)) fail('訂正を確定できるのは、ヨシさんか指名した管理者だけです');
+  // by は OMS のログイン名。
+  function decideCorrection(id, { by, approve } = {}) {
     return tx(() => {
       const c = db.prepare('SELECT * FROM corrections WHERE id = ?').get(Number(id)) || fail('申請がありません');
+      if (!canApprove(by, c.kind)) fail('この訂正を確定する権限がありません');
       if (c.status !== 'pending') return false;
       let note = '';
       const done = (status) => db.prepare('UPDATE corrections SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(status, by, at(), note, c.id);
@@ -595,7 +600,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     return [...(list.length ? ['【発注するもの】', ...list] : []), ...soldOut().map((p) => `・売り切れ：${p.name}（${p.code}）`), ...problems().map((t) => `・${t}`)];
   }
 
-  return { canApprove, requestCorrection, decideCorrection, correctable, corrections, approvers, purchase, foodLines, use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, stocktake, saveProduct, product, products, mapCode, codes, setRatios,
+  return { can: permissions.can, canApprove, requestCorrection, decideCorrection, correctable, corrections, approvers, purchase, foodLines, use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, stocktake, saveProduct, product, products, mapCode, codes, setRatios,
     order, cancel, applyWorkState, sellable, quantities, markImported, importFresh, sync, reorderList, soldOut, problems, digestLines, close: () => db.close() };
 }
 

@@ -63,7 +63,7 @@ function productionPage(store, message) {
 const WARNING = '<p class="note"><strong>画面の記録を直しても、仕入れ先への発注は取り消されません。</strong>取り消しや数の変更は、仕入れ先に直接連絡してください。</p>';
 const KIND = { made: '制作数', fail: '失敗の数', order: '数' };
 function correctionsPage(store, message, me) {
-  const mine = store.canApprove(me.user, me.role);
+  const mine = (kind) => store.canApprove(me.user, kind);
   const names = Object.fromEntries(store.materials().map((m) => [m.code, m.name]));
   const productName = (code) => store.product(code)?.name || code;
   const show = (detail) => (detail.products ? Object.entries(detail.products).map(([c, n]) => `${productName(c)} ${n}個`).join('、') : `${names[detail.material] || detail.material} ${detail.quantity}`);
@@ -73,9 +73,9 @@ function correctionsPage(store, message, me) {
   const pending = all.filter((c) => c.status === 'pending');
   const open = new Set(pending.map((c) => `${c.owner} ${c.run}`));
   const approvers = store.approvers();
-  return layout('打ち間違いの訂正', `<p>ログイン中：${escape(me.user)}。申請はログインした人なら誰でもできます。確定できるのは管理者（${escape(approvers.join('、') || '未設定')}）だけです。元の記録は消えません。</p>
+  return layout('打ち間違いの訂正', `<p>ログイン中：${escape(me.user)}。申請はログインした人なら誰でもできます。確定できるのは ${escape(approvers.join('、') || '未設定')} だけです。元の記録は消えません。</p>
     <h2>確定待ち</h2>${pending.map((c) => `<section><p>${escape(target(c.owner))}の${KIND[c.kind]}：<strong>${escape(show(c.before))} → ${escape(show(c.after))}</strong><br>理由：${escape(c.reason)}／申請：${escape(c.requestedBy)}（${time(c.requestedAt)}）</p>${c.kind === 'order' ? WARNING : ''}
-      ${mine ? form('/corrections/decide', `${hidden('id', c.id)}<select name="decision"><option value="approve">確定する</option><option value="reject">却下する</option></select>`, '実行') : '<p>管理者の確定を待っています。</p>'}</section>`).join('') || '<p>ありません。</p>'}
+      ${mine(c.kind) ? form('/corrections/decide', `${hidden('id', c.id)}<select name="decision"><option value="approve">確定する</option><option value="reject">却下する</option></select>`, '実行') : '<p>確定できる人の確定を待っています。</p>'}</section>`).join('') || '<p>ありません。</p>'}
     <h2>訂正を申請する</h2>${store.correctable().filter((r) => !open.has(`${r.owner} ${r.run}`)).map((r) => `<details><summary>${escape(target(r.owner))}　${KIND[r.kind]}：${escape(show(r.current))}（${time(r.at)}${r.by ? `、${escape(r.by)}` : ''}）</summary>${r.kind === 'order' ? WARNING : ''}
       ${form('/corrections/request', `${hidden('owner', r.owner)}${hidden('run', r.run)}${r.current.products ? Object.entries(r.current.products).map(([c, n]) => `<label>直した後の数（${escape(productName(c))}） ${num(`q_${c}`, `${productName(c)}の直した後の数`, n)}</label>`).join('') : `<label>直した後の数 ${num('value', '直した後の数', r.current.quantity)}</label>`}${field('理由', 'reason', '', 'required maxlength="100"')}`, '申請する')}</details>`).join('') || '<p>ありません。</p>'}
     <h2>訂正の記録</h2>${all.filter((c) => c.status !== 'pending').map((c) => `<p>${c.status === 'approved' ? '確定' : '却下'}：${escape(target(c.owner))}の${KIND[c.kind]} ${escape(show(c.before))} → ${escape(show(c.after))}<br>理由：${escape(c.reason)}／申請：${escape(c.requestedBy)}／${c.status === 'approved' ? '確定' : '却下'}：${escape(c.decidedBy)}（${time(c.decidedAt)}）${c.note ? `<br>${escape(c.note)}` : ''}${c.kind === 'order' && c.status === 'approved' ? '<br>仕入れ先への発注は取り消されていません。' : ''}</p>`).join('') || '<p>ありません。</p>'}`, message);
@@ -126,6 +126,9 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
     res.end(body);
   };
   const json = (res, body) => reply(res, 200, JSON.stringify(body), 'application/json');
+  // 画面の操作ごとに要る権限。訂正の確定は、申請の中身で決まるので stock.cjs が確かめる。
+  const NEEDS = { '/production': 'production.record', '/spoil': 'production.record', '/ordered': 'purchase.order', '/food': 'purchase.confirm', '/receive': 'stock.receive', '/count': 'stock.count',
+    '/material': 'master.edit', '/product': 'master.edit', '/code': 'master.edit', '/ratios': 'master.edit', '/corrections/request': 'correction.request' };
   const pages = { '/': mainPage, '/production': productionPage, '/corrections': correctionsPage, '/count': countPage, '/products': productsPage };
 
   return http.createServer(async (req, res) => {
@@ -156,6 +159,7 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
       if (req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) return reply(res, 403, 'forbidden', 'text/plain');
       const f = new URLSearchParams(await read(req));
       const g = (name) => f.get(name) ?? '';
+      if (NEEDS[url.pathname] && !store.can(me.user, NEEDS[url.pathname])) return reply(res, 403, layout('できませんでした', '<p><a href="/">最初に戻る</a></p>', 'この作業の権限がありません'));
       let back = '/';
       if (url.pathname === '/material') store.saveMaterial({ code: g('code'), name: g('name'), food: f.has('food'), mode: g('mode'), deduct: g('deduct'), stock: g('stock'), reorderPoint: g('reorderPoint'), reorderQty: g('reorderQty'), supplier: g('supplier'), leadDays: g('leadDays') });
       else if (url.pathname === '/production') {
@@ -171,7 +175,7 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
         store.requestCorrection({ owner: g('owner'), run: g('run'), value: f.has('value') ? g('value') : lines, reason: g('reason'), by: me.user });
         back = '/corrections';
       } else if (url.pathname === '/corrections/decide') {
-        store.decideCorrection(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
+        store.decideCorrection(g('id'), { by: me.user, approve: g('decision') === 'approve' });
         back = '/corrections';
       }
       else if (url.pathname === '/food') store.purchase(g('id'), g('code'), g('status'));

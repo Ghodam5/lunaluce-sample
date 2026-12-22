@@ -1,14 +1,18 @@
 {
   "_provisional": [
-    "approvers（訂正を確定できるOMSのログイン名。owner はOMSのオーナーの既定値を仮に置いた。deputy は代理の管理者）",
+    "permissions（owner はOMSのオーナーの既定値を仮に置いた。deputy は代理の職員アカウント1人。accounts はログイン名ごとの権限の足し引き）",
     "syncMinutes",
     "resendMinutes",
     "safetyPercent（少なめに出す割合。0＝そのまま）",
     "orderOnlyQuantity（取り寄せの材料だけで作る商品をモールに出す数）"
   ],
-  "approvers": { "owner": "lunaluce", "deputy": "" },
   "syncMinutes": 5,
   "resendMinutes": 60,
   "safetyPercent": 0,
-  "orderOnlyQuantity": 99
+  "orderOnlyQuantity": 99,
+  "permissions": {
+    "owner": "lunaluce",
+    "deputy": "",
+    "accounts": {}
+  }
 }

@@ -27,7 +27,7 @@ const run = async () => {
 const staffToken = process.env.STAFF_TOKEN || crypto.randomBytes(24).toString('hex');
 const identify = (req) => {
   const [user, ...rest] = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString('utf8').split(':');
-  return user && rest.join(':') === staffToken ? { user, role: user === config.approvers.owner ? 'admin' : 'staff' } : null;
+  return user && rest.join(':') === staffToken ? { user, role: user === config.permissions.owner ? 'admin' : 'staff' } : null;
 };
 const apiToken = crypto.randomBytes(24).toString('hex');
 const port = Number(process.env.PORT || 8077);

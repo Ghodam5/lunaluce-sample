@@ -341,20 +341,41 @@ test('訂正：申請→確定。元の記録は残り、直した数で材料�
   assert.deepEqual([log.before.products['DEMO-CLOCK'], log.after.products['DEMO-CLOCK'], log.reason, log.requestedBy, log.decidedBy, log.status], [5, 2, '5と2の打ち間違い', 'hanako', 'lunaluce', 'approved']);
 });
 
-test('訂正：確定できるのは指名されたログインだけ。代理は設定で足せる', (t) => {
+const withPermissions = (change) => ({ conf: { permissions: { ...config.permissions, ...change } } });
+const failRecord = (s) => {
+  s.order('A', 'r-clock-01', 2);
+  s.store.spoil('A', { run: 'f', material: 'SEAL', quantity: 9, reason: '印刷ずれ', by: 'hanako' });
+  const fl = record(s, 'fail');
+  return s.store.requestCorrection({ owner: fl.owner, run: fl.run, value: 1, reason: '打ち間違い', by: 'hanako' });
+};
+
+test('訂正：一般スタッフは申請まで。確定も却下もできない。代理は設定で一人選ぶ', (t) => {
   for (const [deputy, ok] of [['', false], ['jiro', true]]) {
-    const s = setup(t, { conf: { approvers: { owner: 'lunaluce', deputy } } });
-    s.order('A', 'r-clock-01', 2);
-    s.store.spoil('A', { run: 'f', material: 'SEAL', quantity: 9, reason: '印刷ずれ', by: 'hanako' });
-    const fl = record(s, 'fail');
-    const id = s.store.requestCorrection({ owner: fl.owner, run: fl.run, value: 1, reason: '打ち間違い', by: 'hanako' });
-    for (const who of [{ by: 'hanako', role: 'staff' }, { by: 'other', role: 'admin' }, { by: 'lunaluce', role: 'staff' }, { by: '', role: 'admin' }]) {
-      assert.throws(() => s.store.decideCorrection(id, { ...who, approve: true }), /管理者/);
+    const s = setup(t, withPermissions({ deputy }));
+    const id = failRecord(s);
+    for (const by of ['hanako', 'taro', '', '__proto__', 'constructor']) {
+      for (const approve of [true, false]) assert.throws(() => s.store.decideCorrection(id, { by, approve }), /権限/);
     }
-    const asDeputy = () => s.store.decideCorrection(id, { by: 'jiro', role: 'admin', approve: true });
-    if (ok) asDeputy(); else assert.throws(asDeputy, /管理者/);
+    assert.equal(s.store.corrections()[0].status, 'pending');
+    assert.equal(s.m('SEAL').stock, 991);
+    const asDeputy = () => s.store.decideCorrection(id, { by: 'jiro', approve: true });
+    if (ok) asDeputy(); else assert.throws(asDeputy, /権限/);
     assert.equal(s.m('SEAL').stock, ok ? 999 : 991);
+    if (ok) assert.deepEqual([s.store.corrections()[0].requestedBy, s.store.corrections()[0].decidedBy], ['hanako', 'jiro']);
   }
+});
+
+test('権限はアカウントごとに足し引きできる。在庫の訂正と発注記録の訂正は別', (t) => {
+  const s = setup(t, withPermissions({ accounts: { saburo: { add: ['correction.approve.stock'] }, hanako: { remove: ['stock.count'] } } }));
+  assert.deepEqual([s.store.can('hanako', 'stock.count'), s.store.can('hanako', 'correction.request'), s.store.can('taro', 'stock.count')], [false, true, true]);
+  const stockFix = failRecord(s);
+  s.order('G', 'r-gift-01', 10);
+  s.store.ordered(s.m('SWEETS').id, 10, 'p', 'hanako');
+  const press = record(s, 'order');
+  const orderFix = s.store.requestCorrection({ owner: press.owner, run: press.run, value: 0, reason: '押し間違い', by: 'hanako' });
+  assert.throws(() => s.store.decideCorrection(orderFix, { by: 'saburo', approve: true }), /権限/);
+  assert.equal(s.store.decideCorrection(stockFix, { by: 'saburo', approve: true }), true);
+  assert.throws(() => setup(t, withPermissions({ accounts: { x: { add: ['correction.approv'] } } })), /知らない権限/);
 });
 
 test('訂正：棚卸しで数えた後は棚を動かさない。却下は何も変えない', (t) => {
@@ -409,7 +430,7 @@ test('訂正の画面：担当はログイン名。確定の欄は管理者だ�
   const view = async (who) => (await fetch(base + '/corrections', { headers: who })).text();
   assert.match(await view(staff), /発注は取り消されません/);
   assert.match(await view(staff), /ログイン中：hanako/);
-  assert.match(await view(admin), /管理者（lunaluce）/);
+  assert.match(await view(admin), /確定できるのは lunaluce だけ/);
   for (const p of ['/', '/production', '/count', '/products', '/corrections']) assert.doesNotMatch(await (await fetch(base + p, { headers: admin })).text(), /\$\{/);
   assert.doesNotMatch(await view(staff), /corrections\/decide/);
   assert.match(await view(admin), /corrections\/decide/);
@@ -417,4 +438,17 @@ test('訂正の画面：担当はログイン名。確定の欄は管理者だ�
   assert.equal(s.store.corrections()[0].status, 'pending');
   assert.equal((await post('/corrections/decide', admin, { id: c.id, decision: 'approve' })).status, 303);
   assert.equal(s.store.corrections()[0].decidedBy, 'lunaluce');
+});
+
+test('画面：権限を外したアカウントは、その作業を送れない', async (t) => {
+  const s = setup(t, withPermissions({ accounts: { hanako: { remove: ['stock.count', 'correction.request'] } } }));
+  const server = makeServer({ store: s.store, adapters: s.adapters, apiToken: 'p'.repeat(32) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const count = (user) => fetch(base + '/count', { method: 'POST', redirect: 'manual', headers: { 'x-oms-user': user, 'x-oms-role': 'staff', origin: base }, body: new URLSearchParams({ [`m${s.m('SEAL').id}`]: '5', reason: '数え直し' }) });
+  assert.equal((await count('hanako')).status, 403);
+  assert.equal(s.m('SEAL').stock, 1000);
+  assert.equal((await count('taro')).status, 303);
+  assert.equal(s.m('SEAL').stock, 5);
 });
