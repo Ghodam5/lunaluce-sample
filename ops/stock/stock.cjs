@@ -382,6 +382,8 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   const approveOf = (kind) => (kind === 'order' ? 'correction.approve.order' : 'correction.approve.stock');
   const approvers = () => [...new Set(['made', 'order'].flatMap((k) => permissions.holders(approveOf(k))))];
   const canApprove = (by, kind) => permissions.can(by, approveOf(kind));
+  // 発注した数を減らす訂正は「発注済み」を取り消すので、申請した本人では確定できない。
+  const needsAnother = (c) => c.kind === 'order' && JSON.parse(c.after).quantity < JSON.parse(c.before).quantity;
   const original = (owner, run) => db.prepare("SELECT * FROM uses WHERE order_id = ? AND run = ? AND kind IN ('made','fail','order')").get(owner, run);
   // value は直した後の数。made は { 商品番号: 数 }、fail と order は数。0 は「なかった」。
   function requestCorrection({ owner, run, value, reason, by } = {}) {
@@ -462,7 +464,8 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       if (c.status !== 'pending') return false;
       let note = '';
       const done = (status) => db.prepare('UPDATE corrections SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(status, by, at(), note, c.id);
-      if (!approve) { done('rejected'); return true; }
+      if (!approve) { done('rejected'); return true; } // 却下（取り下げ）は本人でもできる
+      if (needsAnother(c) && c.requested_by === by) fail('「発注済み」を取り消す訂正は、申請した本人では確定できません。別の確定権限者が確定するまで保留です');
       const record = original(c.owner, c.run);
       if (JSON.stringify(effective(record)) !== c.before) fail('申請の後に記録が変わっています。却下して、申請し直してください');
       const before = JSON.parse(c.before);
@@ -485,7 +488,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   }
   const corrections = () => db.prepare('SELECT * FROM corrections ORDER BY id DESC').all().map((c) => ({
     id: c.id, owner: c.owner, run: c.run, kind: c.kind, before: JSON.parse(c.before), after: JSON.parse(c.after), reason: c.reason,
-    requestedBy: c.requested_by, requestedAt: c.requested_at, status: c.status, decidedBy: c.decided_by, decidedAt: c.decided_at, note: c.note,
+    requestedBy: c.requested_by, needsAnother: needsAnother(c), requestedAt: c.requested_at, status: c.status, decidedBy: c.decided_by, decidedAt: c.decided_at, note: c.note,
   }));
 
   // OMSの作業サーバーの記録を読む。印刷・彫刻・製造が押されたことだけ覚えて、材料は減らさない。

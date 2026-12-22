@@ -1,5 +1,5 @@
 'use strict';
-// 架空のデータで画面を試す。 node demo.cjs → http://127.0.0.1:8077 （ログイン名は何でも。lunaluce は管理者。パスワードは画面に出る文字）
+// 架空のデータで画面を試す。 node demo.cjs → http://127.0.0.1:8077 （ログイン名は何でも。super1・super2 は訂正を確定できる。パスワードは画面に出る文字）
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -23,11 +23,14 @@ const run = async () => {
   await store.sync(adapters);
 };
 
-// 本番はOMSのログインを使う。手元では代わりに、好きなログイン名と画面に出るパスワードで入る（lunaluce なら管理者）。
+// 本番はOMSのログインを使う。手元では代わりに、好きなログイン名と画面に出るパスワードで入る。
+// super1 と super2 には、この手元の試しだけ訂正の確定権限を付ける。
+const approve = { add: ['correction.approve.stock', 'correction.approve.order'] };
+config.permissions = { accounts: { super1: approve, super2: approve } };
 const staffToken = process.env.STAFF_TOKEN || crypto.randomBytes(24).toString('hex');
 const identify = (req) => {
   const [user, ...rest] = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString('utf8').split(':');
-  return user && rest.join(':') === staffToken ? { user, role: user === config.permissions.owner ? 'admin' : 'staff' } : null;
+  return user && rest.join(':') === staffToken ? { user, role: 'staff' } : null;
 };
 const apiToken = crypto.randomBytes(24).toString('hex');
 const port = Number(process.env.PORT || 8077);

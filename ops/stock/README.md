@@ -18,8 +18,10 @@ npm run demo   # http://127.0.0.1:8077
 
 ## ログインと、打ち間違いの訂正
 - 画面はOMSのログインを使う（Caddy の forward_auth が付ける `X-OMS-User` / `X-OMS-Role`）。担当者の記録はログイン名。このサーバーは Caddy の後ろに置き、直接は外に出さない。
-- 訂正（`/corrections`）は、スタッフは申請まで。確定は `config.json` の `permissions` の owner と、代理の deputy（職員アカウント1人。アカウントは共有しない）。
-- できる作業はログイン名ごとに `permissions.accounts` の `add` / `remove` で足し引きできる。権限の名前は `permissions.cjs`。OMSの権限（管理者など）は訂正の確定には使わない。
+- 訂正（`/corrections`）は、基本は申請まで。確定できるのは、`config.json` の `permissions.accounts` で確定権限を付けたログイン名だけ（OMSの管理者でも、付けていなければ不可）。
+- 発注した数を減らす訂正（「発注済み」の取り消し）は、申請した本人では確定できない。別の確定権限者がいなければ保留。
+- できる作業はログイン名ごとに `add` / `remove` で足し引きする。権限の名前は `permissions.cjs`。変更はサーバーの再起動で反映。
+  例：`"accounts": { "ログイン名": { "add": ["correction.approve.stock", "correction.approve.order"] } }`
 - 元の記録は変えず、変更前・変更後・理由・申請した人・確定した人を残す。発注の訂正は画面の記録だけで、仕入れ先への発注は取り消されない。
 - 訂正できるのは制作数・失敗の数・発注ボタンの数。記録の後に棚卸しで数えた材料は、棚の数を動かさない。
 - `/api/use` などの `by` には、呼ぶ側がログイン名を入れる。

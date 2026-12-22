@@ -1,6 +1,7 @@
 'use strict';
-// ログインアカウントごとの「できる作業」。今は2段（スタッフ／訂正を確定できる人）。
-// 増やす・減らすのは config.json の permissions.accounts に書くだけ（画面はまだない）。
+// ログインアカウントごとの「できる作業」。全員が持つ基本の作業と、付けた人だけの訂正の確定。
+// 人数や名前はここに書かない。増やす・減らすのは config.json の permissions.accounts（画面はまだない）。
+// OMSの権限（管理者など）は見ない。管理者でも、付けていなければ確定できない。
 const PERMISSIONS = {
   'production.record': '制作数と失敗の記録',
   'purchase.order': '発注ボタン',
@@ -15,10 +16,9 @@ const PERMISSIONS = {
 const APPROVE = ['correction.approve.stock', 'correction.approve.order'];
 const STAFF = Object.keys(PERMISSIONS).filter((p) => !APPROVE.includes(p));
 
-// settings = { owner: ログイン名, deputy: ログイン名か ""（代理は一人）, accounts: { ログイン名: { add: [], remove: [] } } }
+// settings = { accounts: { ログイン名: { add: [], remove: [] } } }
 function createPermissions(settings = {}) {
-  const { owner = '', deputy = '', accounts = {} } = settings;
-  if (typeof owner !== 'string' || typeof deputy !== 'string') throw new Error('owner と deputy はログイン名1つです');
+  const { accounts = {} } = settings;
   for (const change of Object.values(accounts)) {
     for (const p of [...(change.add || []), ...(change.remove || [])]) if (!PERMISSIONS[p]) throw new Error(`知らない権限です：${p}`);
   }
@@ -26,10 +26,10 @@ function createPermissions(settings = {}) {
     if (!user || !PERMISSIONS[permission]) return false;
     const change = Object.hasOwn(accounts, user) ? accounts[user] : {};
     if ((change.remove || []).includes(permission)) return false;
-    return STAFF.includes(permission) || user === owner || user === deputy || (change.add || []).includes(permission);
+    return STAFF.includes(permission) || (change.add || []).includes(permission);
   };
   // その権限を持つ、設定に名前が出てくる人。
-  const holders = (permission) => [...new Set([owner, deputy, ...Object.keys(accounts)])].filter((u) => can(u, permission));
+  const holders = (permission) => Object.keys(accounts).filter((u) => can(u, permission));
   return { can, holders };
 }
 

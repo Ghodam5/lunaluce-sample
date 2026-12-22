@@ -1,6 +1,6 @@
 {
   "_provisional": [
-    "permissions（owner はOMSのオーナーの既定値を仮に置いた。deputy は代理の職員アカウント1人。accounts はログイン名ごとの権限の足し引き）",
+    "permissions.accounts（ログイン名ごとの権限の足し引き。まだ空なので、訂正は誰も確定できない）",
     "syncMinutes",
     "resendMinutes",
     "safetyPercent（少なめに出す割合。0＝そのまま）",
@@ -11,8 +11,6 @@
   "safetyPercent": 0,
   "orderOnlyQuantity": 99,
   "permissions": {
-    "owner": "lunaluce",
-    "deputy": "",
     "accounts": {}
   }
 }
