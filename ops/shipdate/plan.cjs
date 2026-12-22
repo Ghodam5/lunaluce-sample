@@ -173,4 +173,4 @@ function dailyPlan(orders, context) {
 
 const label = (iso) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}(${WEEK[weekday(iso)]})`;
 
-module.exports = { planOrder, dailyPlan, dayState, prefectureOf, addDays, label };
+module.exports = { planOrder, dailyPlan, dayState, prefectureOf, isDate, addDays, label };

@@ -193,8 +193,9 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       return true;
     });
   }
-  // OMSの作業サーバーの記録を読む。印刷・彫刻・製造か出荷が押されたら「作った」（検品・梱包だけでは減らさない）。
-  const MADE = /^(print|laser|make|ship(-\d)?)$/;
+  // OMSの作業サーバーの記録を読む。印刷・彫刻・製造が押されたら「作った」（検品・梱包だけでは減らさない）。
+  // 出荷は、ヤマトに渡したのを確かめた出荷確定（../shipconfirm）から made を呼ぶ。作業カードの「出荷」だけでは減らさない。
+  const MADE = /^(print|laser|make)$/;
   function applyWorkState(state) {
     for (const [id, entry] of Object.entries(state)) if (Object.keys(entry?.steps || {}).some((s) => MADE.test(s))) made(id);
   }

@@ -184,3 +184,9 @@ test('画面と入口：合言葉が要る。よそのページからは送れ�
   assert.equal((await send(base)).status, 303);
   assert.equal(s.m('NEW').stock, 5);
 });
+
+test('作業カードの「出荷」だけでは減らさない（出荷確定から made を呼ぶ）', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, 'stock.cjs'), 'utf8');
+  const MADE = new RegExp(/const MADE = \/(.+)\/;/.exec(src)[1]);
+  assert.deepEqual(['print', 'laser', 'make', 'ship', 'ship-2', 'check', 'pack'].filter((s) => MADE.test(s)), ['print', 'laser', 'make']);
+});

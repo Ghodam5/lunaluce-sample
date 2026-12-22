@@ -1,0 +1,36 @@
+'use strict';
+// 出荷確定（発送ボタン）。ヤマトが送り状を読み取り、半券を受け取ったのを確かめて押す。
+// 箱のチェックが終わっていない箱は確定できない。在庫が動くのも、発送メールの下書きも、ここから一度だけ。
+const { DatabaseSync } = require('node:sqlite');
+
+function createShipConfirm({ file, enclosures, stock = null, now = () => new Date() }) {
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS confirmed (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, shipped_at TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY(order_id, parcel)) STRICT;'
+    + 'CREATE TABLE IF NOT EXISTS drafts (key TEXT PRIMARY KEY, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL) STRICT');
+
+  const list = () => db.prepare('SELECT * FROM confirmed ORDER BY order_id, parcel').all()
+    .map((r) => ({ orderId: r.order_id, no: r.parcel, shippedAt: r.shipped_at, by: r.by }));
+
+  // checked はチェック済みの工程 id。途中で止まっても、同じ操作をもう一度すれば続きからになる。
+  function confirm(orderId, { box, checked = [], by, yamatoReceived } = {}) {
+    if (!Number.isInteger(box)) throw new Error('どの箱かを指定してください');
+    if (!by) throw new Error('担当者の名前を入れてください');
+    if (yamatoReceived !== true) throw new Error('ヤマトの読み取りと半券の受け取りを確かめてから押してください');
+    enclosures.ship(orderId, { box, checked }); // チェック不足はここで止まる。出荷済みなら何もしない
+    const added = db.prepare('INSERT OR IGNORE INTO confirmed VALUES (?,?,?,?)').run(orderId, box, now().toISOString(), by).changes === 1;
+    // 材料は注文ごとなので、全部の箱を渡してから減らす（残りの箱の分を先に動かさない）。作った時に減らした注文は何もしない。
+    if (enclosures.view(orderId).shipped) stock?.made(orderId);
+    return { added };
+  }
+
+  // 発送メールの下書き。同じ便は1通だけ残る。
+  function saveDrafts(ready) {
+    const insert = db.prepare('INSERT OR IGNORE INTO drafts VALUES (?,?,?,?)');
+    return ready.filter(({ key, mail }) => insert.run(key, mail.to, mail.subject, mail.body).changes === 1).map((r) => r.key);
+  }
+  const drafts = () => db.prepare('SELECT * FROM drafts ORDER BY key').all().map((r) => ({ ...r }));
+
+  return { confirm, list, saveDrafts, drafts, close: () => db.close() };
+}
+
+module.exports = { createShipConfirm };

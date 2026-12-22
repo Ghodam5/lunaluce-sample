@@ -275,6 +275,37 @@
         }
       ],
       "weddingDate": "2027-05-08"
+    },
+    {
+      "id": "9012",
+      "number": "00009012",
+      "channel": "shop",
+      "orderedAt": "2027-03-30T10:00:00+09:00",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "address": "東京都（見本）",
+      "buyer": {
+        "name": "見本 十二",
+        "email": "sample9012@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "name": "見本の焼き菓子",
+          "category": "焼き菓子",
+          "sku": "SAMPLE-1",
+          "quantity": 1,
+          "options": {}
+        },
+        {
+          "id": "2",
+          "name": "見本のウェルカムボード",
+          "category": "ウェルカムボード",
+          "sku": "SAMPLE-2",
+          "quantity": 1,
+          "options": {}
+        }
+      ],
+      "weddingDate": "2027-06-12"
     }
   ],
   "now": "2027-04-01T09:00:00+09:00",
@@ -294,6 +325,15 @@
         "lineId": "2",
         "quantity": 1,
         "requestedDate": "2027-06-09"
+      }
+    ],
+    "9012": [
+      {
+        "lineId": "2",
+        "quantity": 1,
+        "destination": {
+          "name": "見本の届け先"
+        }
       }
     ]
   }

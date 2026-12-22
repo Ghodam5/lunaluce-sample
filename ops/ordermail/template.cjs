@@ -3,7 +3,7 @@
 const FIELDS = ['店名', 'お客さんの名前', 'ごあいさつ', '注文番号', '商品', '名入れの文字', '式の日',
   'お届け希望日', '出す日', '送り状番号', '追跡の案内', '残りの便', '書類の名前', '領収書のリンク', 'お届け予定'];
 // 中身がないときは、その行ごと消してよい項目。ここにない項目が空なら、そのメールは出さない。
-const OPTIONAL = new Set(['名入れの文字', '式の日', 'お届け希望日', '出す日', '残りの便', '領収書のリンク', 'お届け予定']);
+const OPTIONAL = new Set(['名入れの文字', '式の日', 'お届け希望日', '出す日', '残りの便', '領収書のリンク']);
 const { estimateText } = require('./estimate.cjs');
 const MARK = /\{([^{}\n]+)\}/g;
 
@@ -48,7 +48,7 @@ function context(job, config) {
     残りの便: restParcels ? `残りの品は別の便（あと${restParcels}便）でお送りします。` : '',
     書類の名前: order.receiptLabel || '領収書', // 代引きは「納品書」
     領収書のリンク: order.receiptUrl || '',
-    お届け予定: estimateText(job.estimate),
+    お届け予定: job.scene === 'received' ? estimateText(job.estimate) : job.dateText || '',
   };
 }
 
