@@ -18,9 +18,17 @@ body{font-family:system-ui,sans-serif;margin:0 auto;max-width:960px;padding:12px
 <nav><a href="/">材料と発注</a>　<a href="/production">制作の記録</a>　<a href="/count">棚卸し</a>　<a href="/products">商品・お店のコード</a></nav><h1>${escape(title)}</h1>${message ? `<p class="note">${escape(message)}</p>` : ''}${body}</body></html>`;
 
 const materialForm = (m = {}) => form('/material', `${field('材料の番号', 'code', m.code, `required maxlength="64"${m.code ? ' readonly' : ''}`)}${field('名前', 'name', m.name, 'required maxlength="60"')}
-  <div>${check('食品（注文を受けたら取り消さない）', 'food', '1', m.food)}${check('制作しない完成品・梱包箱（出荷確定で減らす）', 'deduct', 'ship', m.atShip)}${check('取り寄せ（注文が来てから発注。残りが0でも売り切れにしない）', 'mode', 'order', m.mode === 'order')}</div>
+  <div>${check('食品（仕入れ先へ発注した明細は取り消さない）', 'food', '1', m.food)}${check('制作しない完成品・梱包箱（出荷確定で減らす）', 'deduct', 'ship', m.atShip)}${check('取り寄せ（注文が来てから発注。残りが0でも売り切れにしない）', 'mode', 'order', m.mode === 'order')}</div>
   ${m.code ? '' : field('今の数', 'stock', 0, 'type="number" min="0"')}${field('この数を切ったら発注', 'reorderPoint', m.reorderPoint ?? 0, 'type="number" min="0"')}${field('いつもの発注量', 'reorderQty', m.reorderQty ?? 0, 'type="number" min="0"')}
   ${field('仕入れ先', 'supplier', m.supplier, 'maxlength="60"')}${field('届くまでの日数', 'leadDays', m.leadDays ?? 0, 'type="number" min="0"')}`, '保存');
+
+const PURCHASE = [['none', '未発注'], ['ordering', '発注中'], ['ordered', '発注済み'], ['failed', '発注失敗'], ['unknown', '分からない']];
+function foodSection(store) {
+  const lines = store.foodLines();
+  if (!lines.length) return '';
+  return `<h2>食品の仕入れ先への発注（明細ごと）</h2><table><tr><th>注文</th><th>商品</th><th>数</th><th>状態</th></tr>${lines.map((l) => `<tr><td>${escape(l.id)}${l.cancelled ? '（取り消し）' : ''}</td><td>${escape(l.name)}</td><td>${l.quantity}</td><td>${l.status === 'ordered' ? '発注済み'
+    : form('/food', `${hidden('id', l.id)}${hidden('code', l.code)}<select name="status">${PURCHASE.map(([v, t]) => `<option value="${v}"${v === l.status ? ' selected' : ''}>${t}</option>`).join('')}</select>`, '保存')}</td></tr>`).join('')}</table>`;
+}
 
 function mainPage(store, message) {
   const list = store.reorderList();
@@ -28,6 +36,7 @@ function mainPage(store, message) {
   return layout('材料と発注', `${store.problems().map((p) => `<p class="note">${escape(p)}</p>`).join('')}
     <h2>発注するもの</h2>${list.length ? `<table><tr><th>材料</th><th>数</th><th>仕入れ先</th><th>届くまで</th><th>発注済み</th><th>発注した</th></tr>${list.map((m) =>
       `<tr><td>${escape(m.name)}</td><td>${m.qty || '未設定'}</td><td>${escape(m.supplier)}</td><td>${m.leadDays}日</td><td>${m.onOrder}</td><td>${form('/ordered', `${hidden('id', m.id)}${num('qty', '発注した数', m.qty)}`, '発注した')}</td></tr>`).join('')}</table>` : '<p>今はありません。</p>'}
+    ${foodSection(store)}
     <h2>材料</h2><table><tr><th>番号</th><th>名前</th><th>棚の数</th><th>注文の取り置き</th><th>使える数</th><th>発注中</th><th>届いた</th></tr>${store.materials().map((m) =>
       `<tr${low.has(m.id) ? ' class="low"' : ''}><td>${escape(m.code)}</td><td>${escape(m.name)}${m.food ? '（食品）' : ''}${m.mode === 'order' ? '（取り寄せ）' : ''}</td><td>${m.stock}</td><td>${m.reserved}</td><td>${m.available}</td><td>${m.onOrder}</td><td>${form('/receive', `${hidden('id', m.id)}${num('qty', '届いた数')}`, '入荷')}</td></tr>`).join('')}</table>
     ${store.materials().map((m) => `<details><summary>「${escape(m.name)}」を直す</summary>${materialForm(m)}</details>`).join('')}<details><summary>材料を足す</summary>${materialForm()}</details>`, message);
@@ -101,6 +110,7 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
         if (url.pathname === '/api/orders') return json(res, store.order(data));
         if (url.pathname === '/api/use') return json(res, { changed: store.use(String(data.id), data) });
         if (url.pathname === '/api/spoil') return json(res, { changed: store.spoil(String(data.id), data) });
+        if (url.pathname === '/api/food') return json(res, { changed: store.purchase(data.id, String(data.code), String(data.status)) });
         if (url.pathname === '/api/cancel') return json(res, { changed: store.cancel(String(data.id)) });
         if (url.pathname === '/api/imported') { store.markImported(data.channel); return json(res, { ok: true }); }
         if (url.pathname === '/api/sync') return json(res, { results: await store.sync(adapters) });
@@ -125,6 +135,7 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
         store.spoil(g('id'), { run: g('run'), material: g('material'), quantity: g('quantity'), reason: g('reason'), by: g('by') });
         back = '/production';
       }
+      else if (url.pathname === '/food') store.purchase(g('id'), g('code'), g('status'));
       else if (url.pathname === '/ordered') store.ordered(Number(g('id')), g('qty'));
       else if (url.pathname === '/receive') store.receive(Number(g('id')), g('qty'));
       else if (url.pathname === '/count') {

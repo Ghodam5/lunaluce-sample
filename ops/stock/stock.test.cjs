@@ -60,19 +60,56 @@ test('キャンセル：作る前は戻る。作った後・出荷後は戻さ�
   assert.equal(s.order('A', 'r-clock-01', 2).state, 'cancelled');
 });
 
-test('食品は取り消しの対象外。取り置きは残り、材料も動かさない', (t) => {
+const held = (s) => ['SWEETS', 'SEAL', 'BOX-S'].map((c) => s.m(c).reserved);
+
+test('食品：仕入れ先へ発注する前は取り消せる。発注済みは取り置きが残る', (t) => {
   const s = setup(t);
-  s.store.receive(s.m('SWEETS').id, 30);
-  s.order('B', 'r-gift-01', 10);
-  s.store.cancel('B');
-  assert.deepEqual([s.m('SWEETS').stock, s.m('SWEETS').reserved, s.m('SEAL').stock, s.m('SEAL').reserved], [30, 10, 1000, 10]);
-  s.order('C', 'r-gift-01', 5);
-  s.order('C', 'r-gift-01', 2); // 数が減る変更も受けない
+  s.order('BEFORE', 'r-gift-01', 10);
+  s.store.cancel('BEFORE');
+  assert.deepEqual(held(s), [0, 0, 0]);
+  s.order('DONE', 'r-gift-01', 10);
+  s.store.purchase('DONE', 'DEMO-GIFT', 'ordered');
+  s.store.cancel('DONE');
+  assert.deepEqual(held(s), [10, 10, 10]);
+  assert.match(s.store.problems().join(), /取り消せない明細（仕入れ先へ発注済み）：DONE/);
+  assert.throws(() => s.store.purchase('DONE', 'DEMO-GIFT', 'none'), /戻せません/);
+  assert.throws(() => s.store.purchase('BEFORE', 'DEMO-GIFT', 'ordered'), /取り消した明細/);
+});
+
+test('食品：発注中・失敗・分からないは自動で取り消さず、スタッフ確認の後に決まる', (t) => {
+  const s = setup(t);
+  for (const [id, status] of [['ING', 'ordering'], ['NG', 'failed']]) {
+    s.order(id, 'r-gift-01', 10);
+    s.store.purchase(id, 'DEMO-GIFT', status);
+    s.store.cancel(id);
+  }
+  assert.deepEqual(held(s), [20, 20, 20]);
+  assert.match(s.store.problems().join(), /スタッフ確認：ING .*発注中/);
+  assert.match(s.store.problems().join(), /スタッフ確認：NG .*発注失敗/);
+  s.store.purchase('ING', 'DEMO-GIFT', 'ordered'); // 通っていた
+  s.store.purchase('NG', 'DEMO-GIFT', 'none'); // 通っていなかった
+  assert.deepEqual(held(s), [10, 10, 10]);
+  // 明細の記録がないのに、その食品に発注中の数がある
+  s.order('WHO', 'r-gift-01', 5);
+  s.store.ordered(s.m('SWEETS').id, 5);
+  s.store.cancel('WHO');
   assert.equal(s.m('SWEETS').reserved, 15);
-  // 取り消しの後も、食品は作って出せる
-  s.store.use('B', { run: 'm', lines: [{ code: 'DEMO-GIFT', quantity: 10 }] });
-  s.store.shipped('B', { run: 'box-1', channel: 'rakuten', lines: [{ sku: 'r-gift-01', quantity: 10 }] });
-  assert.deepEqual([s.m('SWEETS').stock, s.m('SEAL').stock, s.m('SWEETS').reserved], [20, 990, 5]);
+  assert.match(s.store.problems().join(), /スタッフ確認：WHO .*分からない/);
+});
+
+test('混ざった注文：発注済みの食品の明細だけ残る。ほかは取り置きを外し、使った材料と出した分は戻さない', (t) => {
+  const s = setup(t);
+  s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' });
+  s.store.saveProduct({ code: 'DEMO-CUP', name: '完成品のカップ', parts: [{ material: 'CUP', qty: 1 }] });
+  s.store.order({ id: 'MIX', channel: 'shop', lines: [{ sku: 'DEMO-GIFT', quantity: 10 }, { sku: 'DEMO-CUP', quantity: 10 }, { sku: 'DEMO-CLOCK', quantity: 2 }, { sku: 'NAZO', quantity: 1 }] });
+  s.store.purchase('MIX', 'DEMO-GIFT', 'ordered');
+  s.store.use('MIX', { run: 'm', lines: [{ code: 'DEMO-CLOCK', quantity: 1 }] });
+  s.store.shipped('MIX', { run: 'box-1', channel: 'shop', lines: [{ sku: 'DEMO-CUP', quantity: 4 }] });
+  s.store.cancel('MIX');
+  assert.deepEqual(held(s), [10, 10, 10]);
+  assert.deepEqual([s.m('CUP').stock, s.m('CUP').reserved, s.m('BODY-CLOCK').stock, s.m('BODY-CLOCK').reserved], [16, 0, 11, 0]);
+  assert.match(s.store.problems().join(), /商品が分からない明細.*NAZO/);
+  assert.throws(() => s.store.use('MIX', { run: 'n', lines: [{ code: 'DEMO-CLOCK', quantity: 1 }] }), /キャンセル/);
 });
 
 const finished = (s) => {
