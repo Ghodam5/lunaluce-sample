@@ -9,6 +9,7 @@ npm run demo  # 架空の注文の見本を表示し、out/ に .eml を作る
 - `template.cjs` 差し込み。空でもよい項目はその行ごと消し、足りなければ出さない
 - `shipments.cjs` 伝票番号 → 発送メールの元（便ごと）。合わないものは保留
 - `outbox.cjs` `preview` → `send`（確認した内容のままのときだけ）、`runAuto`、`testSend`、`resolve`、`history`
+- `ledger.cjs` Codexの伝票台帳を読み取り専用で読み、保存された便ごとの番号で `sendSaved`。読みに行くタイミングは未接続
 - `eml.cjs` 見本を .eml にする
 
 ## つなぐ相手に必要なもの
