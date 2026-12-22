@@ -1,0 +1,17 @@
+[
+  {
+    "id": "9001", "number": "00009001", "channel": "shop", "placedAt": "2026-12-20T03:00:00Z", "shipDate": "2026-12-22T03:00:00Z",
+    "paymentMethod": "クレジットカード", "buyer": { "name": "見本 花子" },
+    "lines": [
+      { "name": "見本の焼き菓子プチギフト", "quantity": 30, "unitPrice": 216, "taxRate": 8 },
+      { "name": "見本のウェルカムボード", "quantity": 1, "unitPrice": 8800, "taxRate": 10 }
+    ],
+    "shippingFee": 800, "discount": 500, "total": 15580
+  },
+  {
+    "id": "9002", "number": "00009002", "channel": "shop", "placedAt": "2026-12-21T03:00:00Z",
+    "paymentMethod": "銀行振込", "buyer": { "name": "見本 太郎" },
+    "lines": [{ "name": "見本のペーパーアイテム", "quantity": 2, "unitPrice": 1100, "taxRate": 10 }],
+    "shippingFee": 800, "total": 3000
+  }
+]

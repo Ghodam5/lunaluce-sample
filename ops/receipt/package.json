@@ -1,0 +1,9 @@
+{
+  "name": "luna-luce-receipt",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Webの納品書・領収書（本店の注文だけ）。試作。",
+  "engines": { "node": ">=24" },
+  "scripts": { "test": "node --test", "demo": "node demo.cjs" },
+  "dependencies": { "playwright-core": "^1.55.0" }
+}

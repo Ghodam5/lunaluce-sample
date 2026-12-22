@@ -1,0 +1,14 @@
+{
+  "_provisional": ["lockNote", "shop（住所・電話）", "registrationNumber", "rounding", "feeTaxRate", "paidAtOrder", "defaultNote", "baseUrl", "linkDays"],
+  "shop": { "name": "ルナ・ルーチェ", "address": "愛知県一宮市（番地は仮）", "phone": "000-000-0000（仮）" },
+  "registrationNumber": "T0000000000000",
+  "channels": ["shop"],
+  "paidAtOrder": ["クレジットカード"],
+  "rounding": "floor",
+  "feeTaxRate": 10,
+  "defaultNote": "お品代として",
+  "lockAddressee": false,
+  "lockNote": true,
+  "baseUrl": "http://127.0.0.1:8074",
+  "linkDays": 0
+}
