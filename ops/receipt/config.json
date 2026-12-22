@@ -6,9 +6,9 @@
   "paidAtOrder": ["クレジットカード"],
   "rounding": "floor",
   "feeTaxRate": 10,
-  "defaultNote": "お品代として",
+  "defaultNote": "お品代",
   "lockAddressee": false,
-  "lockNote": true,
+  "lockNote": false,
   "baseUrl": "http://127.0.0.1:8074",
   "linkDays": 0
 }

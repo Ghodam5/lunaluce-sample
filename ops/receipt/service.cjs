@@ -86,7 +86,7 @@ function createReceipts({ file, secret, config, getOrder, renderPdf, now = () =>
       if (saved.total !== null && saved.total !== sums.total) fail('最初の発行の後で金額が変わっています。お店にお問い合わせください');
       // 固定する設定なら最初の値のまま。固定しないなら、入力があれば入れ替える。
       const choose = (locked, before, typed, fallback, label) => (locked && before !== null ? before : clean(typed || before || fallback, 40, label));
-      const addressee = choose(config.lockAddressee, saved.addressee, input.addressee, '', '宛名');
+      const addressee = choose(config.lockAddressee, saved.addressee, input.addressee, order.buyer?.name, '宛名');
       const note = choose(config.lockNote, saved.note, input.note, config.defaultNote, '但し書き');
       const no = issued(order.id) + 1;
       const pdf = await renderPdf(documentHtml({ kind: 'receipt', order, sums, addressee, note, reissue: no > 1, config, date: now() }));

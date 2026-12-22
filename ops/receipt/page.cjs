@@ -43,7 +43,7 @@ function customerPage({ token, state, config, message = '' }) {
   if (!paid) receipt = '<p>ご入金の確認後に、領収書を出せるようになります。</p>';
   else {
     const name = addressee && config.lockAddressee ? `<p>宛名：${escape(addressee)} 様</p>`
-      : `<p><label>宛名（「様」は自動で付きます）<input name="addressee" required maxlength="40" value="${escape(addressee)}"></label></p>`;
+      : `<p><label>宛名（「様」は自動で付きます）<input name="addressee" required maxlength="40" value="${escape(addressee || order.buyer?.name)}"></label></p>`;
     const memo = note && config.lockNote ? `<p>但し書き：${escape(note)}</p>`
       : `<p><label>但し書き<input name="note" maxlength="40" value="${escape(note || config.defaultNote)}"></label></p>`;
     const fixed = [config.lockAddressee && '宛名', config.lockNote && '但し書き'].filter(Boolean).join('と');

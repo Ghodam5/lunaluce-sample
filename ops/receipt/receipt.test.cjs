@@ -53,7 +53,7 @@ test('リンク：注文ごとに長い番号。知らない番号・モール�
   assert.equal(await s.receipts.link('9001'), '');
 });
 
-test('画面を開くだけでは数えない。2回目の発行から再発行の印。宛名は変えられ、但し書きは固定', async (t) => {
+test('画面を開くだけでは数えない。2回目の発行から再発行の印。宛名も但し書きも書き換えられる', async (t) => {
   const s = await setup(t);
   const p = await s.path('9001');
   await s.get(p); await s.get(p);
@@ -64,7 +64,7 @@ test('画面を開くだけでは数えない。2回目の発行から再発行�
   assert.ok(!s.printed.at(-1).includes('class="hanko"'));
   await s.post(p, { addressee: '別の名前', note: '別の但し' });
   assert.ok(s.printed.at(-1).includes('class="hanko">再発行'));
-  assert.ok(s.printed.at(-1).includes('別の名前') && !s.printed.at(-1).includes('別の但し'));
+  assert.ok(s.printed.at(-1).includes('別の名前') && s.printed.at(-1).includes('別の但し'));
   assert.deepEqual(s.receipts.history('9001').issues.map((i) => i.addressee), ['株式会社見本', '別の名前']);
   assert.equal(s.receipts.history('9001').changes[0].before, '株式会社見本');
   assert.equal(s.receipts.status('9001').issued, 2);
@@ -93,7 +93,7 @@ test('代引き・振込は入金確認まで領収書を出せない。納品�
 test('お客さんの文字はそのまま文字として載る。宛名の不備は数えない', async (t) => {
   const s = await setup(t);
   const p = await s.path('9001');
-  for (const addressee of ['', 'あ'.repeat(41), '改\n行']) assert.equal((await s.post(p, { addressee })).status, 400);
+  for (const addressee of ['  ', 'あ'.repeat(41), '改\n行']) assert.equal((await s.post(p, { addressee })).status, 400);
   assert.equal(s.receipts.status('9001').issued, 0);
   await s.post(p, { addressee: '<img src=x>' });
   assert.ok(!s.printed[0].includes('<img') && s.printed[0].includes('&#60;img'));
@@ -186,4 +186,17 @@ test('スタッフが宛名を直せる。合言葉と同じ画面からの送�
   assert.equal((await post({})).status, 401);
   assert.equal((await post({ authorization: auth, origin: 'http://else.invalid' })).status, 403);
   assert.equal(receipts.status('9001').addressee, '株式会社直し');
+});
+
+test('宛名の初期値は注文した人の名前、但し書きは「お品代」。書き換えた後は前の内容が出る', async (t) => {
+  const s = await setup(t);
+  const p = await s.path('9001');
+  const page = async () => (await s.get(p)).text();
+  assert.match(await page(), /name="addressee"[^>]*value="見本 花子"/);
+  assert.match(await page(), /name="note"[^>]*value="お品代"/);
+  await s.post(p, {});
+  assert.ok(s.printed.at(-1).includes('見本 花子 様') && s.printed.at(-1).includes('但し お品代<br>'));
+  await s.post(p, { addressee: '株式会社見本', note: '記念品代' });
+  assert.match(await page(), /value="株式会社見本"/);
+  assert.match(await page(), /value="記念品代"/);
 });
