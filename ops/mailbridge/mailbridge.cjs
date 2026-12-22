@@ -15,7 +15,7 @@ const RULES = [
   ['complaint', /broken|damag|defect|late|not (?:yet )?(?:arrived|received)|refund|complain|disappoint|不良|破損|壊れ|遅れ|届かない|返金|クレーム/i],
   ['nameire', /\bname\b|spell|engrav|embroider|initial|名入れ|綴り|刺しゅう|刺繍|イニシャル|文字/i],
   ['order', /order|shipping|deliver|tracking|invoice|\bship|注文|発送|送り状|届く|配送/i],
-  ['inquiry', /\?|question|how (?:do|can|much|long)|price|size|available|教えて|問い合わせ|質問|いくら|いつ/i],
+  ['inquiry', /\?|？|question|how (?:do|can|much|long)|price|size|available|教えて|問い合わせ|質問|いくら|いつ/i],
 ];
 
 function classify(subject = '', body = '') {
@@ -50,6 +50,7 @@ function maskPersonal(text = '', knownNames = []) {
   };
   let out = text;
   for (const name of knownNames.filter(Boolean)) {
+    if (!out.includes(name)) continue; // 文にない名前の伏せ字は作らない（訳のあと「壊れた」と誤判定するため）
     out = out.split(name).join(put('NAME', name));
   }
   out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (m) => put('EMAIL', m));

@@ -67,3 +67,8 @@ test('pipeline translates foreign mail only, and sends masked text to the transl
   assert.equal(ja.translated, false);
   assert.equal(ja.category, 'inquiry');
 });
+
+require('node:test').test('文にない名前は伏せ字の対応表に入れない', () => {
+  const { maskPersonal } = require('./mailbridge.cjs');
+  require('node:assert').deepStrictEqual(maskPersonal('こんにちは', ['山田']).map, {});
+});
