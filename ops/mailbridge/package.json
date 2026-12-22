@@ -1,0 +1,12 @@
+{
+  "name": "luna-luce-mailbridge",
+  "private": true,
+  "version": "0.1.0",
+  "description": "MailBridge: classify and translate inbound mail, return a tagged copy. Sends nothing, stores nothing.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "imapflow": "^1.7.8"
+  }
+}

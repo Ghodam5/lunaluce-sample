@@ -1,0 +1,7 @@
+{
+  "name": "luna-luce-shipdate",
+  "private": true,
+  "version": "0.1.0",
+  "description": "出荷日の逆算：式の日・お届け希望日から、作る日と出す日を出す。何も送らず、何も保存しない。",
+  "scripts": { "test": "node --test", "demo": "node demo.cjs" }
+}

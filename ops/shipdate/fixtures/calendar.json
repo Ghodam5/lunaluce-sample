@@ -1,0 +1,13 @@
+{
+  "schema": "luna-oms-calendar/1",
+  "revision": 1,
+  "updatedAt": "2026-12-22T00:00:00.000Z",
+  "updatedBy": "test",
+  "days": {
+    "weekly": [0, 6],
+    "on": [],
+    "off": [],
+    "am": [],
+    "long": [{ "id": "new-year", "name": "お正月休み（架空の試験用）", "from": "2026-12-29", "to": "2027-01-04" }]
+  }
+}
