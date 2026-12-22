@@ -1,0 +1,13 @@
+{
+  "_provisional": ["shippingFee", "allowCashOnDelivery", "maxParcels", "nameKeys", "refSeparator"],
+  "shippingFee": {
+    "_note": "mode: none=分けても追加の送料なし / per_extra_parcel=2便目から1便ごとに amount 円。chargeReasons にある理由のときだけ請求する。",
+    "mode": "none",
+    "amount": 0,
+    "chargeReasons": ["お客さんの希望"]
+  },
+  "allowCashOnDelivery": false,
+  "maxParcels": 5,
+  "nameKeys": ["名入れのお名前"],
+  "refSeparator": "-"
+}
