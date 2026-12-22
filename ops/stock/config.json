@@ -1,6 +1,5 @@
 {
   "_provisional": [
-    "permissions.accounts（ログイン名ごとの権限の足し引き。まだ空なので、訂正は誰も確定できない）",
     "syncMinutes",
     "resendMinutes",
     "safetyPercent（少なめに出す割合。0＝そのまま）",
@@ -9,8 +8,5 @@
   "syncMinutes": 5,
   "resendMinutes": 60,
   "safetyPercent": 0,
-  "orderOnlyQuantity": 99,
-  "permissions": {
-    "accounts": {}
-  }
+  "orderOnlyQuantity": 99
 }

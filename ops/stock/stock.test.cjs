@@ -9,7 +9,11 @@ const { makeServer } = require('./server.cjs');
 const config = require('./config.json');
 const data = require('./sample-data.json');
 
-function setup(t, { conf = {}, ledger } = {}) {
+const APPROVE = ['stock.count.approve', 'correction.approve.stock', 'correction.approve.order'];
+// 架空の管理者 admin が権限を付ける。
+const grant = (store, account, permission, action = 'add') => store.changePermission({ by: 'admin', role: 'admin', account, permission, action });
+
+function setup(t, { conf = {}, ledger, supers = ['super1', 'super2'] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stock-'));
   const clock = { at: new Date('2026-12-22T09:00:00+09:00') };
   const store = createStock({ file: path.join(dir, 's.db'), config: { ...config, ...conf }, now: () => clock.at, ledger });
@@ -19,6 +23,7 @@ function setup(t, { conf = {}, ledger } = {}) {
     for (const p of data.products) store.saveProduct(p);
     for (const c of data.codes) store.mapCode(...c);
   }
+  for (const account of supers) for (const p of APPROVE) grant(store, account, p);
   const m = (code) => store.materials().find((x) => x.code === code);
   const sentTo = [];
   const adapters = Object.fromEntries(['shop', 'rakuten', 'yahoo'].map((c) => [c, { setStock: async (sku, qty) => sentTo.push(`${c}/${sku}=${qty}`) }]));
@@ -279,12 +284,46 @@ test('発注リスト：線を切ったら出る。発注中の分があれば�
   assert.deepEqual([s.m('SWEETS').stock, s.m('SWEETS').onOrder], [40, 0]);
 });
 
-test('棚卸し：数えた物だけ直す。理由と担当は必須', (t) => {
+test('棚卸し：出しただけでは変わらず承認待ち。承認で差の分だけ変わる', (t) => {
   const s = setup(t);
-  const id = s.m('BOX-L').id;
-  assert.throws(() => s.store.stocktake({ [id]: 70 }, { reason: '', by: '佐藤' }), /理由/);
-  assert.equal(s.store.stocktake({ [id]: 70, [s.m('BOX-S').id]: '' }, { reason: '数え直し', by: '佐藤' }), 1);
-  assert.deepEqual([s.m('BOX-L').stock, s.m('BOX-S').stock], [70, 300]);
+  const id = s.m('SEAL').id;
+  assert.throws(() => s.store.submitCount({ [id]: 970 }, { reason: '', by: 'hanako' }), /理由/);
+  const c = s.store.submitCount({ [id]: 970, [s.m('BOX-S').id]: '' }, { reason: '数え直し', by: 'hanako' });
+  assert.equal(s.m('SEAL').stock, 1000);
+  assert.match(s.store.problems().join(), /棚卸しが1件、承認待ち/);
+  assert.throws(() => s.store.submitCount({ [id]: 960 }, { reason: 'x', by: 'taro' }), /承認待ちの棚卸し/);
+  for (const by of ['hanako', 'admin', 'taro']) assert.throws(() => s.store.decideCount(c, { by, approve: true }), /権限/);
+  s.store.receive(id, 50); // 数えた後の入荷は残る
+  assert.equal(s.store.decideCount(c, { by: 'super1', approve: true }), true);
+  assert.equal(s.store.decideCount(c, { by: 'super2', approve: true }), false);
+  assert.equal(s.m('SEAL').stock, 1020);
+  const [log] = s.store.countRequests();
+  assert.deepEqual([log.by, log.decidedBy, log.status, log.lines.length], ['hanako', 'super1', 'approved', 1]);
+});
+
+test('棚卸し：数えた本人は承認できない。却下は何も変えない', (t) => {
+  const s = setup(t);
+  const id = s.m('SEAL').id;
+  const c = s.store.submitCount({ [id]: 900 }, { reason: '数え直し', by: 'super1' });
+  assert.throws(() => s.store.decideCount(c, { by: 'super1', approve: true }), /自分が数えた/);
+  assert.equal(s.store.decideCount(c, { by: 'super2', approve: false }), true);
+  assert.equal(s.m('SEAL').stock, 1000);
+  s.store.decideCount(s.store.submitCount({ [id]: 900 }, { reason: '再', by: 'super1' }), { by: 'super2', approve: true });
+  assert.equal(s.m('SEAL').stock, 900);
+});
+
+test('権限の付け外しは管理者だけ。誰が誰に何をしたかが残り、すぐ反映される', (t) => {
+  const s = setup(t, { supers: [] });
+  const change = (by, role, action = 'add') => s.store.changePermission({ by, role, account: 'super1', permission: 'stock.count.approve', action });
+  for (const [by, role] of [['hanako', 'staff'], ['super1', 'staff'], ['sagyo', 'worker'], ['', 'admin']]) assert.throws(() => change(by, role), /管理者/);
+  assert.deepEqual([s.store.can('super1', 'stock.count.approve'), s.store.permissionHistory().length], [false, 0]);
+  assert.equal(change('senmu', 'admin'), true);
+  assert.equal(change('senmu', 'admin'), false); // 変わらない操作は残さない
+  assert.equal(s.store.can('super1', 'stock.count.approve'), true);
+  assert.equal(change('yoshi', 'admin', 'remove'), true);
+  assert.equal(s.store.can('super1', 'stock.count.approve'), false);
+  assert.deepEqual(s.store.permissionHistory().map((h) => [h.by, h.account, h.permission, h.action]), [['yoshi', 'super1', 'stock.count.approve', 'remove'], ['senmu', 'super1', 'stock.count.approve', 'add']]);
+  assert.throws(() => grant(s.store, 'super1', 'correction.approv'), /知らない権限/);
 });
 
 test('対応表にない商品は知らせる。台帳にない番号・無い材料・回るセットは登録できない', (t) => {
@@ -321,9 +360,6 @@ test('画面と入口：OMSのログインと合言葉が要る。よそのペ�
 
 
 const boss = { by: 'super1', approve: true };
-const APPROVE = { add: ['correction.approve.stock', 'correction.approve.order'] };
-const SUPERS = { super1: APPROVE, super2: APPROVE };
-config.permissions = { accounts: SUPERS }; // 架空のアカウント
 const record = (s, kind) => s.store.correctable().find((r) => r.kind === kind);
 
 test('訂正：申請→確定。元の記録は残り、直した数で材料と取り置きが合う', (t) => {
@@ -344,7 +380,6 @@ test('訂正：申請→確定。元の記録は残り、直した数で材料�
   assert.deepEqual([log.before.products['DEMO-CLOCK'], log.after.products['DEMO-CLOCK'], log.reason, log.requestedBy, log.decidedBy, log.status], [5, 2, '5と2の打ち間違い', 'hanako', 'super1', 'approved']);
 });
 
-const withAccounts = (more) => ({ conf: { permissions: { accounts: { ...SUPERS, ...more } } } });
 const failRecord = (s) => {
   s.order('A', 'r-clock-01', 2);
   s.store.spoil('A', { run: 'f', material: 'SEAL', quantity: 9, reason: '印刷ずれ', by: 'hanako' });
@@ -371,7 +406,7 @@ test('訂正：一般ユーザーと、権限を付けていない管理者は�
 
 test('発注済みを取り消す訂正は本人では確定できない。別の確定権限者がいなければ保留', (t) => {
   for (const others of [false, true]) {
-    const s = setup(t, others ? {} : { conf: { permissions: { accounts: { super1: APPROVE } } } });
+    const s = setup(t, others ? {} : { supers: ['super1'] });
     pressed(s);
     const id = orderFix(s, 'super1');
     assert.throws(() => s.store.decideCorrection(id, { by: 'super1', approve: true }), /本人では確定できません/);
@@ -384,20 +419,18 @@ test('発注済みを取り消す訂正は本人では確定できない。別�
 });
 
 test('権限はアカウントごと。外した後は確定できない。在庫と発注記録は別', (t) => {
-  const s = setup(t, withAccounts({ saburo: { add: ['correction.approve.stock'] }, hanako: { remove: ['stock.count'] } }));
+  const s = setup(t);
+  grant(s.store, 'saburo', 'correction.approve.stock');
+  grant(s.store, 'hanako', 'stock.count', 'remove');
   assert.deepEqual([s.store.can('hanako', 'stock.count'), s.store.can('hanako', 'correction.request'), s.store.can('taro', 'stock.count')], [false, true, true]);
+  assert.throws(() => s.store.submitCount({ [s.m('SEAL').id]: 1 }, { reason: 'x', by: 'hanako' }), /権限/);
   const stockFix = failRecord(s);
   pressed(s);
   const fix = orderFix(s, 'hanako');
   assert.throws(() => s.store.decideCorrection(fix, { by: 'saburo', approve: true }), /権限/);
-  // super2 の確定権限を外して、同じ記録を開き直す
-  const reopened = createStock({ file: s.file, config: { ...config, permissions: { accounts: { super1: APPROVE, super2: { remove: APPROVE.add } } } } });
-  assert.throws(() => reopened.decideCorrection(stockFix, { by: 'super2', approve: true }), /権限/);
-  assert.throws(() => reopened.decideCorrection(fix, { by: 'super2', approve: true }), /権限/);
-  assert.throws(() => reopened.decideCorrection(stockFix, { by: 'saburo', approve: true }), /権限/); // 開き直した設定に saburo はいない
-  reopened.close();
+  for (const p of APPROVE) grant(s.store, 'super2', p, 'remove');
+  for (const id of [stockFix, fix]) assert.throws(() => s.store.decideCorrection(id, { by: 'super2', approve: true }), /権限/);
   assert.equal(s.store.decideCorrection(stockFix, { by: 'saburo', approve: true }), true);
-  assert.throws(() => setup(t, withAccounts({ x: { add: ['correction.approv'] } })), /知らない権限/);
 });
 
 test('訂正：棚卸しで数えた後は棚を動かさない。却下は何も変えない', (t) => {
@@ -405,7 +438,8 @@ test('訂正：棚卸しで数えた後は棚を動かさない。却下は何�
   s.order('A', 'r-clock-01', 2);
   s.store.spoil('A', { run: 'f', material: 'SEAL', quantity: 9, reason: '印刷ずれ', by: 'hanako' });
   s.clock.at = new Date('2026-12-22T10:00:00+09:00');
-  s.store.stocktake({ [s.m('SEAL').id]: 999 }, { reason: '数え直し', by: 'hanako' });
+  const counted = s.store.submitCount({ [s.m('SEAL').id]: 999 }, { reason: '数え直し', by: 'hanako' });
+  s.store.decideCount(counted, { by: 'super1', approve: true });
   const fl = record(s, 'fail');
   const ask = () => s.store.requestCorrection({ owner: fl.owner, run: fl.run, value: 1, reason: '打ち間違い', by: 'hanako' });
   s.store.decideCorrection(ask(), { ...boss, approve: false });
@@ -453,7 +487,7 @@ test('訂正の画面：担当はログイン名。確定の欄は管理者だ�
   assert.match(await view(staff), /発注は取り消されません/);
   assert.match(await view(staff), /ログイン中：hanako/);
   assert.match(await view(admin), /確定できるのは super1、super2 だけ/);
-  for (const p of ['/', '/production', '/count', '/products', '/corrections']) assert.doesNotMatch(await (await fetch(base + p, { headers: admin })).text(), /\$\{/);
+  for (const p of ['/', '/production', '/count', '/products', '/corrections', '/permissions']) assert.doesNotMatch(await (await fetch(base + p, { headers: admin })).text(), /\$\{/);
   assert.doesNotMatch(await view(staff), /corrections\/decide/);
   assert.match(await view(admin), /corrections\/decide/);
   assert.equal((await post('/corrections/decide', staff, { id: c.id, decision: 'approve' })).status, 400);
@@ -463,7 +497,8 @@ test('訂正の画面：担当はログイン名。確定の欄は管理者だ�
 });
 
 test('画面：権限を外したアカウントは、その作業を送れない', async (t) => {
-  const s = setup(t, withAccounts({ hanako: { remove: ['stock.count', 'correction.request'] } }));
+  const s = setup(t);
+  for (const p of ['stock.count', 'correction.request']) grant(s.store, 'hanako', p, 'remove');
   const server = makeServer({ store: s.store, adapters: s.adapters, apiToken: 'p'.repeat(32) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => new Promise((r) => server.close(r)));
@@ -472,5 +507,22 @@ test('画面：権限を外したアカウントは、その作業を送れな�
   assert.equal((await count('hanako')).status, 403);
   assert.equal(s.m('SEAL').stock, 1000);
   assert.equal((await count('taro')).status, 303);
+  assert.equal(s.m('SEAL').stock, 1000); // 出しただけでは変わらない
+  const post = (p, user, role, body) => fetch(base + p, { method: 'POST', redirect: 'manual', headers: { 'x-oms-user': user, 'x-oms-role': role, origin: base }, body: new URLSearchParams(body) });
+  const view = async (p, user, role) => (await fetch(base + p, { headers: { 'x-oms-user': user, 'x-oms-role': role } })).text();
+  const id = s.store.countRequests()[0].id;
+  assert.match(await view('/count', 'super1', 'staff'), /count\/decide/);
+  assert.doesNotMatch(await view('/count', 'taro', 'staff'), /count\/decide/);
+  assert.equal((await post('/count/decide', 'taro', 'staff', { id, decision: 'approve' })).status, 400);
+  assert.equal((await post('/count/decide', 'super1', 'staff', { id, decision: 'approve' })).status, 303);
   assert.equal(s.m('SEAL').stock, 5);
+  const add = { account: 'taro', permission: 'stock.count.approve', permissionAction: 'add' };
+  assert.equal((await post('/permissions', 'super1', 'staff', add)).status, 400);
+  assert.equal(s.store.can('taro', 'stock.count.approve'), false);
+  assert.doesNotMatch(await view('/permissions', 'super1', 'staff'), /name="account"/);
+  assert.equal((await post('/permissions', 'senmu', 'admin', add)).status, 303);
+  assert.equal(s.store.can('taro', 'stock.count.approve'), true);
+  const page = await view('/permissions', 'senmu', 'admin');
+  assert.match(page, /senmu<\/td><td>taro<\/td><td>棚卸しの承認<\/td><td>付けた/);
+  assert.doesNotMatch(page, /\$\{/);
 });
