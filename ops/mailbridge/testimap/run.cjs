@@ -34,6 +34,8 @@ const sources = async (c, path) => {
     drafts: (await sources(store, 'INBOX.Drafts')).length,
   });
   const args = { store, check, translate: fakeTranslate(), storeAddress: STORE, checkAddress: CHECK };
+  // The store's server has UIDPLUS but no MOVE: TEST_NO_MOVE=1 exercises that fallback.
+  if (process.env.TEST_NO_MOVE) store.capabilities.delete('MOVE');
   const step = (name) => console.log('ok -', name);
   try {
     await check.mailboxCreate('INBOX.MailBridge');
@@ -54,11 +56,13 @@ const sources = async (c, path) => {
     step('dry run changes nothing and lists the 2 marked drafts');
 
     // Failure just before the move: nothing is lost, and the next run does not create a second copy.
-    const move = store.messageMove.bind(store);
-    store.messageMove = async () => { throw new Error('injected'); };
+    // With MOVE the move itself fails; without it, the copy silently fails (the dangerous case).
+    const name = process.env.TEST_NO_MOVE ? 'messageCopy' : 'messageMove';
+    const original = store[name].bind(store);
+    store[name] = async () => false;
     const failed = await translateDrafts({ ...args, write: true });
-    store.messageMove = move;
-    assert.ok(failed.some((r) => /injected/.test(r.reason)));
+    store[name] = original;
+    assert.ok(failed.some((r) => /残す|失敗/.test(r.reason || '')));
     assert.equal((await sources(store, 'INBOX.Drafts')).length, before.drafts + 1);
     step('failure before the move keeps the Japanese draft');
 

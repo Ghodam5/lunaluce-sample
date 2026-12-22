@@ -47,6 +47,28 @@ async function appendOnce(client, path, source, raw, flags, now) {
   return true;
 }
 
+// Move one draft aside without ever losing it. Without the MOVE command, imapflow's own fallback removes
+// the original even when the copy failed, so copy, read the copy back, and only then remove the original.
+async function moveAside(client, from, to, uid, raw) {
+  if (client.capabilities.has('MOVE')) {
+    const moved = await withMailbox(client, from, false, () => client.messageMove(uid, to, { uid: true }));
+    if (!moved) throw new Error('控えへの移動に失敗');
+    return;
+  }
+  const kept = () => withMailbox(client, to, true, async () => {
+    if (!client.mailbox.exists) return false;
+    let found = false;
+    for await (const m of client.fetch('1:*', { source: true })) found ||= m.source.toString('utf8') === raw;
+    return found;
+  });
+  if (!(await kept())) {
+    await withMailbox(client, from, false, () => client.messageCopy(uid, to, { uid: true }));
+    if (!(await kept())) throw new Error('控えへの複写を確認できないので、元の下書きは残す');
+  }
+  const removed = await withMailbox(client, from, false, () => client.messageDelete(uid, { uid: true }));
+  if (!removed) throw new Error('控えは作れたが、元の下書きを移せなかった');
+}
+
 // store = the account whose drafts are translated. check = the MailBridge account (copies and back-translations).
 async function translateDrafts({ store, check, write, translate, storeAddress, checkAddress, knownNames = [], now = new Date(), minAgeMs = MIN_AGE_MS }) {
   const drafts = await findDrafts(store);
@@ -90,8 +112,8 @@ async function translateDrafts({ store, check, write, translate, storeAddress, c
         // Move only if the draft is still the one that was translated.
         const current = await store.fetchOne(uid, { source: true }, { uid: true });
         if (current?.source?.toString('utf8') !== raw) throw new Skip('訳している間に下書きが変わった');
-        if (!(await store.messageMove(uid, backup, { uid: true }))) throw new Error('控えへの移動に失敗');
       });
+      await moveAside(store, drafts.path, backup, uid, raw);
       row.done = true;
     } catch (error) {
       if (!report.includes(row)) report.push(row);
