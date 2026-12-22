@@ -1,0 +1,125 @@
+'use strict';
+// 社内の人の画面と、OMSから呼ぶ入口。画面は Basic 認証、入口は Bearer の合言葉。
+const http = require('node:http');
+const crypto = require('node:crypto');
+const { UserError, CHANNELS } = require('./stock.cjs');
+
+const escape = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const same = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
+const field = (label, name, value = '', extra = '') => `<label>${label} <input name="${name}" value="${escape(value)}" ${extra}></label>`;
+const check = (label, name, value, on) => `<label class="c"><input type="checkbox" name="${name}" value="${escape(value)}"${on ? ' checked' : ''}> ${escape(label)}</label>`;
+const form = (action, inner, button) => `<form method="post" action="${action}">${inner}<button>${button}</button></form>`;
+const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escape(value)}">`;
+const num = (name, label, value = '') => `<input name="${name}" type="number" min="0" value="${escape(value)}" aria-label="${escape(label)}" style="width:6em">`;
+
+const layout = (title, body, message = '') => `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style>
+body{font-family:system-ui,sans-serif;margin:0 auto;max-width:960px;padding:12px;line-height:1.6}table{border-collapse:collapse;width:100%;display:block;overflow-x:auto}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}
+.low{background:#fde2e2}label{display:block;margin:6px 0}label.c{display:inline-block;margin-right:12px}input,textarea,select{font:inherit;padding:4px}button{font:inherit;padding:4px 14px}.note{background:#fff0c2;padding:6px;margin:4px 0}details{margin:8px 0}</style></head><body>
+<nav><a href="/">材料と発注</a>　<a href="/count">棚卸し</a>　<a href="/products">商品・お店のコード</a></nav><h1>${escape(title)}</h1>${message ? `<p class="note">${escape(message)}</p>` : ''}${body}</body></html>`;
+
+const materialForm = (m = {}) => form('/material', `${field('材料の番号', 'code', m.code, `required maxlength="64"${m.code ? ' readonly' : ''}`)}${field('名前', 'name', m.name, 'required maxlength="60"')}
+  <div>${check('食品（キャンセル・返品でも戻さない）', 'food', '1', m.food)}${check('取り寄せ（注文が来てから発注。残りが0でも売り切れにしない）', 'mode', 'order', m.mode === 'order')}</div>
+  ${m.code ? '' : field('今の数', 'stock', 0, 'type="number" min="0"')}${field('この数を切ったら発注', 'reorderPoint', m.reorderPoint ?? 0, 'type="number" min="0"')}${field('いつもの発注量', 'reorderQty', m.reorderQty ?? 0, 'type="number" min="0"')}
+  ${field('仕入れ先', 'supplier', m.supplier, 'maxlength="60"')}${field('届くまでの日数', 'leadDays', m.leadDays ?? 0, 'type="number" min="0"')}`, '保存');
+
+function mainPage(store, message) {
+  const list = store.reorderList();
+  const low = new Set(list.map((m) => m.id));
+  return layout('材料と発注', `${store.problems().map((p) => `<p class="note">${escape(p)}</p>`).join('')}
+    <h2>発注するもの</h2>${list.length ? `<table><tr><th>材料</th><th>数</th><th>仕入れ先</th><th>届くまで</th><th>発注済み</th><th>発注した</th></tr>${list.map((m) =>
+      `<tr><td>${escape(m.name)}</td><td>${m.qty || '未設定'}</td><td>${escape(m.supplier)}</td><td>${m.leadDays}日</td><td>${m.onOrder}</td><td>${form('/ordered', `${hidden('id', m.id)}${num('qty', '発注した数', m.qty)}`, '発注した')}</td></tr>`).join('')}</table>` : '<p>今はありません。</p>'}
+    <h2>材料</h2><table><tr><th>番号</th><th>名前</th><th>棚の数</th><th>注文の取り置き</th><th>使える数</th><th>発注中</th><th>届いた</th></tr>${store.materials().map((m) =>
+      `<tr${low.has(m.id) ? ' class="low"' : ''}><td>${escape(m.code)}</td><td>${escape(m.name)}${m.food ? '（食品）' : ''}${m.mode === 'order' ? '（取り寄せ）' : ''}</td><td>${m.stock}</td><td>${m.reserved}</td><td>${m.available}</td><td>${m.onOrder}</td><td>${form('/receive', `${hidden('id', m.id)}${num('qty', '届いた数')}`, '入荷')}</td></tr>`).join('')}</table>
+    ${store.materials().map((m) => `<details><summary>「${escape(m.name)}」を直す</summary>${materialForm(m)}</details>`).join('')}<details><summary>材料を足す</summary>${materialForm()}</details>`, message);
+}
+
+const countPage = (store, message) => layout('棚卸し', `<p>数えた材料だけ入れてください。空欄は変えません。</p>${form('/count', `<table><tr><th>番号</th><th>名前</th><th>今の記録</th><th>数えた数</th></tr>${store.materials().map((m) =>
+  `<tr><td>${escape(m.code)}</td><td>${escape(m.name)}</td><td>${m.stock}</td><td>${num(`m${m.id}`, `${m.name}の数えた数`)}</td></tr>`).join('')}</table>${field('直した理由（必須）', 'reason', '', 'required maxlength="100"')}${field('担当', 'by', '', 'required maxlength="40"')}`, '数を合わせる')}`, message);
+
+// 中身は1行に「材料の番号 数」か「商品:商品番号 数」。
+const partsText = (parts) => parts.map((p) => `${p.product ? `商品:${p.product}` : p.material} ${p.qty}`).join('\n');
+const parseParts = (value) => value.split(/\n/).map((s) => s.trim()).filter(Boolean).map((line) => {
+  const [key, qty] = line.split(/[\s　]+/);
+  return key.startsWith('商品:') ? { product: key.slice(3), qty: qty ?? 1 } : { material: key, qty: qty ?? 1 };
+});
+const productForm = (p = {}) => form('/product', `${field('商品番号（台帳の番号）', 'code', p.code, `required maxlength="64"${p.code ? ' readonly' : ''}`)}${field('商品名', 'name', p.name, 'required maxlength="80"')}
+  <label>1つ作るのに使うもの（1行に「材料の番号 数」。セットは「商品:商品番号 数」）<br><textarea name="parts" rows="4" cols="40">${escape(partsText(p.parts || []))}</textarea></label>`, '保存');
+
+function productsPage(store, message) {
+  const codes = store.codes();
+  return layout('商品・お店のコード', `${store.products().map((p) => {
+    const q = store.quantities(p.code);
+    return `<details><summary>${escape(p.code)}　${escape(p.name)}：${q ? Object.entries(q).map(([c, n]) => `${CHANNELS[c]} ${n}`).join('／') : '中身が未登録'}</summary>${productForm(p)}
+      <p>お店のコード：${codes.filter((c) => c.product === p.code).map((c) => `${CHANNELS[c.channel]} ${escape(c.sku)}`).join('、')}</p>
+      ${form('/code', `${hidden('product', p.code)}<label>お店 <select name="channel">${Object.entries(CHANNELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>${field('そのお店の商品コード', 'sku', '', 'required maxlength="100"')}`, 'コードを足す')}
+      <p>お店ごとの割合（％）。全部空欄なら分けず、全店が同じ数。</p>${form('/ratios', `${hidden('product', p.code)}${Object.entries(CHANNELS).map(([k, v]) => `${v} ${num(k, `${v}の割合`, p.ratios?.[k] ?? '')}`).join('　')} `, '割合を保存')}</details>`;
+  }).join('')}<details><summary>商品を足す</summary>${productForm()}</details>`, message);
+}
+
+function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () => {} }) {
+  for (const t of [staffToken, apiToken]) if (!t || t.length < 32) throw new Error('32文字以上の合言葉が必要です');
+  const read = (req) => new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => { size += c.length; if (size > 200000) { reject(new UserError('大きすぎます')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+  const reply = (res, status, body, type = 'text/html; charset=utf-8', extra = {}) => {
+    res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', ...extra });
+    res.end(body);
+  };
+  const json = (res, body) => reply(res, 200, JSON.stringify(body), 'application/json');
+  const pages = { '/': mainPage, '/count': countPage, '/products': productsPage };
+
+  return http.createServer(async (req, res) => {
+    const api = req.url.startsWith('/api/');
+    try {
+      const url = new URL(req.url, 'http://local');
+      if (api) {
+        if (!same((req.headers.authorization || '').replace(/^Bearer /, ''), apiToken)) return reply(res, 401, 'unauthorized', 'text/plain');
+        if (req.method === 'GET' && url.pathname === '/api/reorder') return json(res, { items: store.reorderList() });
+        if (req.method !== 'POST') return reply(res, 404, 'not found', 'text/plain');
+        let data;
+        try { data = JSON.parse(await read(req)); } catch { throw new UserError('JSONが読めません'); }
+        if (url.pathname === '/api/orders') return json(res, store.order(data));
+        if (url.pathname === '/api/made') return json(res, { changed: store.made(String(data.id)) });
+        if (url.pathname === '/api/cancel') return json(res, { changed: store.cancel(String(data.id)) });
+        if (url.pathname === '/api/imported') { store.markImported(data.channel); return json(res, { ok: true }); }
+        if (url.pathname === '/api/sync') return json(res, { results: await store.sync(adapters) });
+        return reply(res, 404, 'not found', 'text/plain');
+      }
+      const password = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString('utf8').split(':').slice(1).join(':');
+      if (!same(password, staffToken)) return reply(res, 401, 'パスワードが必要です', 'text/plain; charset=utf-8', { 'WWW-Authenticate': 'Basic realm="oms-stock", charset="UTF-8"' });
+      if (req.method === 'GET') {
+        const page = pages[url.pathname];
+        return page ? reply(res, 200, page(store, url.searchParams.has('done') ? '保存しました' : '')) : reply(res, 404, layout('見つかりません', ''));
+      }
+      if (req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) return reply(res, 403, 'forbidden', 'text/plain');
+      const f = new URLSearchParams(await read(req));
+      const g = (name) => f.get(name) ?? '';
+      let back = '/';
+      if (url.pathname === '/material') store.saveMaterial({ code: g('code'), name: g('name'), food: f.has('food'), mode: g('mode'), stock: g('stock'), reorderPoint: g('reorderPoint'), reorderQty: g('reorderQty'), supplier: g('supplier'), leadDays: g('leadDays') });
+      else if (url.pathname === '/ordered') store.ordered(Number(g('id')), g('qty'));
+      else if (url.pathname === '/receive') store.receive(Number(g('id')), g('qty'));
+      else if (url.pathname === '/count') {
+        store.stocktake(Object.fromEntries([...f].filter(([k]) => /^m\d+$/.test(k)).map(([k, v]) => [k.slice(1), v])), { reason: g('reason'), by: g('by') });
+        back = '/count';
+      } else if (['/product', '/code', '/ratios'].includes(url.pathname)) {
+        if (url.pathname === '/product') store.saveProduct({ code: g('code'), name: g('name'), parts: parseParts(g('parts')) });
+        else if (url.pathname === '/code') store.mapCode(g('channel'), g('sku'), g('product'));
+        else store.setRatios(g('product'), Object.fromEntries(Object.keys(CHANNELS).map((c) => [c, g(c)])));
+        back = '/products';
+      } else return reply(res, 404, layout('見つかりません', ''));
+      res.writeHead(303, { Location: `${back}?done=1` });
+      return res.end();
+    } catch (error) {
+      const known = error instanceof UserError;
+      if (!known) onError(error);
+      const message = known ? error.message : 'エラーが起きました';
+      return api ? reply(res, known ? 400 : 500, JSON.stringify({ error: message }), 'application/json') : reply(res, known ? 400 : 500, layout('できませんでした', '<p><a href="/">最初に戻る</a></p>', message));
+    }
+  });
+}
+
+module.exports = { makeServer };
