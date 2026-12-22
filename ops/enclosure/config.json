@@ -1,0 +1,15 @@
+{
+  "_provisional": ["残りの少ない数（low）", "初めの残りの数", "channelMap", "yahoo・amazonの条件", "楽天クーポンの期限と条件", "当てはまる条件は一番上の1つ＋「追加」の条件を全部", "手入力の注文（MANUAL）は自動で決めない"],
+  "channelMap": { "WELCART": "shop", "RAKUTEN": "rakuten", "YAHOO": "yahoo", "AMAZON": "amazon" },
+  "seedItems": [
+    { "key": "line", "name": "LINEの案内", "shopOnly": true, "stock": 0, "low": 50 },
+    { "key": "shopCoupon", "name": "本店クーポン", "shopOnly": true, "coupon": true, "stock": 0, "low": 50 },
+    { "key": "card", "name": "お礼カード", "channels": ["shop", "rakuten", "yahoo", "amazon"], "stock": 0, "low": 50 },
+    { "key": "rakutenCoupon", "name": "楽天店で使えるクーポン", "channels": ["rakuten"], "coupon": true, "stock": 0, "low": 50 }
+  ],
+  "seedRules": [
+    { "name": "本店の注文", "priority": 10, "channels": ["shop"], "items": ["line", "shopCoupon"] },
+    { "name": "楽天の注文", "priority": 20, "channels": ["rakuten"], "items": ["card", "rakutenCoupon"] },
+    { "name": "Yahoo・Amazonの注文（仮）", "priority": 30, "channels": ["yahoo", "amazon"], "items": ["card"] }
+  ]
+}

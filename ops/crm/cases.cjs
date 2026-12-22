@@ -18,7 +18,7 @@ const NO_REPLY = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce)/i;
 const jst = (date) => new Date(date.getTime() + 9 * 3600e3).toISOString();
 const hasJapanese = (s) => /[\u3040-\u30ff\u3400-\u9fff]/.test(s);
 
-function createCases(db, { config, customers, translate = null, send, now = () => new Date() }) {
+function createCases(db, { config, customers, translate = null, send, now = () => new Date(), digestSections = [] }) {
   const at = () => now().toISOString();
   const get = (id) => db.prepare('SELECT * FROM cases WHERE id = ?').get(id) || fail('対応記録が見つかりません');
   const addMessage = (caseId, m) => Number(db.prepare('INSERT INTO messages(case_id, at, kind, by, text, ja, external_id, state) VALUES (?,?,?,?,?,?,?,?)')
@@ -353,10 +353,12 @@ function createCases(db, { config, customers, translate = null, send, now = () =
     if (dayState(calendar().days, day) === 'off' || Number(local.slice(11, 13)) < config.digestHour) return null;
     const late = list().filter((c) => c.overdue);
     const { warning } = calendar();
-    if (!late.length || db.prepare('INSERT OR IGNORE INTO digests VALUES (?, ?)').run(day, at()).changes !== 1) return null;
+    // ほかのブロックが足す行（封入物の残りなど）。
+    const extra = digestSections.flatMap((section) => section());
+    if ((!late.length && !extra.length) || db.prepare('INSERT OR IGNORE INTO digests VALUES (?, ?)').run(day, at()).changes !== 1) return null;
     const mail = {
-      to: config.notify, subject: `返事待ちが${late.length}件あります（${day}）`,
-      text: late.map((c) => `・対応${c.id} ${c.customerName}／${c.category}／${c.assignee || '担当なし'}／${c.subject}`).join('\n') + (warning ? `\n\n※${warning}` : ''),
+      to: config.notify, subject: late.length ? `返事待ちが${late.length}件あります（${day}）` : `朝のお知らせ（${day}）`,
+      text: [...late.map((c) => `・対応${c.id} ${c.customerName}／${c.category}／${c.assignee || '担当なし'}／${c.subject}`), ...extra].join('\n') + (warning ? `\n\n※${warning}` : ''),
     };
     return { mail, state: await send(mail) };
   }

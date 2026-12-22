@@ -1,0 +1,155 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createEnclosures } = require('./enclosure.cjs');
+const { makeServer } = require('./server.cjs');
+const config = require('./config.json');
+const samples = require('./sample-orders.json');
+
+function setup(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'enc-'));
+  const clock = { at: new Date('2026-12-22T01:00:00Z') };
+  const store = createEnclosures({ file: path.join(dir, 'e.db'), config, now: () => clock.at });
+  t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const byName = (name) => store.items().find((i) => i.name === name);
+  const names = (id) => store.view(id).items.map((i) => i.name);
+  const [shop, rakuten, yahoo] = samples.map((o) => store.assign(o).id);
+  return { store, clock, byName, names, shop, rakuten, yahoo };
+}
+
+test('最初の条件：本店はLINEとクーポン、楽天はお礼カードと楽天クーポン、Yahoo・Amazonはお礼カードだけ', (t) => {
+  const s = setup(t);
+  assert.deepEqual(s.names(s.shop), ['LINEの案内', '本店クーポン']);
+  assert.deepEqual(s.names(s.rakuten), ['お礼カード', '楽天店で使えるクーポン']);
+  assert.deepEqual(s.names(s.yahoo), ['お礼カード']);
+  s.store.assign({ id: 'AM-1', channel: 'AMAZON', lines: [] });
+  assert.deepEqual(s.names('AM-1'), ['お礼カード']);
+});
+
+test('本店への案内は、条件でも手でも楽天などに入れられない。印も外せない', (t) => {
+  const s = setup(t);
+  const line = s.byName('LINEの案内');
+  assert.throws(() => s.store.saveRule({ name: 'x', priority: 1, channels: ['rakuten'], items: [line.id] }), /楽天の注文に入れられません/);
+  assert.throws(() => s.store.setManual(s.rakuten, [line.id], '佐藤'), /入れられません/);
+  s.store.saveItem({ id: line.id, name: line.name, shopOnly: false, channels: ['shop', 'rakuten'], low: 10, active: true });
+  assert.deepEqual([s.byName('LINEの案内').shopOnly, s.byName('LINEの案内').channels], [true, ['shop']]);
+  s.store.assign({ id: 'MAN-1', channel: 'MANUAL', lines: [] });
+  assert.match(s.store.view('MAN-1').warnings[0], /販路が分からない/);
+  assert.throws(() => s.store.setManual('MAN-1', [line.id], '佐藤'), /入れられません/);
+});
+
+test('リピーター用を「追加」で足せる。商品と金額でも絞れる', (t) => {
+  const s = setup(t);
+  const id = s.store.saveItem({ name: 'リピーターカード', channels: ['shop', 'rakuten'], stock: 10, low: 2 });
+  s.store.saveRule({ name: 'リピーター', priority: 1, extra: true, channels: ['shop', 'rakuten'], minCount: 2, items: [id] });
+  s.store.assign(samples[1]);
+  s.store.assign(samples[0]);
+  assert.deepEqual(s.names(s.rakuten), ['お礼カード', '楽天店で使えるクーポン', 'リピーターカード']);
+  assert.ok(!s.names(s.shop).includes('リピーターカード'));
+  s.store.saveRule({ name: '高額の本店', priority: 1, channels: ['shop'], products: ['プチギフト'], minTotal: 15000, items: [id] });
+  s.store.assign(samples[0]);
+  assert.deepEqual(s.names(s.shop), ['リピーターカード']); // 普通の条件は一番上の1つ
+});
+
+test('手で変えた分は、取り込み直しても変わらない。自動に戻せる', (t) => {
+  const s = setup(t);
+  s.store.setManual(s.shop, [s.byName('お礼カード').id], '佐藤');
+  s.store.assign(samples[0]);
+  assert.deepEqual(s.names(s.shop), ['お礼カード']);
+  s.store.resetManual(s.shop);
+  assert.deepEqual(s.names(s.shop), ['LINEの案内', '本店クーポン']);
+});
+
+test('発送で1回だけ減り、取り消すと戻る。発送後は条件を変えても変わらない', (t) => {
+  const s = setup(t);
+  s.store.setStock(s.byName('お礼カード').id, 100);
+  assert.equal(s.store.ship(s.yahoo), true);
+  assert.equal(s.store.ship(s.yahoo), false);
+  assert.equal(s.byName('お礼カード').stock, 99);
+  s.store.toggleRule(3, false);
+  s.store.assign(samples[2]);
+  assert.deepEqual(s.names(s.yahoo), ['お礼カード']);
+  s.store.unship(s.yahoo);
+  assert.equal(s.byName('お礼カード').stock, 100);
+});
+
+test('残りが少ないと朝の知らせに載る。発送前の注文で使う分も引いて数える', (t) => {
+  const s = setup(t);
+  for (const i of s.store.items()) s.store.setStock(i.id, 100);
+  assert.deepEqual(s.store.digestLines(), []);
+  s.store.setStock(s.byName('お礼カード').id, 52); // 発送前が2件、知らせる数は50
+  assert.match(s.store.digestLines()[0], /お礼カード 残り52/);
+});
+
+test('朝の知らせは、返事待ちがなくても封入物の行だけで出る', async (t) => {
+  const s = setup(t);
+  const { openDb } = require('../crm/db.cjs');
+  const { createCustomers } = require('../crm/customers.cjs');
+  const { createCases } = require('../crm/cases.cjs');
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  const mails = [];
+  const cases = createCases(db, { config: require('../crm/config.json'), customers: createCustomers(db), now: () => s.clock.at, send: async (m) => { mails.push(m); return 'preview'; }, digestSections: [() => s.store.digestLines()] });
+  await cases.digest();
+  assert.match(mails[0].subject, /朝のお知らせ/);
+  assert.match(mails[0].text, /封入物が少ない/);
+});
+
+test('クーポンは期限が過ぎたら入れない。期限・条件が無ければ注意を出す', (t) => {
+  const s = setup(t);
+  const c = s.byName('楽天店で使えるクーポン');
+  assert.match(s.store.view(s.rakuten).warnings.join(), /期限と条件が未登録/);
+  s.store.saveItem({ id: c.id, name: c.name, channels: ['rakuten'], coupon: true, expires: '2027-03-31', terms: '3000円以上で300円引き（見本）', low: 50, active: true });
+  assert.deepEqual(s.store.view(s.rakuten).warnings, []);
+  s.clock.at = new Date('2027-04-01T01:00:00Z');
+  assert.deepEqual(s.names(s.rakuten), ['お礼カード']);
+  assert.match(s.store.view(s.rakuten).warnings.join(), /期限.*過ぎて/);
+});
+
+test('作業画面の工程は出荷の前に入り、OMSの作業サーバーの決まりに合う', (t) => {
+  const s = setup(t);
+  const own = ['pick', 'check', 'pack', 'ship'].map((id) => ({ id, label: id, note: '' }));
+  const steps = s.store.addToSteps(s.rakuten, own);
+  assert.deepEqual(steps.map((x) => x.id), ['pick', 'check', 'pack', 'enc-3', 'enc-4', 'ship']);
+  assert.ok(steps.every((x) => /^[a-z][a-z0-9-]{0,23}$/.test(x.id) && x.label.length <= 30 && x.note.length <= 60));
+  assert.deepEqual(s.store.addToSteps(s.rakuten, steps).length, steps.length); // 2回足しても増えない
+  assert.throws(() => s.store.saveItem({ name: '090-1234-5678', channels: ['shop'] }), /使えません/);
+});
+
+test('作業の記録から出荷を拾い、チェックなしで出た封入物を知らせる', (t) => {
+  const s = setup(t);
+  const done = { by: 'u', at: 'x' };
+  const state = { [s.rakuten]: { steps: { ship: done, 'enc-3': done } }, [s.yahoo]: { steps: { pack: done } }, 'UNKNOWN-1': { steps: { ship: done } } };
+  const missed = s.store.applyWorkState(state);
+  assert.deepEqual(missed, [{ id: s.rakuten, items: ['楽天店で使えるクーポン'] }]);
+  assert.ok(s.store.view(s.rakuten).shipped && !s.store.view(s.yahoo).shipped);
+  assert.match(s.store.digestLines().join(), /チェックなしで出荷/);
+  assert.equal(s.store.applyWorkState(state).length, 1); // 2回読んでも増えない
+  s.store.clearMissed(s.rakuten, '佐藤');
+  assert.ok(!s.store.digestLines().join().includes('チェックなし'));
+});
+
+test('画面と入口：合言葉、ほかのサイトからの操作、差し込まれた文字', async (t) => {
+  const s = setup(t);
+  const tokens = { staffToken: 's'.repeat(32), apiToken: 'p'.repeat(32) };
+  const server = makeServer({ store: s.store, ...tokens });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const basic = { authorization: `Basic ${Buffer.from(`u:${tokens.staffToken}`).toString('base64')}` };
+  const post = (p, body, origin = base) => fetch(base + p, { method: 'POST', redirect: 'manual', headers: { ...basic, origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
+  assert.equal((await fetch(base)).status, 401);
+  assert.equal((await post('/stock', { id: 3, stock: 5 }, 'https://evil.example')).status, 403);
+  assert.equal((await post('/item', [['name', '<script>x</script>'], ['channels', 'shop'], ['stock', '1'], ['low', '0'], ['active', '1']])).status, 303);
+  const html = await (await fetch(base, { headers: basic })).text();
+  assert.ok(!html.includes('<script>x'));
+  assert.equal((await fetch(`${base}/order?id=${s.rakuten}`, { headers: basic })).status, 200);
+  assert.equal((await post('/order', { order: s.rakuten, items: s.byName('LINEの案内').id, by: '佐藤' })).status, 400);
+  const api = (p, token = tokens.apiToken) => fetch(base + p, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal((await api(`/api/card-steps?id=${s.shop}`, tokens.staffToken)).status, 401);
+  assert.equal((await (await api(`/api/card-steps?id=${s.shop}`)).json()).steps.length, 2);
+  assert.equal((await api('/api/card-steps?id=NONE')).status, 400);
+});
