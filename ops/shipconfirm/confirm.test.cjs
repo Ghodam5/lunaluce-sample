@@ -75,26 +75,22 @@ test('分けた残りの箱は、確定するまで発送にしない。確定�
   assert.deepEqual(s.counts(), [9, 100]);
 });
 
-test('材料は制作で使った時に使った分だけ。出荷では動かず、封入物とは別', (t) => {
+test('材料は制作数と失敗を記録した時だけ。出荷では動かず、封入物とは別', (t) => {
   const s = setup(t);
-  const run = (id, sku, quantity) => s.stock.use('9001', { run: id, channel: 'shop', lines: [{ sku, quantity }] });
-  assert.equal(run('r1', 'A', 2), true);
-  assert.equal(run('r1', 'A', 2), false); // 同じ制作の押し直し
-  s.stock.applyWorkState({ 9001: { steps: { print: {} } } }); // 分けて作っている注文は残りを減らさない
-  assert.deepEqual(s.counts(), [10, 98]);
-  s.stock.order({ id: '9001', channel: 'shop', lines: order.lines }); // 取り込み直しても使った分は戻らない
-  assert.equal(s.stock.materials()[0].reserved, 3);
-  run('r2', 'A', 1); run('r3', 'B', 1);
-  assert.deepEqual(s.counts(), [10, 95]);
-  assert.throws(() => run('r4', 'A', 1), /多く/);
+  s.stock.applyWorkState({ 9001: { steps: { print: {}, laser: {}, make: {} } } });
+  assert.deepEqual(s.counts(), [10, 100]);
   s.press(1); s.press(2);
-  assert.deepEqual(s.counts(), [9, 95]);
+  assert.deepEqual(s.counts(), [9, 100]); // 制作数が未記録のまま出荷しても、材料は動かない
+  s.stock.use('9001', { run: 'r1', lines: [{ code: 'A', quantity: 3 }, { code: 'B', quantity: 1 }] });
+  s.stock.spoil('9001', { run: 'f1', material: 'BOX', quantity: 1, reason: '印刷がずれた' });
+  s.press(1); s.press(2);
+  assert.deepEqual(s.counts(), [9, 94]);
 });
 
 test('30個を10個ずつ送っても、制作時に30個分。発送では減らない', (t) => {
   const s = setup(t);
   s.stock.order({ id: 'P1', channel: 'shop', lines: [{ sku: 'A', quantity: 30 }] });
-  s.stock.use('P1', { run: 'all', channel: 'shop', lines: [{ sku: 'A', quantity: 30 }] });
+  s.stock.use('P1', { run: 'all', lines: [{ code: 'A', quantity: 30 }] });
   const stockNow = s.stock.materials()[0].stock;
   const lines = [{ id: '1', sku: 'A', name: '見本の菓子', quantity: 30 }];
   const parcels = [1, 2, 3].map((no) => ({ no, lines: [{ lineId: '1', quantity: 10 }] }));

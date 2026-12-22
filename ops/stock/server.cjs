@@ -15,7 +15,7 @@ const num = (name, label, value = '') => `<input name="${name}" type="number" mi
 const layout = (title, body, message = '') => `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style>
 body{font-family:system-ui,sans-serif;margin:0 auto;max-width:960px;padding:12px;line-height:1.6}table{border-collapse:collapse;width:100%;display:block;overflow-x:auto}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}
 .low{background:#fde2e2}label{display:block;margin:6px 0}label.c{display:inline-block;margin-right:12px}input,textarea,select{font:inherit;padding:4px}button{font:inherit;padding:4px 14px}.note{background:#fff0c2;padding:6px;margin:4px 0}details{margin:8px 0}</style></head><body>
-<nav><a href="/">材料と発注</a>　<a href="/count">棚卸し</a>　<a href="/products">商品・お店のコード</a></nav><h1>${escape(title)}</h1>${message ? `<p class="note">${escape(message)}</p>` : ''}${body}</body></html>`;
+<nav><a href="/">材料と発注</a>　<a href="/production">制作の記録</a>　<a href="/count">棚卸し</a>　<a href="/products">商品・お店のコード</a></nav><h1>${escape(title)}</h1>${message ? `<p class="note">${escape(message)}</p>` : ''}${body}</body></html>`;
 
 const materialForm = (m = {}) => form('/material', `${field('材料の番号', 'code', m.code, `required maxlength="64"${m.code ? ' readonly' : ''}`)}${field('名前', 'name', m.name, 'required maxlength="60"')}
   <div>${check('食品（キャンセル・返品でも戻さない）', 'food', '1', m.food)}${check('取り寄せ（注文が来てから発注。残りが0でも売り切れにしない）', 'mode', 'order', m.mode === 'order')}</div>
@@ -31,6 +31,22 @@ function mainPage(store, message) {
     <h2>材料</h2><table><tr><th>番号</th><th>名前</th><th>棚の数</th><th>注文の取り置き</th><th>使える数</th><th>発注中</th><th>届いた</th></tr>${store.materials().map((m) =>
       `<tr${low.has(m.id) ? ' class="low"' : ''}><td>${escape(m.code)}</td><td>${escape(m.name)}${m.food ? '（食品）' : ''}${m.mode === 'order' ? '（取り寄せ）' : ''}</td><td>${m.stock}</td><td>${m.reserved}</td><td>${m.available}</td><td>${m.onOrder}</td><td>${form('/receive', `${hidden('id', m.id)}${num('qty', '届いた数')}`, '入荷')}</td></tr>`).join('')}</table>
     ${store.materials().map((m) => `<details><summary>「${escape(m.name)}」を直す</summary>${materialForm(m)}</details>`).join('')}<details><summary>材料を足す</summary>${materialForm()}</details>`, message);
+}
+
+// 記録の番号は画面を開くたびに作る。同じ画面からの保存し直しは二重にならない。
+function productionPage(store, message) {
+  const materials = store.materials();
+  const card = (o) => {
+    const open = o.lines.filter((l) => l.made < l.quantity);
+    const none = o.lines.every((l) => !l.made);
+    const status = !open.length ? '記録済み' : none ? '制作数が未記録です' : `残り${open.reduce((s, l) => s + l.quantity - l.made, 0)}個が未記録です`;
+    return `<section><h2>注文 ${escape(o.id)}</h2><p class="${open.length ? 'note' : ''}">${status}${o.pressed && open.length ? '（工程は押されています）' : ''}</p>
+      <table><tr><th>商品</th><th>注文の数</th><th>作った数の記録</th></tr>${o.lines.map((l) => `<tr><td>${escape(l.name)}</td><td>${l.quantity}</td><td>${l.made}</td></tr>`).join('')}</table>
+      ${open.length ? form('/production', `${hidden('id', o.id)}${hidden('run', crypto.randomUUID())}${open.map((l) => `<label>今回作った数（${escape(l.name)}） ${num(`q_${l.code}`, `${l.name}の作った数`)}</label>`).join('')}${field('担当', 'by', '', 'maxlength="40"')}`, '作った数を保存') : ''}
+      <details><summary>失敗を記録する</summary>${form('/spoil', `${hidden('id', o.id)}${hidden('run', crypto.randomUUID())}<label>使えなくなった材料 <select name="material">${materials.map((m) => `<option value="${escape(m.code)}">${escape(m.name)}</option>`).join('')}</select></label>${field('数', 'quantity', '', 'type="number" min="1" required')}${field('理由', 'reason', '', 'required maxlength="100"')}${field('担当', 'by', '', 'maxlength="40"')}`, '失敗を保存')}</details>
+      ${o.records.length ? `<ul>${o.records.map((r) => `<li>${r.kind === 'fail' ? `失敗：${escape(materials.find((m) => m.code === r.material)?.name || r.material)} ${r.quantity}個（${escape(r.reason)}）` : `制作：${Object.entries(r.products).map(([c, n]) => `${escape(o.lines.find((l) => l.code === c)?.name || c)} ${n}個`).join('、')}`}${r.by ? `　${escape(r.by)}` : ''}</li>`).join('')}</ul>` : ''}</section>`;
+  };
+  return layout('制作の記録', `<p>材料が減るのは、ここで保存したときだけです。工程の印や出荷では減りません。</p>${store.productions().map(card).join('') || '<p>今はありません。</p>'}`, message);
 }
 
 const countPage = (store, message) => layout('棚卸し', `<p>数えた材料だけ入れてください。空欄は変えません。</p>${form('/count', `<table><tr><th>番号</th><th>名前</th><th>今の記録</th><th>数えた数</th></tr>${store.materials().map((m) =>
@@ -70,7 +86,7 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
     res.end(body);
   };
   const json = (res, body) => reply(res, 200, JSON.stringify(body), 'application/json');
-  const pages = { '/': mainPage, '/count': countPage, '/products': productsPage };
+  const pages = { '/': mainPage, '/production': productionPage, '/count': countPage, '/products': productsPage };
 
   return http.createServer(async (req, res) => {
     const api = req.url.startsWith('/api/');
@@ -84,7 +100,7 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
         try { data = JSON.parse(await read(req)); } catch { throw new UserError('JSONが読めません'); }
         if (url.pathname === '/api/orders') return json(res, store.order(data));
         if (url.pathname === '/api/use') return json(res, { changed: store.use(String(data.id), data) });
-        if (url.pathname === '/api/made') return json(res, { changed: store.made(String(data.id)) });
+        if (url.pathname === '/api/spoil') return json(res, { changed: store.spoil(String(data.id), data) });
         if (url.pathname === '/api/cancel') return json(res, { changed: store.cancel(String(data.id)) });
         if (url.pathname === '/api/imported') { store.markImported(data.channel); return json(res, { ok: true }); }
         if (url.pathname === '/api/sync') return json(res, { results: await store.sync(adapters) });
@@ -101,6 +117,14 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
       const g = (name) => f.get(name) ?? '';
       let back = '/';
       if (url.pathname === '/material') store.saveMaterial({ code: g('code'), name: g('name'), food: f.has('food'), mode: g('mode'), stock: g('stock'), reorderPoint: g('reorderPoint'), reorderQty: g('reorderQty'), supplier: g('supplier'), leadDays: g('leadDays') });
+      else if (url.pathname === '/production') {
+        const lines = [...f].filter(([k, v]) => k.startsWith('q_') && v.trim() && v.trim() !== '0').map(([k, v]) => ({ code: k.slice(2), quantity: Number(v) }));
+        store.use(g('id'), { run: g('run'), lines, by: g('by') });
+        back = '/production';
+      } else if (url.pathname === '/spoil') {
+        store.spoil(g('id'), { run: g('run'), material: g('material'), quantity: g('quantity'), reason: g('reason'), by: g('by') });
+        back = '/production';
+      }
       else if (url.pathname === '/ordered') store.ordered(Number(g('id')), g('qty'));
       else if (url.pathname === '/receive') store.receive(Number(g('id')), g('qty'));
       else if (url.pathname === '/count') {

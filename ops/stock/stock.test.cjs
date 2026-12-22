@@ -38,13 +38,14 @@ test('名入れ品は材料で数える。お店ごとにコードが違って�
   assert.equal(s.m('BODY-CLOCK').stock, 12); // 取り置きだけでは減らさない
 });
 
-test('作ったら1回だけ減る。同じ注文を二度入れても増えない', (t) => {
+test('制作数を記録した分だけ1回減る。同じ注文を二度入れても増えない', (t) => {
   const s = setup(t);
   s.order('R1', 'r-clock-01', 2);
   s.order('R1', 'r-clock-01', 2);
   assert.equal(s.m('BODY-CLOCK').reserved, 2);
-  assert.equal(s.store.made('R1'), true);
-  assert.equal(s.store.made('R1'), false);
+  const made = { run: 'a', lines: [{ code: 'DEMO-CLOCK', quantity: 2 }] };
+  assert.equal(s.store.use('R1', made), true);
+  assert.equal(s.store.use('R1', made), false);
   assert.deepEqual([s.m('BODY-CLOCK').stock, s.m('BODY-CLOCK').reserved], [10, 0]);
 });
 
@@ -53,7 +54,7 @@ test('キャンセル：作る前は戻る。作った後・出荷後は戻さ�
   s.order('A', 'r-clock-01', 2);
   s.order('B', 'r-clock-01', 3);
   s.store.cancel('A');
-  s.store.made('B');
+  s.store.use('B', { run: 'b', lines: [{ code: 'DEMO-CLOCK', quantity: 3 }] });
   s.store.cancel('B');
   assert.deepEqual([s.m('BODY-CLOCK').stock, s.m('BODY-CLOCK').reserved], [9, 0]);
   assert.equal(s.order('A', 'r-clock-01', 2).state, 'cancelled');
@@ -71,13 +72,51 @@ test('食品はキャンセルでも戻さない。取り寄せで手元にな�
   assert.equal(s.m('SEAL').stock, 1000); // 食品でない材料は戻る
 });
 
-test('作業の記録：印刷・製造・出荷で減らす。検品・梱包だけでは減らさない', (t) => {
+test('工程や出荷の印では減らさない。押されたのに数がなければ「制作数が未記録です」', (t) => {
   const s = setup(t);
   s.order('A', 'r-clock-01', 1);
   s.store.applyWorkState({ A: { steps: { pick: {}, check: {}, pack: {} } } });
-  assert.equal(s.m('BODY-CLOCK').stock, 12);
-  s.store.applyWorkState({ A: { steps: { print: {} } }, X: { steps: { ship: {} } } });
-  assert.equal(s.m('BODY-CLOCK').stock, 11);
+  assert.doesNotMatch(s.store.problems().join(), /未記録/);
+  s.store.applyWorkState({ A: { steps: { print: {}, laser: {}, make: {}, ship: {} } } });
+  assert.deepEqual([s.m('BODY-CLOCK').stock, s.m('BODY-CLOCK').reserved], [12, 1]);
+  assert.match(s.store.problems().join(), /制作数が未記録です：A/);
+  s.store.use('A', { run: 'a', lines: [{ code: 'DEMO-CLOCK', quantity: 1 }] });
+  assert.doesNotMatch(s.store.problems().join(), /未記録/);
+});
+
+test('30個のうち10個、後で20個。保存し直しは二重にならない', (t) => {
+  const s = setup(t);
+  s.order('P', 'r-gift-01', 30);
+  const seal = () => [s.m('SEAL').stock, s.m('SEAL').reserved];
+  const first = { run: 'r1', lines: [{ code: 'DEMO-GIFT', quantity: 10 }] };
+  assert.equal(s.store.use('P', first), true);
+  assert.equal(s.store.use('P', first), false);
+  assert.deepEqual(seal(), [990, 20]);
+  assert.throws(() => s.store.use('P', { run: 'r1', lines: [{ code: 'DEMO-GIFT', quantity: 12 }] }), /違う内容/);
+  assert.throws(() => s.store.use('P', { run: 'r2', lines: [{ code: 'DEMO-GIFT', quantity: 21 }] }), /多く/);
+  s.order('P', 'r-gift-01', 30); // 取り込み直し
+  assert.deepEqual(seal(), [990, 20]);
+  s.store.use('P', { run: 'r2', lines: [{ code: 'DEMO-GIFT', quantity: 20 }] });
+  assert.deepEqual(seal(), [970, 0]);
+  assert.equal(s.order('P', 'r-gift-01', 30).state, 'used');
+  assert.deepEqual(seal(), [970, 0]);
+});
+
+test('失敗は、その材料だけ数の分減って理由が残る。保存し直しで二重にならない', (t) => {
+  const s = setup(t);
+  s.order('A', 'r-clock-01', 2);
+  const broken = { run: 'f1', material: 'BODY-CLOCK', quantity: 1, reason: '彫刻でガラスが割れた', by: '見本' };
+  assert.equal(s.store.spoil('A', broken), true);
+  assert.equal(s.store.spoil('A', broken), false);
+  assert.deepEqual([s.m('BODY-CLOCK').stock, s.m('BODY-CLOCK').reserved, s.m('BOX-L').stock], [11, 2, 80]);
+  assert.throws(() => s.store.spoil('A', { ...broken, run: 'f2', reason: ' ' }), /理由/);
+  assert.throws(() => s.store.spoil('A', { ...broken, quantity: 2 }), /違う内容/);
+  const [order] = s.store.productions();
+  assert.deepEqual(order.records.map((r) => [r.kind, r.material, r.quantity, r.reason]), [['fail', 'BODY-CLOCK', 1, '彫刻でガラスが割れた']]);
+  assert.equal(order.lines[0].made, 0); // 失敗は作った数に入れない
+  s.store.use('A', { run: 'm1', lines: [{ code: 'DEMO-CLOCK', quantity: 2 }] });
+  s.store.spoil('A', { ...broken, run: 'f3' }); // 全部作った後の失敗も記録できる
+  assert.equal(s.m('BODY-CLOCK').stock, 8);
 });
 
 test('材料が0になったら全店に0を送る。前と同じ数は送り直さない', async (t) => {
@@ -178,15 +217,10 @@ test('画面と入口：合言葉が要る。よそのページからは送れ�
   assert.equal((await fetch(base)).status, 401);
   for (const p of ['/', '/count', '/products']) assert.equal((await fetch(base + p, { headers: basic })).status, 200);
   assert.equal((await post('/api/orders', { id: 'A', channel: 'rakuten', lines: [{ sku: 'r-clock-01', quantity: 1 }] })).status, 200);
-  assert.deepEqual(await (await post('/api/made', { id: 'A' })).json(), { changed: true });
+  assert.deepEqual(await (await post('/api/use', { id: 'A', run: 'a', lines: [{ code: 'DEMO-CLOCK', quantity: 1 }] })).json(), { changed: true });
   const send = (origin) => fetch(`${base}/material`, { method: 'POST', redirect: 'manual', headers: { ...basic, origin }, body: new URLSearchParams({ code: 'NEW', name: '新しい材料', stock: '5' }) });
   assert.equal((await send('http://example.invalid')).status, 403);
   assert.equal((await send(base)).status, 303);
   assert.equal(s.m('NEW').stock, 5);
 });
 
-test('作業カードの「出荷」だけでは減らさない（出荷確定から made を呼ぶ）', () => {
-  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, 'stock.cjs'), 'utf8');
-  const MADE = new RegExp(/const MADE = \/(.+)\/;/.exec(src)[1]);
-  assert.deepEqual(['print', 'laser', 'make', 'ship', 'ship-2', 'check', 'pack'].filter((s) => MADE.test(s)), ['print', 'laser', 'make']);
-});

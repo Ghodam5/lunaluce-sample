@@ -26,8 +26,8 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       stock INTEGER NOT NULL, reorder_point INTEGER NOT NULL, reorder_qty INTEGER NOT NULL, supplier TEXT NOT NULL, lead_days INTEGER NOT NULL, on_order INTEGER NOT NULL DEFAULT 0) STRICT;
     CREATE TABLE IF NOT EXISTS products (code TEXT PRIMARY KEY, name TEXT NOT NULL, parts TEXT NOT NULL, ratios TEXT NOT NULL DEFAULT '') STRICT;
     CREATE TABLE IF NOT EXISTS codes (channel TEXT NOT NULL, sku TEXT NOT NULL, product TEXT NOT NULL, PRIMARY KEY(channel, sku)) STRICT;
-    CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, state TEXT NOT NULL, need TEXT NOT NULL, unknown TEXT NOT NULL) STRICT;
-    CREATE TABLE IF NOT EXISTS uses (order_id TEXT NOT NULL, run TEXT NOT NULL, used TEXT NOT NULL, PRIMARY KEY(order_id, run)) STRICT;
+    CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, state TEXT NOT NULL, need TEXT NOT NULL, unknown TEXT NOT NULL, lines TEXT NOT NULL DEFAULT '{}', pressed INTEGER NOT NULL DEFAULT 0) STRICT;
+    CREATE TABLE IF NOT EXISTS uses (order_id TEXT NOT NULL, run TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, reason TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(order_id, run)) STRICT;
     CREATE TABLE IF NOT EXISTS moves (at TEXT NOT NULL, material_id INTEGER NOT NULL, change INTEGER NOT NULL, stock INTEGER NOT NULL, reason TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS sent (channel TEXT NOT NULL, sku TEXT NOT NULL, qty INTEGER NOT NULL, at TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', PRIMARY KEY(channel, sku)) STRICT;
     CREATE TABLE IF NOT EXISTS imported (channel TEXT PRIMARY KEY, at TEXT NOT NULL) STRICT;
@@ -139,32 +139,41 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   // 戻さないときに減らす数。取り寄せの食品は、手元にある分まで（まだ発注していない物は減らさない）。
   const writeOff = (m, n) => (!m.food || config.restoreFoodBeforeProduction ? 0 : m.mode === 'order' ? Math.min(n, Math.max(0, m.stock)) : n);
 
-  // その注文で、制作の記録が済んだ材料の合計
-  const usedMap = (orderId) => {
+  const records = (orderId) => db.prepare('SELECT * FROM uses WHERE order_id = ? ORDER BY at, rowid').all(orderId)
+    .map((r) => ({ run: r.run, kind: r.kind, ...JSON.parse(r.detail), reason: r.reason, by: r.by, at: r.at }));
+  // 作ったと記録した数（商品番号ごと）。失敗は入れない。
+  const madeCounts = (orderId) => {
     const out = {};
-    for (const row of db.prepare('SELECT used FROM uses WHERE order_id = ?').all(orderId)) {
-      for (const [id, n] of Object.entries(JSON.parse(row.used))) out[id] = (out[id] || 0) + n;
+    for (const r of records(orderId).filter((x) => x.kind === 'made')) {
+      for (const [code, n] of Object.entries(r.products)) out[code] = (out[code] || 0) + n;
     }
     return out;
+  };
+  const remaining = (lines, made) => Object.fromEntries(Object.entries(lines).map(([code, n]) => [code, n - (made[code] || 0)]).filter(([, n]) => n > 0));
+  const needFor = (products) => {
+    const need = {};
+    for (const [code, n] of Object.entries(products)) needOf(code, n, [], need);
+    return need;
   };
   function order({ id, channel, lines }) {
     const key = text(id, 64, '注文番号');
     if (!CHANNELS[channel]) fail('お店が分かりません');
-    const need = {};
+    const ordered = {};
     const unknown = [];
     for (const line of lines || []) {
       const qty = int(line.quantity, '数', 1);
       const code = db.prepare('SELECT product FROM codes WHERE channel = ? AND sku = ?').get(channel, String(line.sku))?.product;
       if (!code || !product(code).parts.length) unknown.push(`${CHANNELS[channel]}の「${line.sku}」`);
-      else needOf(code, qty, [], need);
+      else ordered[code] = (ordered[code] || 0) + qty;
     }
     return tx(() => {
       const before = orderRow(key);
-      // 使った分は取り置きに戻さない。
-      const done = usedMap(key);
-      const left = Object.fromEntries(Object.entries(need).map(([m, n]) => [m, Math.max(0, n - (done[m] || 0))]).filter(([, n]) => n > 0));
+      // 作った分は取り置きに戻さない。
+      const made = madeCounts(key);
+      const left = needFor(remaining(ordered, made));
+      const done = before && before.state === 'used';
       if (before && before.state !== 'reserved') {
-        if (before.state === 'used' && (Object.keys(done).length ? Object.keys(left).length : before.need !== JSON.stringify(need))) note(`changed:${key}`, `作った後に注文が変わっています：${key}（在庫は自動では直しません）`);
+        if (done && before.lines !== JSON.stringify(ordered)) note(`changed:${key}`, `作った後に注文が変わっています：${key}（在庫は自動では直しません）`);
         return { state: before.state, unknown };
       }
       // 食品は、数が減る変更も戻さない（減った分は使ったことにする）。
@@ -175,48 +184,71 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
           if (loss) move(Number(materialId), -loss, `食品は戻さない（注文変更 ${key}）`);
         }
       }
-      db.prepare("INSERT INTO orders VALUES (?, 'reserved', ?, ?) ON CONFLICT(id) DO UPDATE SET need=excluded.need, unknown=excluded.unknown").run(key, JSON.stringify(left), JSON.stringify(unknown));
-      return { state: 'reserved', unknown };
+      const state = Object.keys(ordered).length && !Object.keys(remaining(ordered, made)).length ? 'used' : 'reserved';
+      db.prepare('INSERT INTO orders(id, state, need, unknown, lines) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state, need=excluded.need, unknown=excluded.unknown, lines=excluded.lines')
+        .run(key, state, JSON.stringify(left), JSON.stringify(unknown), JSON.stringify(ordered));
+      return { state, unknown };
     });
   }
 
-  // 制作で実際に使った分だけ減らす。run は制作1回ごとの番号で、同じ番号の押し直しは数えない。
-  // lines は今回作った商品と数 [{ sku, quantity }]。取り置きより多いときは、作り直し（extra）を指定する。
-  function use(id, { run, channel, lines, extra = false }) {
-    const key = text(id, 64, '注文番号');
-    const runId = text(run, 64, '制作の番号');
-    const used = {};
-    for (const line of lines || []) {
-      const code = db.prepare('SELECT product FROM codes WHERE channel = ? AND sku = ?').get(channel, String(line.sku))?.product || fail(`対応表にない商品です：${line.sku}`);
-      needOf(code, int(line.quantity, '作った数', 1), [], used);
-    }
-    if (!Object.keys(used).length) fail('作った物がありません');
+  // 材料が減るのは、制作数か失敗を記録したときだけ。作業カードの工程や出荷では減らさない。
+  // run は記録1回ごとの番号。同じ中身の保存し直しは数えず、中身が違えば受けない。
+  function record(orderId, run, kind, detail, reason, by, apply) {
+    const key = text(orderId, 64, '注文番号');
+    const runId = text(run, 64, '記録の番号');
+    const who = text(by, 40, '担当者', true);
     return tx(() => {
-      if (db.prepare('SELECT 1 FROM uses WHERE order_id = ? AND run = ?').get(key, runId)) return false;
-      const row = orderRow(key);
-      if (!row || row.state === 'cancelled') fail('取り置きのある注文ではありません');
-      const left = JSON.parse(row.need);
-      for (const [materialId, n] of Object.entries(used)) {
-        if (!extra && n > (left[materialId] || 0)) fail('注文の数より多くなっています。作り直しなら extra を指定してください');
-        move(Number(materialId), -n, `使った ${key}（制作 ${runId}）`);
-        if (left[materialId] > n) left[materialId] -= n; else delete left[materialId];
+      const old = db.prepare('SELECT kind, detail, reason FROM uses WHERE order_id = ? AND run = ?').get(key, runId);
+      if (old) {
+        if (old.kind === kind && old.detail === JSON.stringify(detail) && old.reason === reason) return false;
+        fail('同じ記録の番号で、違う内容は保存できません。画面を開き直してください');
       }
-      db.prepare('INSERT INTO uses VALUES (?,?,?)').run(key, runId, JSON.stringify(used));
-      db.prepare('UPDATE orders SET need = ?, state = ? WHERE id = ?').run(JSON.stringify(left), Object.keys(left).length ? 'reserved' : 'used', key);
+      const row = orderRow(key) || fail('取り置きのある注文ではありません');
+      db.prepare('INSERT INTO uses VALUES (?,?,?,?,?,?,?)').run(key, runId, kind, JSON.stringify(detail), reason, who, at());
+      apply(row, key);
       return true;
     });
+  }
+  // 作った数の記録。lines は今回作った商品と数 [{ code: 商品番号, quantity }]。
+  function use(id, { run, lines, by } = {}) {
+    const products = {};
+    for (const line of lines || []) products[String(line.code)] = (products[String(line.code)] || 0) + int(line.quantity, '作った数', 1);
+    if (!Object.keys(products).length) fail('作った数を入れてください');
+    return record(id, run, 'made', { products }, '', by, (row, key) => {
+      if (row.state === 'cancelled') fail('キャンセルした注文です');
+      const ordered = JSON.parse(row.lines);
+      const made = madeCounts(key); // 今回の分を含む
+      for (const code of Object.keys(products)) {
+        if (!ordered[code]) fail(`この注文にない商品です：${code}`);
+        if (made[code] > ordered[code]) fail('注文の数より多くなっています。作り直しで壊した分は、失敗として記録してください');
+      }
+      for (const [materialId, n] of Object.entries(needFor(products))) move(Number(materialId), -n, `制作 ${key}`);
+      const left = remaining(ordered, made);
+      db.prepare('UPDATE orders SET need = ?, state = ? WHERE id = ?').run(JSON.stringify(needFor(left)), Object.keys(left).length ? 'reserved' : 'used', key);
+    });
+  }
+  // 制作の失敗：使えなくなった材料と数と理由。取り置き（これから作る分）は減らさない。
+  function spoil(id, { run, material: code, quantity, reason, by } = {}) {
+    const found = byCode(text(code, 64, '材料の番号')) || fail('材料がありません');
+    const detail = { material: found.code, quantity: int(quantity, '失敗した数', 1) };
+    const why = text(reason, 100, '失敗の理由');
+    return record(id, run, 'fail', detail, why, by, (row, key) => move(found.id, -detail.quantity, `失敗 ${key}：${why}`));
   }
 
-  // 残りを全部作った：取り置きの残りを本当に減らす（1回だけ）。出荷では呼ばない。
-  function made(id) {
-    return tx(() => {
-      const row = orderRow(id);
-      if (row?.state !== 'reserved') return false;
-      for (const [materialId, n] of Object.entries(JSON.parse(row.need))) move(Number(materialId), -n, `使った ${id}`);
-      db.prepare("UPDATE orders SET state = 'used' WHERE id = ?").run(id);
-      return true;
+  // 制作の画面に出す一覧。
+  function productions() {
+    return db.prepare("SELECT * FROM orders WHERE state <> 'cancelled' AND lines <> '{}' ORDER BY state, id").all().map((row) => {
+      const made = madeCounts(row.id);
+      return {
+        id: row.id, pressed: Boolean(row.pressed), records: records(row.id),
+        lines: Object.entries(JSON.parse(row.lines)).map(([code, quantity]) => ({ code, name: product(code)?.name || code, quantity, made: made[code] || 0 })),
+      };
     });
   }
+  // 工程を押したのに、作った数の記録が足りない注文。
+  const unrecorded = () => productions().filter((o) => o.pressed && o.lines.some((l) => l.made < l.quantity))
+    .map((o) => `制作数が未記録です：${o.id}（残り${o.lines.reduce((sum, l) => sum + Math.max(0, l.quantity - l.made), 0)}個）`);
+
   // 作る前のキャンセルは取り置きを外すだけ。作った後・出荷後は戻さない。食品は作る前でも戻さない。
   function cancel(id) {
     return tx(() => {
@@ -232,11 +264,12 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       return true;
     });
   }
-  // OMSの作業サーバーの記録を読む。印刷・彫刻・製造が押されたら「作った」（検品・梱包だけでは減らさない）。
-  // 出荷では減らさない。分けて作っている注文（use の記録がある）は、工程を押しただけでは残りを減らさない。
+  // OMSの作業サーバーの記録を読む。印刷・彫刻・製造が押されたことだけ覚えて、材料は減らさない。
   const MADE = /^(print|laser|make)$/;
   function applyWorkState(state) {
-    for (const [id, entry] of Object.entries(state)) if (Object.keys(entry?.steps || {}).some((s) => MADE.test(s)) && !Object.keys(usedMap(id)).length) made(id);
+    for (const [id, entry] of Object.entries(state)) {
+      if (Object.keys(entry?.steps || {}).some((s) => MADE.test(s))) db.prepare('UPDATE orders SET pressed = 1 WHERE id = ?').run(id);
+    }
   }
 
   // --- 全店の数 ---
@@ -335,15 +368,15 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     const unknown = db.prepare("SELECT id, unknown FROM orders WHERE state = 'reserved' AND unknown <> '[]'").all()
       .map((r) => `対応表か材料の表がない商品（在庫を引いていません）：${r.id} ${JSON.parse(r.unknown).join('、')}`);
     const failed = db.prepare("SELECT channel, sku, error FROM sent WHERE error <> ''").all().map((r) => `在庫を送れていません：${CHANNELS[r.channel]} ${r.sku}（${r.error}）`);
-    return [...unknown, ...failed, ...db.prepare('SELECT text FROM notes').all().map((r) => r.text)];
+    return [...unrecorded(), ...unknown, ...failed, ...db.prepare('SELECT text FROM notes').all().map((r) => r.text)];
   }
   function digestLines() {
     const list = reorderList().map((m) => `・発注：${m.name} ${m.qty || '（数は未設定）'}（${m.supplier || '仕入れ先未設定'}、届くまで${m.leadDays}日、使える数${m.available}）`);
     return [...(list.length ? ['【発注するもの】', ...list] : []), ...soldOut().map((p) => `・売り切れ：${p.name}（${p.code}）`), ...problems().map((t) => `・${t}`)];
   }
 
-  return { use, saveMaterial, materials, ordered, receive, stocktake, saveProduct, product, products, mapCode, codes, setRatios,
-    order, made, cancel, applyWorkState, sellable, quantities, markImported, importFresh, sync, reorderList, soldOut, problems, digestLines, close: () => db.close() };
+  return { use, spoil, productions, saveMaterial, materials, ordered, receive, stocktake, saveProduct, product, products, mapCode, codes, setRatios,
+    order, cancel, applyWorkState, sellable, quantities, markImported, importFresh, sync, reorderList, soldOut, problems, digestLines, close: () => db.close() };
 }
 
 module.exports = { createStock, UserError, CHANNELS };
