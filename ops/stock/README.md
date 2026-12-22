@@ -15,3 +15,10 @@ npm run demo   # http://127.0.0.1:8077
 - 全店への反映: `POST /api/sync` か定期実行（config の syncMinutes）。差し替え口は `adapters = { rakuten: { setStock(sku, qty) } }`。失敗は次の回にやり直す。同じ数でも resendMinutes ごとに送り直す。
 - 注文の取り込みが成功するたびに `POST /api/imported` {channel}。止まっている間は、モールの数を増やさない。
 - 発注リストと売り切れは `digestLines()` を朝のまとめに足す。
+
+## ログインと、打ち間違いの訂正
+- 画面はOMSのログインを使う（Caddy の forward_auth が付ける `X-OMS-User` / `X-OMS-Role`）。担当者の記録はログイン名。このサーバーは Caddy の後ろに置き、直接は外に出さない。
+- 訂正（`/corrections`）はログインした人なら誰でも申請できる。確定は `config.json` の `approvers`（owner と deputy のログイン名）で、権限が管理者の人だけ。
+- 元の記録は変えず、変更前・変更後・理由・申請した人・確定した人を残す。発注の訂正は画面の記録だけで、仕入れ先への発注は取り消されない。
+- 訂正できるのは制作数・失敗の数・発注ボタンの数。記録の後に棚卸しで数えた材料は、棚の数を動かさない。
+- `/api/use` などの `by` には、呼ぶ側がログイン名を入れる。

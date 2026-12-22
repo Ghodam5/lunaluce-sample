@@ -300,14 +300,14 @@ test('対応表にない商品は知らせる。台帳にない番号・無い�
   assert.throws(() => l.store.saveProduct({ code: 'WB-2', name: 'x' }), /台帳にありません/);
 });
 
-test('画面と入口：合言葉が要る。よそのページからは送れない', async (t) => {
+test('画面と入口：OMSのログインと合言葉が要る。よそのページからは送れない', async (t) => {
   const s = setup(t);
-  const tokens = { staffToken: 's'.repeat(32), apiToken: 'p'.repeat(32) };
+  const tokens = { apiToken: 'p'.repeat(32) };
   const server = makeServer({ store: s.store, adapters: s.adapters, ...tokens });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => new Promise((r) => server.close(r)));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const basic = { authorization: `Basic ${Buffer.from(`u:${tokens.staffToken}`).toString('base64')}` };
+  const basic = { 'x-oms-user': 'hanako', 'x-oms-role': 'staff' };
   const post = (p, body) => fetch(base + p, { method: 'POST', headers: { authorization: `Bearer ${tokens.apiToken}` }, body: JSON.stringify(body) });
   assert.equal((await fetch(base)).status, 401);
   for (const p of ['/', '/count', '/products']) assert.equal((await fetch(base + p, { headers: basic })).status, 200);
@@ -319,3 +319,102 @@ test('画面と入口：合言葉が要る。よそのページからは送れ�
   assert.equal(s.m('NEW').stock, 5);
 });
 
+
+const boss = { by: 'lunaluce', role: 'admin', approve: true };
+const record = (s, kind) => s.store.correctable().find((r) => r.kind === kind);
+
+test('訂正：申請→確定。元の記録は残り、直した数で材料と取り置きが合う', (t) => {
+  const s = setup(t);
+  s.order('A', 'r-clock-01', 5);
+  s.store.use('A', { run: 'm', lines: [{ code: 'DEMO-CLOCK', quantity: 5 }], by: 'hanako' });
+  const made = record(s, 'made');
+  const id = s.store.requestCorrection({ owner: made.owner, run: made.run, value: { 'DEMO-CLOCK': 2 }, reason: '5と2の打ち間違い', by: 'hanako' });
+  assert.equal(s.m('BODY-CLOCK').stock, 7); // 申請だけでは変わらない
+  assert.match(s.store.problems().join(), /確定待ち/);
+  assert.throws(() => s.store.requestCorrection({ owner: made.owner, run: made.run, value: { 'DEMO-CLOCK': 1 }, reason: 'x', by: 'taro' }), /確定待ち/);
+  assert.equal(s.store.decideCorrection(id, boss), true);
+  assert.equal(s.store.decideCorrection(id, boss), false);
+  assert.deepEqual([s.m('BODY-CLOCK').stock, s.m('BODY-CLOCK').reserved], [10, 3]);
+  const after = record(s, 'made');
+  assert.deepEqual([after.original.products['DEMO-CLOCK'], after.current.products['DEMO-CLOCK']], [5, 2]);
+  const [log] = s.store.corrections();
+  assert.deepEqual([log.before.products['DEMO-CLOCK'], log.after.products['DEMO-CLOCK'], log.reason, log.requestedBy, log.decidedBy, log.status], [5, 2, '5と2の打ち間違い', 'hanako', 'lunaluce', 'approved']);
+});
+
+test('訂正：確定できるのは指名されたログインだけ。代理は設定で足せる', (t) => {
+  for (const [deputy, ok] of [['', false], ['jiro', true]]) {
+    const s = setup(t, { conf: { approvers: { owner: 'lunaluce', deputy } } });
+    s.order('A', 'r-clock-01', 2);
+    s.store.spoil('A', { run: 'f', material: 'SEAL', quantity: 9, reason: '印刷ずれ', by: 'hanako' });
+    const fl = record(s, 'fail');
+    const id = s.store.requestCorrection({ owner: fl.owner, run: fl.run, value: 1, reason: '打ち間違い', by: 'hanako' });
+    for (const who of [{ by: 'hanako', role: 'staff' }, { by: 'other', role: 'admin' }, { by: 'lunaluce', role: 'staff' }, { by: '', role: 'admin' }]) {
+      assert.throws(() => s.store.decideCorrection(id, { ...who, approve: true }), /管理者/);
+    }
+    const asDeputy = () => s.store.decideCorrection(id, { by: 'jiro', role: 'admin', approve: true });
+    if (ok) asDeputy(); else assert.throws(asDeputy, /管理者/);
+    assert.equal(s.m('SEAL').stock, ok ? 999 : 991);
+  }
+});
+
+test('訂正：棚卸しで数えた後は棚を動かさない。却下は何も変えない', (t) => {
+  const s = setup(t);
+  s.order('A', 'r-clock-01', 2);
+  s.store.spoil('A', { run: 'f', material: 'SEAL', quantity: 9, reason: '印刷ずれ', by: 'hanako' });
+  s.clock.at = new Date('2026-12-22T10:00:00+09:00');
+  s.store.stocktake({ [s.m('SEAL').id]: 999 }, { reason: '数え直し', by: 'hanako' });
+  const fl = record(s, 'fail');
+  const ask = () => s.store.requestCorrection({ owner: fl.owner, run: fl.run, value: 1, reason: '打ち間違い', by: 'hanako' });
+  s.store.decideCorrection(ask(), { ...boss, approve: false });
+  assert.equal(record(s, 'fail').current.quantity, 9);
+  s.store.decideCorrection(ask(), boss);
+  assert.deepEqual([record(s, 'fail').current.quantity, s.m('SEAL').stock], [1, 999]);
+  assert.match(s.store.corrections()[0].note, /棚卸し済み/);
+});
+
+test('訂正：発注ボタンの押し間違い。画面の記録と明細だけが直る', (t) => {
+  const s = setup(t);
+  s.order('A', 'r-gift-01', 10);
+  s.order('B', 'r-gift-01', 10);
+  s.store.ordered(s.m('SWEETS').id, 20, 'p', 'hanako');
+  s.store.cancel('B');
+  const status = () => Object.fromEntries(s.store.foodLines().map((l) => [l.id, l.status]));
+  const press = record(s, 'order');
+  assert.equal(press.by, 'hanako');
+  const fix = (value) => s.store.decideCorrection(s.store.requestCorrection({ owner: press.owner, run: press.run, value, reason: '打ち間違い', by: 'hanako' }), boss);
+  fix(10);
+  assert.deepEqual([s.m('SWEETS').onOrder, status()], [10, { A: 'ordered', B: 'unknown' }]); // 取り消し済みは人が確かめる
+  fix(0);
+  assert.deepEqual([s.m('SWEETS').onOrder, status().A], [0, 'none']); // 取り消せる状態に戻る
+  assert.equal(s.m('SWEETS').reserved, 20);
+  fix(10);
+  assert.equal(status().A, 'ordered');
+});
+
+test('訂正の画面：担当はログイン名。確定の欄は管理者だけ。注意書きが出る', async (t) => {
+  const s = setup(t);
+  const server = makeServer({ store: s.store, adapters: s.adapters, apiToken: 'p'.repeat(32) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const staff = { 'x-oms-user': 'hanako', 'x-oms-role': 'staff' };
+  const admin = { 'x-oms-user': 'lunaluce', 'x-oms-role': 'admin' };
+  s.order('A', 'r-gift-01', 10);
+  const post = (p, who, body) => fetch(base + p, { method: 'POST', redirect: 'manual', headers: { ...who, origin: base }, body: new URLSearchParams(body) });
+  await post('/ordered', staff, { id: s.m('SWEETS').id, qty: '10', run: 'p' });
+  const press = record(s, 'order');
+  await post('/corrections/request', staff, { owner: press.owner, run: press.run, value: '0', reason: '押し間違い', by: 'lunaluce' });
+  const [c] = s.store.corrections();
+  assert.equal(c.requestedBy, 'hanako'); // 入力の名前は使わない
+  const view = async (who) => (await fetch(base + '/corrections', { headers: who })).text();
+  assert.match(await view(staff), /発注は取り消されません/);
+  assert.match(await view(staff), /ログイン中：hanako/);
+  assert.match(await view(admin), /管理者（lunaluce）/);
+  for (const p of ['/', '/production', '/count', '/products', '/corrections']) assert.doesNotMatch(await (await fetch(base + p, { headers: admin })).text(), /\$\{/);
+  assert.doesNotMatch(await view(staff), /corrections\/decide/);
+  assert.match(await view(admin), /corrections\/decide/);
+  assert.equal((await post('/corrections/decide', staff, { id: c.id, decision: 'approve' })).status, 400);
+  assert.equal(s.store.corrections()[0].status, 'pending');
+  assert.equal((await post('/corrections/decide', admin, { id: c.id, decision: 'approve' })).status, 303);
+  assert.equal(s.store.corrections()[0].decidedBy, 'lunaluce');
+});

@@ -1,5 +1,5 @@
 'use strict';
-// 社内の人の画面と、OMSから呼ぶ入口。画面は Basic 認証、入口は Bearer の合言葉。
+// 社内の人の画面と、OMSから呼ぶ入口。画面はOMSのログイン、入口は Bearer の合言葉。
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { UserError, CHANNELS } = require('./stock.cjs');
@@ -15,7 +15,7 @@ const num = (name, label, value = '') => `<input name="${name}" type="number" mi
 const layout = (title, body, message = '') => `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style>
 body{font-family:system-ui,sans-serif;margin:0 auto;max-width:960px;padding:12px;line-height:1.6}table{border-collapse:collapse;width:100%;display:block;overflow-x:auto}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}
 .low{background:#fde2e2}label{display:block;margin:6px 0}label.c{display:inline-block;margin-right:12px}input,textarea,select{font:inherit;padding:4px}button{font:inherit;padding:4px 14px}.note{background:#fff0c2;padding:6px;margin:4px 0}details{margin:8px 0}</style></head><body>
-<nav><a href="/">材料と発注</a>　<a href="/production">制作の記録</a>　<a href="/count">棚卸し</a>　<a href="/products">商品・お店のコード</a></nav><h1>${escape(title)}</h1>${message ? `<p class="note">${escape(message)}</p>` : ''}${body}</body></html>`;
+<nav><a href="/">材料と発注</a>　<a href="/production">制作の記録</a> <a href="/corrections">訂正</a>　<a href="/count">棚卸し</a>　<a href="/products">商品・お店のコード</a></nav><h1>${escape(title)}</h1>${message ? `<p class="note">${escape(message)}</p>` : ''}${body}</body></html>`;
 
 const materialForm = (m = {}) => form('/material', `${field('材料の番号', 'code', m.code, `required maxlength="64"${m.code ? ' readonly' : ''}`)}${field('名前', 'name', m.name, 'required maxlength="60"')}
   <div>${check('食品（仕入れ先へ発注した明細は取り消さない）', 'food', '1', m.food)}${check('制作しない完成品・梱包箱（出荷確定で減らす）', 'deduct', 'ship', m.atShip)}${check('取り寄せ（注文が来てから発注。残りが0でも売り切れにしない）', 'mode', 'order', m.mode === 'order')}</div>
@@ -53,15 +53,36 @@ function productionPage(store, message) {
     const status = !open.length ? '記録済み' : none ? '制作数が未記録です' : `残り${open.reduce((s, l) => s + l.quantity - l.made, 0)}個が未記録です`;
     return `<section><h2>注文 ${escape(o.id)}</h2><p class="${open.length ? 'note' : ''}">${status}${o.pressed && open.length ? '（工程は押されています）' : ''}</p>
       <table><tr><th>商品</th><th>注文の数</th><th>作った数の記録</th></tr>${o.lines.map((l) => `<tr><td>${escape(l.name)}</td><td>${l.quantity}</td><td>${l.made}</td></tr>`).join('')}</table>
-      ${open.length ? form('/production', `${hidden('id', o.id)}${hidden('run', crypto.randomUUID())}${open.map((l) => `<label>今回作った数（${escape(l.name)}） ${num(`q_${l.code}`, `${l.name}の作った数`)}</label>`).join('')}${field('担当', 'by', '', 'maxlength="40"')}`, '作った数を保存') : ''}
-      <details><summary>失敗を記録する</summary>${form('/spoil', `${hidden('id', o.id)}${hidden('run', crypto.randomUUID())}<label>使えなくなった材料 <select name="material">${materials.map((m) => `<option value="${escape(m.code)}">${escape(m.name)}</option>`).join('')}</select></label>${field('数', 'quantity', '', 'type="number" min="1" required')}${field('理由', 'reason', '', 'required maxlength="100"')}${field('担当', 'by', '', 'maxlength="40"')}`, '失敗を保存')}</details>
+      ${open.length ? form('/production', `${hidden('id', o.id)}${hidden('run', crypto.randomUUID())}${open.map((l) => `<label>今回作った数（${escape(l.name)}） ${num(`q_${l.code}`, `${l.name}の作った数`)}</label>`).join('')}`, '作った数を保存') : ''}
+      <details><summary>失敗を記録する</summary>${form('/spoil', `${hidden('id', o.id)}${hidden('run', crypto.randomUUID())}<label>使えなくなった材料 <select name="material">${materials.map((m) => `<option value="${escape(m.code)}">${escape(m.name)}</option>`).join('')}</select></label>${field('数', 'quantity', '', 'type="number" min="1" required')}${field('理由', 'reason', '', 'required maxlength="100"')}`, '失敗を保存')}</details>
       ${o.records.length ? `<ul>${o.records.map((r) => `<li>${r.kind === 'fail' ? `失敗：${escape(materials.find((m) => m.code === r.material)?.name || r.material)} ${r.quantity}個（${escape(r.reason)}）` : `制作：${Object.entries(r.products).map(([c, n]) => `${escape(o.lines.find((l) => l.code === c)?.name || c)} ${n}個`).join('、')}`}${r.by ? `　${escape(r.by)}` : ''}</li>`).join('')}</ul>` : ''}</section>`;
   };
   return layout('制作の記録', `<p>名入れ材料が減るのは、ここで保存したときだけです。工程の印や出荷では減りません（完成品・梱包箱は出荷確定で減ります）。</p>${store.productions().map(card).join('') || '<p>今はありません。</p>'}`, message);
 }
 
+const WARNING = '<p class="note"><strong>画面の記録を直しても、仕入れ先への発注は取り消されません。</strong>取り消しや数の変更は、仕入れ先に直接連絡してください。</p>';
+const KIND = { made: '制作数', fail: '失敗の数', order: '数' };
+function correctionsPage(store, message, me) {
+  const mine = store.canApprove(me.user, me.role);
+  const names = Object.fromEntries(store.materials().map((m) => [m.code, m.name]));
+  const productName = (code) => store.product(code)?.name || code;
+  const show = (detail) => (detail.products ? Object.entries(detail.products).map(([c, n]) => `${productName(c)} ${n}個`).join('、') : `${names[detail.material] || detail.material} ${detail.quantity}`);
+  const target = (owner) => (owner.startsWith('material:') ? '仕入れ先への発注' : `注文 ${owner}`);
+  const time = (iso) => new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
+  const all = store.corrections();
+  const pending = all.filter((c) => c.status === 'pending');
+  const open = new Set(pending.map((c) => `${c.owner} ${c.run}`));
+  const approvers = store.approvers();
+  return layout('打ち間違いの訂正', `<p>ログイン中：${escape(me.user)}。申請はログインした人なら誰でもできます。確定できるのは管理者（${escape(approvers.join('、') || '未設定')}）だけです。元の記録は消えません。</p>
+    <h2>確定待ち</h2>${pending.map((c) => `<section><p>${escape(target(c.owner))}の${KIND[c.kind]}：<strong>${escape(show(c.before))} → ${escape(show(c.after))}</strong><br>理由：${escape(c.reason)}／申請：${escape(c.requestedBy)}（${time(c.requestedAt)}）</p>${c.kind === 'order' ? WARNING : ''}
+      ${mine ? form('/corrections/decide', `${hidden('id', c.id)}<select name="decision"><option value="approve">確定する</option><option value="reject">却下する</option></select>`, '実行') : '<p>管理者の確定を待っています。</p>'}</section>`).join('') || '<p>ありません。</p>'}
+    <h2>訂正を申請する</h2>${store.correctable().filter((r) => !open.has(`${r.owner} ${r.run}`)).map((r) => `<details><summary>${escape(target(r.owner))}　${KIND[r.kind]}：${escape(show(r.current))}（${time(r.at)}${r.by ? `、${escape(r.by)}` : ''}）</summary>${r.kind === 'order' ? WARNING : ''}
+      ${form('/corrections/request', `${hidden('owner', r.owner)}${hidden('run', r.run)}${r.current.products ? Object.entries(r.current.products).map(([c, n]) => `<label>直した後の数（${escape(productName(c))}） ${num(`q_${c}`, `${productName(c)}の直した後の数`, n)}</label>`).join('') : `<label>直した後の数 ${num('value', '直した後の数', r.current.quantity)}</label>`}${field('理由', 'reason', '', 'required maxlength="100"')}`, '申請する')}</details>`).join('') || '<p>ありません。</p>'}
+    <h2>訂正の記録</h2>${all.filter((c) => c.status !== 'pending').map((c) => `<p>${c.status === 'approved' ? '確定' : '却下'}：${escape(target(c.owner))}の${KIND[c.kind]} ${escape(show(c.before))} → ${escape(show(c.after))}<br>理由：${escape(c.reason)}／申請：${escape(c.requestedBy)}／${c.status === 'approved' ? '確定' : '却下'}：${escape(c.decidedBy)}（${time(c.decidedAt)}）${c.note ? `<br>${escape(c.note)}` : ''}${c.kind === 'order' && c.status === 'approved' ? '<br>仕入れ先への発注は取り消されていません。' : ''}</p>`).join('') || '<p>ありません。</p>'}`, message);
+}
+
 const countPage = (store, message) => layout('棚卸し', `<p>数えた材料だけ入れてください。空欄は変えません。</p>${form('/count', `<table><tr><th>番号</th><th>名前</th><th>今の記録</th><th>数えた数</th></tr>${store.materials().map((m) =>
-  `<tr><td>${escape(m.code)}</td><td>${escape(m.name)}</td><td>${m.stock}</td><td>${num(`m${m.id}`, `${m.name}の数えた数`)}</td></tr>`).join('')}</table>${field('直した理由（必須）', 'reason', '', 'required maxlength="100"')}${field('担当', 'by', '', 'required maxlength="40"')}`, '数を合わせる')}`, message);
+  `<tr><td>${escape(m.code)}</td><td>${escape(m.name)}</td><td>${m.stock}</td><td>${num(`m${m.id}`, `${m.name}の数えた数`)}</td></tr>`).join('')}</table>${field('直した理由（必須）', 'reason', '', 'required maxlength="100"')}`, '数を合わせる')}`, message);
 
 // 中身は1行に「材料の番号 数」か「商品:商品番号 数」。
 const partsText = (parts) => parts.map((p) => `${p.product ? `商品:${p.product}` : p.material} ${p.qty}`).join('\n');
@@ -83,8 +104,16 @@ function productsPage(store, message) {
   }).join('')}<details><summary>商品を足す</summary>${productForm()}</details>`, message);
 }
 
-function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () => {} }) {
-  for (const t of [staffToken, apiToken]) if (!t || t.length < 32) throw new Error('32文字以上の合言葉が必要です');
+// 画面を使う人は、OMSのログイン（Caddy の forward_auth が付ける X-OMS-User / X-OMS-Role）で決める。
+// このヘッダーは Caddy の後ろでだけ信じられる。このサーバーを直接外に出さない。
+function omsLogin(req) {
+  const user = String(req.headers['x-oms-user'] || '').trim();
+  const role = String(req.headers['x-oms-role'] || '').trim();
+  return user && ['admin', 'staff', 'worker'].includes(role) ? { user, role } : null;
+}
+
+function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onError = () => {} }) {
+  if (!apiToken || apiToken.length < 32) throw new Error('32文字以上の合言葉が必要です');
   const read = (req) => new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -97,7 +126,7 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
     res.end(body);
   };
   const json = (res, body) => reply(res, 200, JSON.stringify(body), 'application/json');
-  const pages = { '/': mainPage, '/production': productionPage, '/count': countPage, '/products': productsPage };
+  const pages = { '/': mainPage, '/production': productionPage, '/corrections': correctionsPage, '/count': countPage, '/products': productsPage };
 
   return http.createServer(async (req, res) => {
     const api = req.url.startsWith('/api/');
@@ -118,11 +147,11 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
         if (url.pathname === '/api/sync') return json(res, { results: await store.sync(adapters) });
         return reply(res, 404, 'not found', 'text/plain');
       }
-      const password = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString('utf8').split(':').slice(1).join(':');
-      if (!same(password, staffToken)) return reply(res, 401, 'パスワードが必要です', 'text/plain; charset=utf-8', { 'WWW-Authenticate': 'Basic realm="oms-stock", charset="UTF-8"' });
+      const me = identify(req);
+      if (!me) return reply(res, 401, 'OMSにログインしてください', 'text/plain; charset=utf-8', { 'WWW-Authenticate': 'Basic realm="oms-stock", charset="UTF-8"' });
       if (req.method === 'GET') {
         const page = pages[url.pathname];
-        return page ? reply(res, 200, page(store, url.searchParams.has('done') ? '保存しました' : '')) : reply(res, 404, layout('見つかりません', ''));
+        return page ? reply(res, 200, page(store, url.searchParams.has('done') ? '保存しました' : '', me)) : reply(res, 404, layout('見つかりません', ''));
       }
       if (req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) return reply(res, 403, 'forbidden', 'text/plain');
       const f = new URLSearchParams(await read(req));
@@ -131,17 +160,25 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
       if (url.pathname === '/material') store.saveMaterial({ code: g('code'), name: g('name'), food: f.has('food'), mode: g('mode'), deduct: g('deduct'), stock: g('stock'), reorderPoint: g('reorderPoint'), reorderQty: g('reorderQty'), supplier: g('supplier'), leadDays: g('leadDays') });
       else if (url.pathname === '/production') {
         const lines = [...f].filter(([k, v]) => k.startsWith('q_') && v.trim() && v.trim() !== '0').map(([k, v]) => ({ code: k.slice(2), quantity: Number(v) }));
-        store.use(g('id'), { run: g('run'), lines, by: g('by') });
+        store.use(g('id'), { run: g('run'), lines, by: me.user });
         back = '/production';
       } else if (url.pathname === '/spoil') {
-        store.spoil(g('id'), { run: g('run'), material: g('material'), quantity: g('quantity'), reason: g('reason'), by: g('by') });
+        store.spoil(g('id'), { run: g('run'), material: g('material'), quantity: g('quantity'), reason: g('reason'), by: me.user });
         back = '/production';
       }
+      else if (url.pathname === '/corrections/request') {
+        const lines = Object.fromEntries([...f].filter(([k]) => k.startsWith('q_')).map(([k, v]) => [k.slice(2), v]));
+        store.requestCorrection({ owner: g('owner'), run: g('run'), value: f.has('value') ? g('value') : lines, reason: g('reason'), by: me.user });
+        back = '/corrections';
+      } else if (url.pathname === '/corrections/decide') {
+        store.decideCorrection(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
+        back = '/corrections';
+      }
       else if (url.pathname === '/food') store.purchase(g('id'), g('code'), g('status'));
-      else if (url.pathname === '/ordered') store.ordered(Number(g('id')), g('qty'), g('run'));
+      else if (url.pathname === '/ordered') store.ordered(Number(g('id')), g('qty'), g('run'), me.user);
       else if (url.pathname === '/receive') store.receive(Number(g('id')), g('qty'));
       else if (url.pathname === '/count') {
-        store.stocktake(Object.fromEntries([...f].filter(([k]) => /^m\d+$/.test(k)).map(([k, v]) => [k.slice(1), v])), { reason: g('reason'), by: g('by') });
+        store.stocktake(Object.fromEntries([...f].filter(([k]) => /^m\d+$/.test(k)).map(([k, v]) => [k.slice(1), v])), { reason: g('reason'), by: me.user });
         back = '/count';
       } else if (['/product', '/code', '/ratios'].includes(url.pathname)) {
         if (url.pathname === '/product') store.saveProduct({ code: g('code'), name: g('name'), parts: parseParts(g('parts')) });

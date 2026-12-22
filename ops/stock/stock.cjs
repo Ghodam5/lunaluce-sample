@@ -2,6 +2,7 @@
 // 在庫管理：材料で数える／全店の数を計算して差し替え口に渡す／発注リスト／棚卸し。
 // stock は棚にある数（注文の取り置き分を含む）。使える数 = stock - 取り置き。
 const { DatabaseSync } = require('node:sqlite');
+const { randomUUID } = require('node:crypto');
 
 class UserError extends Error {}
 const fail = (message) => { throw new UserError(message); };
@@ -29,7 +30,10 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, state TEXT NOT NULL, need TEXT NOT NULL, unknown TEXT NOT NULL, lines TEXT NOT NULL DEFAULT '{}', pressed INTEGER NOT NULL DEFAULT 0) STRICT;
     CREATE TABLE IF NOT EXISTS uses (order_id TEXT NOT NULL, run TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, reason TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(order_id, run)) STRICT;
     CREATE TABLE IF NOT EXISTS food (order_id TEXT NOT NULL, code TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(order_id, code)) STRICT;
-    CREATE TABLE IF NOT EXISTS food_cover (order_id TEXT NOT NULL, code TEXT NOT NULL, material INTEGER NOT NULL, qty INTEGER NOT NULL, PRIMARY KEY(order_id, code, material)) STRICT;
+    CREATE TABLE IF NOT EXISTS food_alloc (order_id TEXT NOT NULL, code TEXT NOT NULL, material INTEGER NOT NULL, run TEXT NOT NULL, qty INTEGER NOT NULL, PRIMARY KEY(order_id, code, material, run)) STRICT;
+    CREATE TABLE IF NOT EXISTS counted (material_id INTEGER NOT NULL, at TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS corrections (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, run TEXT NOT NULL, kind TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL, reason TEXT NOT NULL,
+      requested_by TEXT NOT NULL, requested_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '') STRICT;
     CREATE TABLE IF NOT EXISTS moves (at TEXT NOT NULL, material_id INTEGER NOT NULL, change INTEGER NOT NULL, stock INTEGER NOT NULL, reason TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS sent (channel TEXT NOT NULL, sku TEXT NOT NULL, qty INTEGER NOT NULL, at TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', PRIMARY KEY(channel, sku)) STRICT;
     CREATE TABLE IF NOT EXISTS imported (channel TEXT PRIMARY KEY, at TEXT NOT NULL) STRICT;
@@ -61,32 +65,34 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   // 「発注した」ボタン。食品の取り寄せ材料なら、待っている明細を注文の古い順に発注済みにする。
   // 数が足りない分は、どの明細を頼んだか分からないので「分からない」にして、取り消し時にスタッフが確かめる。
   // run はボタン1回の番号。同じ画面の押し直しは数えない。
-  const ordered = (id, qty, run = '') => tx(() => {
+  const ordered = (id, qty, run = '', by = '') => tx(() => {
     const n = int(qty, '発注した数', 1);
     const m = material(id);
-    if (run) {
-      const added = db.prepare("INSERT OR IGNORE INTO uses VALUES (?,?,'order','{}','','',?)").run(`material:${m.id}`, String(run), at());
-      if (!added.changes) return false;
-    }
+    const runId = String(run || randomUUID());
+    const added = db.prepare("INSERT OR IGNORE INTO uses VALUES (?,?,'order',?,'',?,?)").run(`material:${m.id}`, runId, JSON.stringify({ material: m.code, quantity: n }), text(by, 40, '担当者', true), at());
+    if (!added.changes) return false;
     db.prepare('UPDATE materials SET on_order = on_order + ? WHERE id = ?').run(n, m.id);
-    if (m.food && m.mode === 'order') markOrdered(m, n);
+    if (m.food && m.mode === 'order') markOrdered(m, n, runId);
     return true;
   });
-  function markOrdered(m, qty) {
+  const allocated = (orderId, code, materialId) => db.prepare('SELECT COALESCE(SUM(qty), 0) AS n FROM food_alloc WHERE order_id = ? AND code = ? AND material = ?').get(orderId, code, materialId).n;
+  // その明細の発注で、この材料がまだ足りない数。
+  function lacking(row, code, quantity, part) {
+    const done = counts(row.id, part.material.atShip ? 'ship' : 'made')[code] || 0;
+    return part.per * (quantity - done) - allocated(row.id, code, part.material.id);
+  }
+  function markOrdered(m, qty, run) {
     let left = qty;
     for (const row of db.prepare("SELECT * FROM orders WHERE state <> 'cancelled' AND lines <> '{}' ORDER BY rowid").all()) {
-      const made = counts(row.id, 'made');
-      const out = counts(row.id, 'ship');
       for (const [code, quantity] of activeLines(row)) {
         const part = partsOf(code).find((p) => p.material.id === m.id);
         if (!part || statusOf(row.id, code) === 'ordered') continue;
         // 前の発注で一部を頼んだ分は、残りだけを足す。
-        const had = db.prepare('SELECT qty FROM food_cover WHERE order_id = ? AND code = ? AND material = ?').get(row.id, code, m.id)?.qty || 0;
-        const want = part.per * (quantity - ((m.atShip ? out : made)[code] || 0)) - had;
+        const want = lacking(row, code, quantity, part);
         const take = Math.min(left, Math.max(0, want));
         if (want > 0 && !take) continue;
         left -= take;
-        db.prepare('INSERT INTO food_cover VALUES (?,?,?,?) ON CONFLICT(order_id, code, material) DO UPDATE SET qty = excluded.qty').run(row.id, code, m.id, had + take);
+        if (take) db.prepare('INSERT INTO food_alloc VALUES (?,?,?,?,?) ON CONFLICT(order_id, code, material, run) DO UPDATE SET qty = qty + excluded.qty').run(row.id, code, m.id, run, take);
         setStatus(row.id, code, take >= want ? 'ordered' : 'unknown');
       }
     }
@@ -105,6 +111,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       for (const [id, actual] of Object.entries(counts)) {
         if (actual === '' || actual == null) continue; // 数えていない物は触らない
         const diff = int(actual, '数えた数') - material(Number(id)).stock;
+        db.prepare('INSERT INTO counted VALUES (?, ?)').run(Number(id), at()); // 訂正で棚の数を二重に直さないための印
         if (diff) { move(Number(id), diff, why); changed++; }
       }
       return changed;
@@ -172,8 +179,10 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   };
   const note = (key, value) => db.prepare('INSERT INTO notes VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET text = excluded.text').run(key, value);
 
+  const approved = (owner, run) => db.prepare("SELECT after FROM corrections WHERE owner = ? AND run = ? AND status = 'approved' ORDER BY decided_at DESC, id DESC LIMIT 1").get(owner, run);
+  const effective = (r) => JSON.parse(approved(r.order_id, r.run)?.after ?? r.detail);
   const records = (orderId) => db.prepare('SELECT * FROM uses WHERE order_id = ? ORDER BY at, rowid').all(orderId)
-    .map((r) => ({ run: r.run, kind: r.kind, ...JSON.parse(r.detail), reason: r.reason, by: r.by, at: r.at }));
+    .map((r) => ({ run: r.run, kind: r.kind, ...effective(r), corrected: Boolean(approved(r.order_id, r.run)), reason: r.reason, by: r.by, at: r.at }));
   // 記録した数（商品番号ごと）。kind は 'made'（制作）か 'ship'（出荷確定）。失敗は入れない。
   const counts = (orderId, kind) => {
     const out = {};
@@ -366,6 +375,114 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     return [...food, ...unknown];
   }
 
+  // --- 打ち間違いの訂正：誰でも申請でき、確定は管理者（config.approvers）だけ ---
+  const approvers = () => Object.values(config.approvers || {}).filter(Boolean);
+  const original = (owner, run) => db.prepare("SELECT * FROM uses WHERE order_id = ? AND run = ? AND kind IN ('made','fail','order')").get(owner, run);
+  // value は直した後の数。made は { 商品番号: 数 }、fail と order は数。0 は「なかった」。
+  function requestCorrection({ owner, run, value, reason, by } = {}) {
+    const who = text(by, 40, '申請する人');
+    const why = text(reason, 100, '訂正の理由');
+    return tx(() => {
+      const record = original(String(owner), String(run)) || fail('訂正できる記録がありません');
+      const before = effective(record);
+      let after;
+      if (record.kind === 'made') {
+        const products = {};
+        for (const code of Object.keys(before.products)) products[code] = value?.[code] === undefined || value[code] === '' ? before.products[code] : int(value[code], '直した後の数');
+        after = { products };
+      } else {
+        if (value === undefined || value === '') fail('直した後の数を入れてください');
+        after = { material: before.material, quantity: int(value, '直した後の数') };
+      }
+      if (JSON.stringify(after) === JSON.stringify(before)) fail('数が変わっていません');
+      if (db.prepare("SELECT 1 FROM corrections WHERE owner = ? AND run = ? AND status = 'pending'").get(record.order_id, record.run)) fail('この記録には、確定待ちの申請があります');
+      return Number(db.prepare('INSERT INTO corrections(owner, run, kind, before, after, reason, requested_by, requested_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run(record.order_id, record.run, record.kind, JSON.stringify(before), JSON.stringify(after), why, who, at()).lastInsertRowid);
+    });
+  }
+  // 棚の数を直す。記録の後に棚卸しで数えた材料は、数えた数が正しいので棚は動かさない。
+  function adjustShelf(materialId, change, since, reason) {
+    if (!change) return '';
+    if (db.prepare('SELECT 1 FROM counted WHERE material_id = ? AND at >= ?').get(materialId, since)) return `${material(materialId).name}は記録の後に棚卸し済みのため、棚の数は変えていません`;
+    move(materialId, change, reason);
+    return '';
+  }
+  function applyMade(record, before, after, label) {
+    const row = orderRow(record.order_id);
+    const ordered = JSON.parse(row.lines);
+    const total = counts(record.order_id, 'made'); // 直した後の数を含む
+    const notes = [];
+    for (const [code, n] of Object.entries(after.products)) {
+      if (total[code] > ordered[code]) fail('直すと、注文の数より多くなります');
+      for (const { material: m, per } of partsOf(code)) if (!m.atShip) notes.push(adjustShelf(m.id, -per * (n - before.products[code]), record.at, label));
+    }
+    recompute(record.order_id);
+    return notes.filter(Boolean).join('／');
+  }
+  // 発注ボタンの訂正。画面の記録を直すだけで、仕入れ先への発注は取り消されない。
+  function applyOrder(record, before, after) {
+    const m = byCode(before.material) || fail('材料がありません');
+    const change = after.quantity - before.quantity;
+    db.prepare('UPDATE materials SET on_order = MAX(0, on_order + ?) WHERE id = ?').run(change, m.id);
+    if (!(m.food && m.mode === 'order')) return '';
+    if (change > 0) { markOrdered(m, change, record.run); return ''; }
+    // 明細に割り当てていない分から減らし、足りなければ新しい注文の明細から外す。
+    const rows = db.prepare('SELECT a.rowid AS key, a.order_id, a.code, a.qty FROM food_alloc a JOIN orders o ON o.id = a.order_id WHERE a.run = ? AND a.material = ? ORDER BY o.rowid DESC').all(record.run, m.id);
+    let remove = -change - Math.max(0, before.quantity - rows.reduce((s, r) => s + r.qty, 0));
+    const touched = [];
+    for (const r of rows) {
+      if (remove <= 0) break;
+      const take = Math.min(remove, r.qty);
+      db.prepare('UPDATE food_alloc SET qty = qty - ? WHERE rowid = ?').run(take, r.key);
+      remove -= take;
+      touched.push(r);
+    }
+    for (const r of touched) {
+      const row = orderRow(r.order_id);
+      const quantity = JSON.parse(row.lines)[r.code];
+      const parts = partsOf(r.code).filter((p) => p.material.food && p.material.mode === 'order');
+      const status = parts.some((p) => lacking(row, r.code, quantity, p) <= 0) ? 'ordered'
+        : parts.some((p) => allocated(row.id, r.code, p.material.id) > 0) || row.state === 'cancelled' ? 'unknown' : 'none'; // 取り消し済みの注文は、人が確かめる
+      setStatus(row.id, r.code, status);
+      recompute(row.id);
+    }
+    return '';
+  }
+  // by と role は OMS のログインから渡す。指名されたログイン名で、権限が管理者のときだけ。
+  const canApprove = (by, role) => role === 'admin' && approvers().includes(by);
+  function decideCorrection(id, { by, role, approve } = {}) {
+    if (!canApprove(by, role)) fail('訂正を確定できるのは、ヨシさんか指名した管理者だけです');
+    return tx(() => {
+      const c = db.prepare('SELECT * FROM corrections WHERE id = ?').get(Number(id)) || fail('申請がありません');
+      if (c.status !== 'pending') return false;
+      let note = '';
+      const done = (status) => db.prepare('UPDATE corrections SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(status, by, at(), note, c.id);
+      if (!approve) { done('rejected'); return true; }
+      const record = original(c.owner, c.run);
+      if (JSON.stringify(effective(record)) !== c.before) fail('申請の後に記録が変わっています。却下して、申請し直してください');
+      const before = JSON.parse(c.before);
+      const after = JSON.parse(c.after);
+      done('approved'); // ここから後の数え直しは、直した後の数を使う
+      const label = `訂正 ${c.owner}（${by}）：${c.reason}`;
+      if (c.kind === 'made') note = applyMade(record, before, after, label);
+      else if (c.kind === 'fail') {
+        note = adjustShelf(byCode(before.material).id, -(after.quantity - before.quantity), record.at, label);
+        recompute(c.owner);
+      } else note = applyOrder(record, before, after);
+      db.prepare('UPDATE corrections SET note = ? WHERE id = ?').run(note, c.id);
+      return true;
+    });
+  }
+  // 訂正の画面に出す、元の記録と今の数。
+  function correctable() {
+    return db.prepare("SELECT * FROM uses WHERE kind IN ('made','fail','order') ORDER BY at DESC, rowid DESC").all()
+      .map((r) => ({ owner: r.order_id, run: r.run, kind: r.kind, original: JSON.parse(r.detail), current: effective(r), by: r.by, at: r.at }));
+  }
+  const corrections = () => db.prepare('SELECT * FROM corrections ORDER BY id DESC').all().map((c) => ({
+    id: c.id, owner: c.owner, run: c.run, kind: c.kind, before: JSON.parse(c.before), after: JSON.parse(c.after), reason: c.reason,
+    requestedBy: c.requested_by, requestedAt: c.requested_at, status: c.status, decidedBy: c.decided_by, decidedAt: c.decided_at, note: c.note,
+  }));
+
   // OMSの作業サーバーの記録を読む。印刷・彫刻・製造が押されたことだけ覚えて、材料は減らさない。
   const MADE = /^(print|laser|make)$/;
   function applyWorkState(state) {
@@ -470,14 +587,15 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     const unknown = db.prepare("SELECT id, unknown FROM orders WHERE state = 'reserved' AND unknown <> '[]'").all()
       .map((r) => `対応表か材料の表がない商品（在庫を引いていません）：${r.id} ${JSON.parse(r.unknown).join('、')}`);
     const failed = db.prepare("SELECT channel, sku, error FROM sent WHERE error <> ''").all().map((r) => `在庫を送れていません：${CHANNELS[r.channel]} ${r.sku}（${r.error}）`);
-    return [...cancelNotices(), ...unrecorded(), ...unknown, ...failed, ...db.prepare('SELECT text FROM notes').all().map((r) => r.text)];
+    const waiting = db.prepare("SELECT COUNT(*) AS n FROM corrections WHERE status = 'pending'").get().n;
+    return [...(waiting ? [`訂正の申請が${waiting}件、確定待ちです`] : []), ...cancelNotices(), ...unrecorded(), ...unknown, ...failed, ...db.prepare('SELECT text FROM notes').all().map((r) => r.text)];
   }
   function digestLines() {
     const list = reorderList().map((m) => `・発注：${m.name} ${m.qty || '（数は未設定）'}（${m.supplier || '仕入れ先未設定'}、届くまで${m.leadDays}日、使える数${m.available}）`);
     return [...(list.length ? ['【発注するもの】', ...list] : []), ...soldOut().map((p) => `・売り切れ：${p.name}（${p.code}）`), ...problems().map((t) => `・${t}`)];
   }
 
-  return { purchase, foodLines, use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, stocktake, saveProduct, product, products, mapCode, codes, setRatios,
+  return { canApprove, requestCorrection, decideCorrection, correctable, corrections, approvers, purchase, foodLines, use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, stocktake, saveProduct, product, products, mapCode, codes, setRatios,
     order, cancel, applyWorkState, sellable, quantities, markImported, importFresh, sync, reorderList, soldOut, problems, digestLines, close: () => db.close() };
 }
 

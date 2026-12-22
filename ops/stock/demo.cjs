@@ -1,5 +1,5 @@
 'use strict';
-// 架空のデータで画面を試す。 node demo.cjs → http://127.0.0.1:8077 （名前は何でも、パスワードは画面に出る文字）
+// 架空のデータで画面を試す。 node demo.cjs → http://127.0.0.1:8077 （ログイン名は何でも。lunaluce は管理者。パスワードは画面に出る文字）
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -23,10 +23,15 @@ const run = async () => {
   await store.sync(adapters);
 };
 
+// 本番はOMSのログインを使う。手元では代わりに、好きなログイン名と画面に出るパスワードで入る（lunaluce なら管理者）。
 const staffToken = process.env.STAFF_TOKEN || crypto.randomBytes(24).toString('hex');
+const identify = (req) => {
+  const [user, ...rest] = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString('utf8').split(':');
+  return user && rest.join(':') === staffToken ? { user, role: user === config.approvers.owner ? 'admin' : 'staff' } : null;
+};
 const apiToken = crypto.randomBytes(24).toString('hex');
 const port = Number(process.env.PORT || 8077);
-makeServer({ store, adapters, staffToken, apiToken, onError: console.error }).listen(port, '127.0.0.1', async () => {
+makeServer({ store, adapters, identify, apiToken, onError: console.error }).listen(port, '127.0.0.1', async () => {
   console.log(`http://127.0.0.1:${port}  パスワード: ${staffToken}`);
   await run();
   setInterval(run, config.syncMinutes * 60_000);
