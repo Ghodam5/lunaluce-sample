@@ -13,3 +13,26 @@ info@luna-luce.jp に届いたメールを、言語判定・個人情報の伏�
 - `dryrun.cjs <message.eml>`：1通を分類し、戻すメールを標準出力に出す。送らない・書かない。
   - 翻訳は環境変数 ANTHROPIC_API_KEY があるときだけ動く（鍵は表示しない）。無いときは訳なしで分類だけ。
 - 未実装：mailbridge@luna-luce.jp の受信箱を読む部分（IMAPの接続と認証が必要）、戻し用アドレスからの送信、SPF。
+
+## VPSで受信箱を読む（inbox-check.cjs）
+- 受信：mailbridge@luna-luce.jp の受信箱を IMAP（sv42.sixcore.ne.jp、ポート993、SSL）で読む。既読にしない・消さない・移さない・送らない（読み取り専用）。
+- 実行：`node inbox-check.cjs`（件数と分類だけ表示）。`--show` を付けると戻すメールの中身も表示（お客さんの文面を含むので画面だけで見る）。
+- 設定は環境変数だけ。値は会話・記録・ファイルに書かない。
+  - MAILBRIDGE_IMAP_HOST=sv42.sixcore.ne.jp
+  - MAILBRIDGE_IMAP_PORT=993
+  - MAILBRIDGE_IMAP_USER=mailbridge@luna-luce.jp
+  - MAILBRIDGE_IMAP_PASS=（Proton Passの値。ヨシさんが一度だけ入れる）
+  - MAILBRIDGE_RETURN_ADDRESS=mailbridge@luna-luce.jp
+  - MAILBRIDGE_KNOWN_NAMES=（伏せる名前。カンマ区切り。任意）
+  - ANTHROPIC_API_KEY=（未設定のまま。翻訳は鍵が決まってから）
+- 未実装・未決定：戻すメールの送信（戻し用アカウント・SPFが決まるまで止める）、定期実行。
+
+### ヨシさんがVPSでやること（一度だけ）
+1. VPSにSSHで入り、設定ファイルを作る（値はエディタで入れ、画面やチャットに貼らない）。
+   ```bash
+   sudo mkdir -p /opt/mailbridge && sudo touch /opt/mailbridge/mailbridge.env && sudo chmod 600 /opt/mailbridge/mailbridge.env
+   sudo nano /opt/mailbridge/mailbridge.env
+   ```
+2. 中身は上の MAILBRIDGE_* の行。MAILBRIDGE_IMAP_PASS の行だけ、Proton Passの値を入れる。
+3. 動作確認（読むだけ）：`docker run --rm --env-file /opt/mailbridge/mailbridge.env -v /opt/mailbridge/code:/app -w /app node:24-alpine sh -c "npm ci --omit=dev && node inbox-check.cjs"`
+   - `/opt/mailbridge/code` には、このフォルダーの中身を置く。
