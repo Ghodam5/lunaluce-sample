@@ -259,3 +259,10 @@ test('お届け予定：希望日があれば希望日。日付指定のない�
   const [, month, day] = /お届け予定：(\d+)月(\d+)日頃/.exec(plain.ready[0].mail.body);
   assert.ok(Number(month) === 4 && Number(day) > 1);
 });
+
+test('お届け予定：便ごとの届け先で計算し、届け先が読めなければスタッフ確認', () => {
+  const o = dated({ weddingDate: '2027-06-12' });
+  const to = (destination) => split.split(o, split.createPlan(o), { items: [{ lineId: '2', quantity: 1 }], reason: '試験', destination }, require('../ordersplit/config.json'));
+  assert.deepEqual(estimate(o, to({ address: '沖縄県' }), context).parcels.map((p) => p.date), ['6月11日頃', '6月11日頃']);
+  assert.match(estimate(o, to({ name: '見本' }), context).staff.join(), /2便目：届け先の都道府県/);
+});
