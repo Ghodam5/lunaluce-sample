@@ -1,0 +1,24 @@
+# 受注メール（試作）
+テンプレートに注文の中身を差し込み、送る前に確認して送る。伝票番号が記録されたら発送メールを自動で出す。
+**本番の送信先にはつながっていない。** `mode` は `preview`（何も送らない・記録しない）か `test`（試験用の宛先だけ）。
+```
+npm test      # 外部の部品は不要（Node 24、../ordersplit を使う）
+npm run demo  # 架空の注文の見本を表示し、out/ に .eml を作る
+```
+## 中身
+- `template.cjs` 差し込み。空でもよい項目はその行ごと消し、足りなければ出さない
+- `shipments.cjs` 伝票番号 → 発送メールの元（便ごと）。合わないものは保留
+- `outbox.cjs` `preview` → `send`（確認した内容のままのときだけ）、`runAuto`、`testSend`、`resolve`、`history`
+- `eml.cjs` 見本を .eml にする
+
+## つなぐ相手に必要なもの
+- 注文：`{ id, number, channel:'shop', buyer:{name,email}, lines:[{id,name,quantity,options}], weddingDate?, delivery?:{date}, purchaseCount?, receiptUrl?, cancelled?, hold? }`
+- 伝票番号：`{ orderId, no, control:'W<id>P<no>', tracking, recordedAt }`（recordedAt はタイムゾーン付きの ISO 形式）。分けていない注文は no=1
+- 便：ordersplit の plan（分けていない注文は不要）
+- 送る手段：`transport(mail)`。相手がはっきり断ったときは `error.definite = true`
+
+## 仮の値（config.json・templates.json）
+店名／差出人と返信先（.invalid の仮）／追跡ページ／本店の注文だけ／一部発送は便ごと／発送は自動・受付は手動／自動の開始時刻は空（空の間は自動で出ない）／件名と本文すべて
+
+## まだないもの
+画面、本番の送信（SMTP）、受注とのつなぎ、発送後の状態を進める連絡、モール向け、名入れ確認のメール。

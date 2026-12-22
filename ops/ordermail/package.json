@@ -1,0 +1,7 @@
+{
+  "name": "luna-luce-ordermail",
+  "private": true,
+  "version": "0.1.0",
+  "description": "受注メールの差し込み・一括送信・発送メールの自動化（試作）。本番の送信先にはつながっていない。",
+  "scripts": { "test": "node --test", "demo": "node demo.cjs" }
+}

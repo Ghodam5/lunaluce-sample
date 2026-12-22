@@ -1,0 +1,13 @@
+{
+  "_provisional": ["shopName", "from", "replyTo", "trackingUrl", "channels", "partialShipment", "auto", "autoSince", "templates.json の件名と本文すべて"],
+  "shopName": "ルナ・ルーチェ",
+  "from": "sender@example.invalid",
+  "replyTo": "reply@example.invalid",
+  "trackingUrl": "https://toi.kuronekoyamato.co.jp/cgi-bin/tneko",
+  "channels": ["shop"],
+  "mode": "preview",
+  "testRecipients": [],
+  "partialShipment": "each",
+  "auto": { "received": false, "shipped": true },
+  "autoSince": ""
+}

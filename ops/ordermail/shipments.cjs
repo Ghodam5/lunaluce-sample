@@ -1,0 +1,49 @@
+'use strict';
+// 伝票番号（Codexの保存の形 {orderId, no, control, tracking, recordedAt}）から、発送メールの元を作る。
+// 番号を書き込んだり直したりはしない。合わないものは held に出して、人が見る。
+const { createPlan, check } = require('../ordersplit/split.cjs');
+
+function shippingJobs(orders, plans, receipts, { partialShipment }) {
+  const jobs = [];
+  const held = [];
+  const byOrder = new Map();
+  for (const row of receipts) {
+    const order = orders.find((o) => o.id === row.orderId);
+    const tracking = String(row.tracking ?? '');
+    if (!order) { held.push({ row, reason: '注文が見つからない' }); continue; }
+    if (!/^\d{12}$/.test(tracking)) { held.push({ row, reason: '伝票番号の形が違う' }); continue; }
+    if (row.control !== undefined && row.control !== `W${order.id}P${row.no}`) { held.push({ row, reason: '管理番号が注文と合わない' }); continue; }
+    if (!byOrder.has(order)) byOrder.set(order, []);
+    byOrder.get(order).push(row);
+  }
+  for (const [order, rows] of byOrder) {
+    const plan = plans[order.id] || createPlan(order);
+    if (check(order, plan).length) { held.push(...rows.map((row) => ({ row, reason: '便の中身が注文と合わない' }))); continue; }
+    const unknown = rows.filter((r) => !plan.parcels.some((p) => p.no === r.no));
+    held.push(...unknown.map((row) => ({ row, reason: 'ない便の番号' })));
+    const parcels = plan.parcels.map((p) => {
+      const mine = rows.filter((r) => r.no === p.no);
+      return {
+        no: p.no, lines: p.lines, tracking: [...new Set(mine.map((r) => r.tracking))].sort(),
+        recordedAt: mine.map((r) => r.recordedAt || '').sort().at(-1) || '',
+      };
+    });
+    const sent = parcels.filter((p) => p.tracking.length);
+    const rest = parcels.length - sent.length;
+    if (partialShipment === 'each') {
+      for (const parcel of sent) {
+        jobs.push({ scene: 'shipped', key: `shipped:${order.id}:${parcel.no}`, order, parcel, restParcels: rest, recordedAt: parcel.recordedAt });
+      }
+    } else if (partialShipment === 'wait_all') {
+      if (rest || !sent.length) continue;
+      const lines = order.lines.map((l) => ({ lineId: l.id, quantity: l.quantity }));
+      const tracking = sent.flatMap((p) => p.tracking).sort();
+      jobs.push({ scene: 'shipped', key: `shipped:${order.id}:all`, order, parcel: { lines, tracking }, recordedAt: sent.map((p) => p.recordedAt).sort().at(-1) });
+    } else throw new Error('partialShipment の設定が正しくない');
+  }
+  return { jobs, held };
+}
+
+const receivedJob = (order) => ({ scene: 'received', key: `received:${order.id}`, order });
+
+module.exports = { shippingJobs, receivedJob };
