@@ -50,6 +50,6 @@ function shippingJobs(orders, plans, receipts, { partialShipment }, confirmed = 
   return { jobs, held, unconfirmed };
 }
 
-const receivedJob = (order) => ({ scene: 'received', key: `received:${order.id}`, order });
+const receivedJob = (order, estimate) => ({ scene: 'received', key: `received:${order.id}`, order, ...(estimate && { estimate }) });
 
 module.exports = { shippingJobs, receivedJob };

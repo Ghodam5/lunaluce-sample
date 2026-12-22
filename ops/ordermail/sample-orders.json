@@ -21,7 +21,9 @@
           "options": {
             "名入れのお名前": "Hanako & Taro",
             "書体": "見本の書体A"
-          }
+          },
+          "category": "焼き菓子",
+          "sku": "SAMPLE-1"
         },
         {
           "id": "2",
@@ -30,9 +32,14 @@
           "options": {
             "名入れのお名前": "Taro & Hanako",
             "日付": "2027.5.8"
-          }
+          },
+          "category": "ウェルカムボード",
+          "sku": "SAMPLE-2"
         }
-      ]
+      ],
+      "address": "愛知県一宮市（見本）",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "orderedAt": "2027-03-30T10:00:00+09:00"
     },
     {
       "id": "9002",
@@ -48,9 +55,14 @@
           "id": "1",
           "name": "見本の焼き菓子",
           "quantity": 50,
-          "options": {}
+          "options": {},
+          "category": "焼き菓子",
+          "sku": "SAMPLE-1"
         }
-      ]
+      ],
+      "address": "愛知県一宮市（見本）",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "orderedAt": "2027-03-30T10:00:00+09:00"
     },
     {
       "id": "9003",
@@ -65,9 +77,14 @@
           "id": "1",
           "name": "見本の品",
           "quantity": 1,
-          "options": {}
+          "options": {},
+          "category": "焼き菓子",
+          "sku": "SAMPLE-1"
         }
-      ]
+      ],
+      "address": "愛知県一宮市（見本）",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "orderedAt": "2027-03-30T10:00:00+09:00"
     },
     {
       "id": "9004",
@@ -82,9 +99,14 @@
           "id": "1",
           "name": "見本の品",
           "quantity": 1,
-          "options": {}
+          "options": {},
+          "category": "焼き菓子",
+          "sku": "SAMPLE-1"
         }
-      ]
+      ],
+      "address": "愛知県一宮市（見本）",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "orderedAt": "2027-03-30T10:00:00+09:00"
     },
     {
       "id": "9005",
@@ -100,9 +122,14 @@
           "id": "1",
           "name": "見本の品",
           "quantity": 1,
-          "options": {}
+          "options": {},
+          "category": "焼き菓子",
+          "sku": "SAMPLE-1"
         }
-      ]
+      ],
+      "address": "愛知県一宮市（見本）",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "orderedAt": "2027-03-30T10:00:00+09:00"
     },
     {
       "id": "9006",
@@ -118,9 +145,14 @@
           "id": "1",
           "name": "見本の品",
           "quantity": 1,
-          "options": {}
+          "options": {},
+          "category": "焼き菓子",
+          "sku": "SAMPLE-1"
         }
-      ]
+      ],
+      "address": "愛知県一宮市（見本）",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "orderedAt": "2027-03-30T10:00:00+09:00"
     },
     {
       "id": "9007",
@@ -135,9 +167,134 @@
           "id": "1",
           "name": "見本の品",
           "quantity": 1,
+          "options": {},
+          "category": "焼き菓子",
+          "sku": "SAMPLE-1"
+        }
+      ],
+      "address": "愛知県一宮市（見本）",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "orderedAt": "2027-03-30T10:00:00+09:00"
+    },
+    {
+      "id": "9008",
+      "number": "00009008",
+      "channel": "shop",
+      "orderedAt": "2027-03-30T10:00:00+09:00",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "address": "東京都（見本）",
+      "buyer": {
+        "name": "見本 八重",
+        "email": "sample9008@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "sku": "SAMPLE-1",
+          "name": "見本の焼き菓子",
+          "category": "焼き菓子",
+          "quantity": 1,
+          "options": {}
+        },
+        {
+          "id": "2",
+          "sku": "SAMPLE-2",
+          "name": "見本のウェルカムボード",
+          "category": "ウェルカムボード",
+          "quantity": 1,
           "options": {}
         }
-      ]
+      ],
+      "weddingDate": "2027-06-12"
+    },
+    {
+      "id": "9009",
+      "number": "00009009",
+      "channel": "shop",
+      "orderedAt": "2027-03-30T10:00:00+09:00",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "address": "東京都（見本）",
+      "buyer": {
+        "name": "見本 九郎",
+        "email": "sample9009@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "sku": "SAMPLE-1",
+          "name": "見本の焼き菓子",
+          "category": "焼き菓子",
+          "quantity": 1,
+          "options": {}
+        }
+      ],
+      "weddingDate": "2027-04-05"
+    },
+    {
+      "id": "9010",
+      "number": "00009010",
+      "channel": "shop",
+      "orderedAt": "2027-03-30T10:00:00+09:00",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "address": "",
+      "buyer": {
+        "name": "見本 十和",
+        "email": "sample9010@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "sku": "SAMPLE-1",
+          "name": "見本の焼き菓子",
+          "category": "焼き菓子",
+          "quantity": 1,
+          "options": {}
+        }
+      ],
+      "weddingDate": "2027-05-08"
+    },
+    {
+      "id": "9011",
+      "number": "00009011",
+      "channel": "shop",
+      "orderedAt": "2027-03-30T10:00:00+09:00",
+      "confirmedAt": "2027-03-31T10:00:00+09:00",
+      "address": "東京都（見本）",
+      "buyer": {
+        "name": "見本 十一",
+        "email": "sample9011@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "sku": "SAMPLE-1",
+          "name": "見本の新商品",
+          "category": "未登録の分類",
+          "quantity": 1,
+          "options": {}
+        }
+      ],
+      "weddingDate": "2027-05-08"
     }
-  ]
+  ],
+  "now": "2027-04-01T09:00:00+09:00",
+  "calendar": {
+    "weekly": [
+      0,
+      6
+    ],
+    "on": [],
+    "off": [],
+    "am": [],
+    "long": []
+  },
+  "splits": {
+    "9008": [
+      {
+        "lineId": "2",
+        "quantity": 1,
+        "requestedDate": "2027-06-09"
+      }
+    ]
+  }
 }

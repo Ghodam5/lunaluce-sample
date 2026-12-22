@@ -45,6 +45,8 @@ function createOutbox({ file, config, templates, transport, now = () => new Date
       return block(error.message);
     }
     if (mail.missing.length) return block(`差し込む中身がない: ${mail.missing.join('、')}`);
+    // 予定日に不安がある注文は、人が見るまで出せない。下書きには日付が入らない。
+    if (job.estimate?.staff.length) return { ...block(`スタッフ確認: ${job.estimate.staff.join('、')}`), staff: true, draft: { to, subject: mail.subject, body: mail.body } };
     return { key, scene, orderId: order.id, tracking, mail: { from: config.from, replyTo: config.replyTo, to, subject: mail.subject, body: mail.body } };
   }
 
