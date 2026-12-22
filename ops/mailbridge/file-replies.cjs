@@ -29,7 +29,7 @@ async function fileNewReplies(client, { write, storeAddress, knownNames = [], tr
     const folder = folderFor(result.category);
     const row = { uid, category: result.category, language: result.language, folder, filed: false };
     if (write) {
-      const raw = buildRawReturn({ result, storeAddress, messageIdSeed: uid, now });
+      const raw = buildRawReturn({ result, storeAddress, messageIdSeed: uid, originalMessageId: parsed.messageId, now });
       await ensureFolder(client, folder);
       await client.append(folder, raw, ['\\Seen'], now);
       await client.messageFlagsAdd(uid, ['\\Seen'], { uid: true });

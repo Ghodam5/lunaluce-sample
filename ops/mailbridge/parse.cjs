@@ -83,7 +83,8 @@ function parseRawMessage(raw = '') {
   } else {
     body = decodeBody(rest, headers['content-transfer-encoding']);
   }
-  return { from, subject, body: body.replace(/\r\n/g, '\n').trim() };
+  const messageId = /<[^<>\s]+>/.exec(headers['message-id'] || '')?.[0] || '';
+  return { from, subject, messageId, body: body.replace(/\r\n/g, '\n').trim() };
 }
 
 module.exports = { parseRawMessage, decodeWords, decodeQP };

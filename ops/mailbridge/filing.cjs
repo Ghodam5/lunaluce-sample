@@ -20,7 +20,7 @@ function folderFor(category) {
 const encodeWord = (s) => `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`;
 
 // Build the raw RFC 822 text of the tagged copy. It is never sent; it is stored in a folder.
-function buildRawReturn({ result, storeAddress, messageIdSeed, now = new Date() }) {
+function buildRawReturn({ result, storeAddress, messageIdSeed, originalMessageId = '', now = new Date() }) {
   const h = result.mail.headers;
   if (h.From !== storeAddress) throw new Error('From must be the store mailbox');
   const bodyB64 = Buffer.from(result.mail.body, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n').trimEnd();
@@ -34,11 +34,12 @@ function buildRawReturn({ result, storeAddress, messageIdSeed, now = new Date() 
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: base64',
+    originalMessageId ? `X-MailBridge-Original-Message-ID: ${originalMessageId}` : null,
     `X-MailBridge-Category: ${h['X-MailBridge-Category']}`,
     `X-MailBridge-Language: ${h['X-MailBridge-Language']}`,
     `X-MailBridge-Original-From: ${h['X-MailBridge-Original-From'] || ''}`,
   ].filter((l) => l !== null);
-  return lines.join('\r\n') + '\r\n\r\n' + bodyB64 + '\r\n';
+  return lines.filter((l) => l !== null).join('\r\n') + '\r\n\r\n' + bodyB64 + '\r\n';
 }
 
 // Messages (from a list with internalDate) older than the retention period. Count only; nothing is deleted here.
@@ -47,4 +48,4 @@ function selectOld(messages, now = new Date(), days = RETENTION_DAYS) {
   return messages.filter((m) => m.internalDate && new Date(m.internalDate).getTime() < cutoff);
 }
 
-module.exports = { FOLDER_PREFIX, folderFor, buildRawReturn, selectOld, RETENTION_DAYS };
+module.exports = { encodeWord, FOLDER_PREFIX, folderFor, buildRawReturn, selectOld, RETENTION_DAYS };

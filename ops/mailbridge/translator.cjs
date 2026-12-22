@@ -30,20 +30,28 @@ const unescapeHtml = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) =>
   return String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1)));
 });
 
-function makeGoogleTranslator(apiKey) {
-  return async (text) => {
+function makeGoogleClient(apiKey) {
+  return async (text, target) => {
     const q = escapeHtml(text.replace(/\r\n?/g, '\n'))
       .replace(/\[\[[A-Z]+_\d+\]\]/g, '<span translate="no">$&</span>')
       .replace(/\n/g, '<br>');
     const res = await fetch('https://translation.googleapis.com/language/translate/v2', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({ q, target: 'ja', format: 'html' }),
+      body: JSON.stringify({ q, target, format: 'html' }),
     });
     if (!res.ok) throw new Error(`translation failed: HTTP ${res.status}`);
-    const out = (await res.json()).data.translations[0].translatedText;
-    return unescapeHtml(out.replace(/\s*<br\s*\/?>\s*/gi, '\n').replace(/<\/?span[^>]*>/gi, ''));
+    const got = (await res.json()).data.translations[0];
+    return {
+      text: unescapeHtml(got.translatedText.replace(/\s*<br\s*\/?>\s*/gi, '\n').replace(/<\/?span[^>]*>/gi, '')),
+      detected: got.detectedSourceLanguage || null,
+    };
   };
+}
+
+function makeGoogleTranslator(apiKey) {
+  const google = makeGoogleClient(apiKey);
+  return async (text) => (await google(text, 'ja')).text;
 }
 
 // Google if its key is set, otherwise Anthropic, otherwise no translation.
@@ -53,4 +61,4 @@ function translatorFromEnv(env = process.env) {
   return null;
 }
 
-module.exports = { makeAnthropicTranslator, makeGoogleTranslator, translatorFromEnv };
+module.exports = { makeAnthropicTranslator, makeGoogleClient, makeGoogleTranslator, translatorFromEnv };
