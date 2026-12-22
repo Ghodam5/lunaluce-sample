@@ -15,18 +15,32 @@ const jst = (at) => {
   return { date: s.slice(0, 10), time: s.slice(11, 16) };
 };
 
-// calendar は OMS が書き出す businessDays の形 { from, to, holidays: [], halfDays: [] }。
-// 範囲の外（またはカレンダーなし）は土日休みとして数え、warnings に残す。
+// 休みはOMSのカレンダー設定だけで決める（ここに休みの日は書かない）。calendar は次のどちらか。
+//   設定そのもの { weekly: [曜日], on: [], off: [], am: [], long: [{ from, to }] }（期限なし）
+//   書き出した businessDays { from, to, holidays: [], halfDays: [] }（1年分）
+// 設定がない・範囲の外のときは土日休みとして数え、warnings に残す。
+// その日: 'on' / 'off' / 'am' / ''（分からない）。順番は OMS の 27-builder-days と同じ。
+function dayState(calendar, iso) {
+  if (Array.isArray(calendar?.weekly)) {
+    if (calendar.am?.includes(iso)) return 'am';
+    if (calendar.on?.includes(iso)) return 'on';
+    if (calendar.off?.includes(iso)) return 'off';
+    if (calendar.long?.some((l) => l.from && l.to && l.from <= iso && iso <= l.to)) return 'off';
+    return calendar.weekly.includes(weekday(iso)) ? 'off' : 'on';
+  }
+  if (!calendar?.from || iso < calendar.from || iso > calendar.to) return '';
+  if (calendar.halfDays?.includes(iso)) return 'am';
+  return calendar.holidays?.includes(iso) ? 'off' : 'on';
+}
+
 function businessDays(calendar, config, warnings) {
-  const holidays = new Set(calendar?.holidays || []);
-  const half = new Set(calendar?.halfDays || []);
   const isOpen = (iso) => {
-    if (!calendar || iso < calendar.from || iso > calendar.to) {
-      warnings.add('営業日カレンダーの範囲外（土日休みとして計算）');
+    const state = dayState(calendar, iso);
+    if (!state) {
+      warnings.add('OMSのカレンダー設定がない、または範囲外（土日休みとして計算）');
       return weekday(iso) !== 0 && weekday(iso) !== 6;
     }
-    if (half.has(iso)) return config.halfDayIsWorking;
-    return !holidays.has(iso);
+    return state === 'am' ? config.halfDayIsWorking : state === 'on';
   };
   const step = (iso, direction) => {
     for (let d = addDays(iso, direction), i = 0; i < 400; d = addDays(d, direction), i += 1) if (isOpen(d)) return d;
@@ -159,4 +173,4 @@ function dailyPlan(orders, context) {
 
 const label = (iso) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}(${WEEK[weekday(iso)]})`;
 
-module.exports = { planOrder, dailyPlan, prefectureOf, addDays, label };
+module.exports = { planOrder, dailyPlan, dayState, prefectureOf, addDays, label };

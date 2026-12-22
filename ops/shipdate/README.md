@@ -7,7 +7,8 @@ npm run demo  # 架空の注文5件の「今日作る一覧」
 ## 使い方
 `planOrder(order, { config, calendar, now })` / `dailyPlan(orders, 同じ)`。
 - order: `{ id, orderedAt, weddingDate?, requestedDate?, prefecture? | address?, needsProof?, confirmedAt?, produced?, cancelled?, override?: { makeDate?, shipDate? }, lines: [{ productCode, category? }] }`
-- calendar: OMSが書き出す `businessDays`（`from, to, holidays, halfDays`）
+- calendar: OMSのカレンダー設定そのもの（`weekly, on, off, am, long`）か、OMSが書き出す `businessDays`（`from, to, holidays, halfDays`）。休みはOMSで決め、この部品には書かない。
+- 注意: OMSの設定は今はブラウザの中（localStorage `luna-oms-builder-draft-v1`）にある。サーバーで動かすには、OMS側でサーバーに保存する必要がある。
 - 返り値の status: `impossible`（今から作っても間に合わない）/ `behind`（遅れているが間に合う）/ `today` / `ok`
 
 ## 仮の値（config.json）
