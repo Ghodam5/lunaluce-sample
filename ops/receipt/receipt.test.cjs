@@ -66,7 +66,7 @@ test('画面を開くだけでは数えない。2回目の発行から再発行�
   assert.ok(s.printed.at(-1).includes('class="hanko">再発行'));
   assert.ok(s.printed.at(-1).includes('別の名前') && s.printed.at(-1).includes('別の但し'));
   assert.deepEqual(s.receipts.history('9001').issues.map((i) => i.addressee), ['株式会社見本', '別の名前']);
-  assert.equal(s.receipts.history('9001').changes[0].before, '株式会社見本');
+  assert.equal(s.receipts.history('9001').changes[0].before, '株式会社見本 様');
   assert.equal(s.receipts.status('9001').issued, 2);
   await s.get(`${p}/delivery.pdf`);
   assert.ok(!s.printed.at(-1).includes('class="hanko"'));
@@ -79,7 +79,7 @@ test('インボイスの項目が載る。仮の登録番号には見本の印',
   for (const text of ['T0000000000000', '見本（登録番号は仮）', '8%対象', '10%対象', '軽減税率', 'うち消費税額', '発送日', '15,580円']) assert.ok(s.printed[0].includes(text), text);
 });
 
-test('代引き・振込は入金確認まで領収書を出せない。納品書は出せる', async (t) => {
+test('振込は入金確認まで領収書を出せない。納品書は出せる', async (t) => {
   const s = await setup(t);
   const p = await s.path('9002');
   assert.ok((await (await s.get(p)).text()).includes('ご入金の確認後'));
@@ -176,9 +176,11 @@ test('スタッフが宛名を直せる。合言葉と同じ画面からの送�
   await page.goto(`${config.baseUrl}/staff`);
   await page.fill('[name=number]', '00009001');
   await page.fill('[name=addressee]', '株式会社直し');
+  await page.selectOption('[name=honorific]', '御中');
   await page.click('button');
   await page.getByText('宛名を直しました').waitFor();
   assert.equal(receipts.status('9001').addressee, '株式会社直し');
+  assert.equal(receipts.status('9001').honorific, '御中');
   assert.equal(receipts.status('9001').issued, 0);
   assert.equal(receipts.history('9001').changes[0].by, 'staff01');
   const auth = 'Basic ' + Buffer.from('a:' + staffToken).toString('base64');
@@ -199,4 +201,36 @@ test('宛名の初期値は注文した人の名前、但し書きは「お品�
   await s.post(p, { addressee: '株式会社見本', note: '記念品代' });
   assert.match(await page(), /value="株式会社見本"/);
   assert.match(await page(), /value="記念品代"/);
+});
+
+test('敬称は様と御中を選べる。ほかの値は受けない', async (t) => {
+  const s = await setup(t);
+  const p = await s.path('9001');
+  await s.post(p, {});
+  assert.ok(s.printed.at(-1).includes('見本 花子 様'));
+  await s.post(p, { addressee: '株式会社見本', honorific: '御中' });
+  assert.ok(s.printed.at(-1).includes('<p>株式会社見本 御中</p>'));
+  assert.match(await (await s.get(p)).text(), /<option selected>御中/);
+  assert.equal((await s.post(p, { honorific: '殿' })).status, 400);
+  assert.equal(s.receipts.status('9001').issued, 2);
+});
+
+test('代引きは店の領収書を出さない。納品書は出せ、メールの言い方も納品書になる', async (t) => {
+  const orders = structuredClone(samples);
+  Object.assign(orders[1], { paymentMethod: '代金引換（練習）', paidAt: '2026-12-22T00:00:00Z' });
+  const s = await setup(t, { orders });
+  const p = await s.path('9002');
+  const text = await (await s.get(p)).text();
+  assert.ok(text.includes('運送会社の領収証') && !text.includes('name="addressee"'));
+  assert.equal((await s.post(p, { addressee: '見本' })).status, 400);
+  assert.equal((await s.get(`${p}/delivery.pdf`)).status, 200);
+  assert.equal(s.receipts.status('9002').issued, 0);
+  const { render, context } = require('../ordermail/template.cjs');
+  const config = require('../ordermail/config.json');
+  const template = require('../ordermail/templates.json').shipped;
+  for (const [order, word] of [[orders[1], '納品書はこちら：'], [orders[0], '領収書はこちら：']]) {
+    const [linked] = await withReceiptUrls([{ ...order, lines: [{ id: '1', name: '見本', quantity: 1, options: {} }] }], s.receipts);
+    const mail = render(template, context({ order: linked, parcel: { lines: [{ lineId: '1', quantity: 1 }], tracking: ['000000000001'] } }, config));
+    assert.ok(mail.body.includes(word), word);
+  }
 });

@@ -12,6 +12,8 @@ const clean = (value, max, label) => {
   if ([...text].length > max) fail(`${label}は${max}文字までです`);
   return text;
 };
+// 代引きは運送会社の領収証があるので、店の領収書は出さない（納品書だけ）。
+const noReceipt = (order, config) => config.noReceiptFor.some((word) => String(order.paymentMethod ?? '').includes(word));
 const hash = (token) => createHash('sha256').update(token).digest('hex');
 
 function createReceipts({ file, secret, config, getOrder, renderPdf, now = () => new Date() }) {
@@ -19,14 +21,16 @@ function createReceipts({ file, secret, config, getOrder, renderPdf, now = () =>
   if (!/^T\d{13}$/.test(config.registrationNumber)) throw new Error('登録番号は T と数字13桁');
   const db = new DatabaseSync(file);
   db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS links (order_id TEXT PRIMARY KEY, generation INTEGER NOT NULL, '
-    + 'token_hash TEXT NOT NULL UNIQUE, created TEXT NOT NULL, opened TEXT, addressee TEXT, note TEXT, total INTEGER) STRICT;'
-    + 'CREATE TABLE IF NOT EXISTS issues (order_id TEXT NOT NULL, no INTEGER NOT NULL, at TEXT NOT NULL, addressee TEXT NOT NULL, note TEXT NOT NULL, PRIMARY KEY(order_id, no)) STRICT;'
+    + 'token_hash TEXT NOT NULL UNIQUE, created TEXT NOT NULL, opened TEXT, addressee TEXT, honorific TEXT, note TEXT, total INTEGER) STRICT;'
+    + 'CREATE TABLE IF NOT EXISTS issues (order_id TEXT NOT NULL, no INTEGER NOT NULL, at TEXT NOT NULL, addressee TEXT NOT NULL, honorific TEXT NOT NULL, note TEXT NOT NULL, PRIMARY KEY(order_id, no)) STRICT;'
     + 'CREATE TABLE IF NOT EXISTS changes (order_id TEXT NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL, before TEXT, after TEXT NOT NULL) STRICT');
   const changed = db.prepare('INSERT INTO changes VALUES (?, ?, ?, ?, ?)');
   const row = db.prepare('SELECT * FROM links WHERE order_id = ?');
   const byHash = db.prepare('SELECT * FROM links WHERE token_hash = ?');
   const count = db.prepare('SELECT COUNT(*) AS n FROM issues WHERE order_id = ?');
   const issued = (orderId) => count.get(orderId).n;
+  const honorificOf = (value) => (!value ? config.honorifics[0] : config.honorifics.includes(value) ? value : fail('敬称が正しくありません'));
+  const named = (addressee, honorific) => (addressee === null ? null : `${addressee} ${honorific || config.honorifics[0]}`);
   // 番号そのものは保存しない。秘密の値があれば何度でも同じリンクを作れる。
   const tokenFor = (orderId, generation) => createHmac('sha256', secret).update(`receipt:v1:${generation}:${orderId}`).digest('base64url');
   const urlFor = (orderId, generation) => `${config.baseUrl}/r/${tokenFor(orderId, generation)}`;
@@ -63,8 +67,8 @@ function createReceipts({ file, secret, config, getOrder, renderPdf, now = () =>
     const { saved, order } = found;
     if (!saved.opened) db.prepare('UPDATE links SET opened = ? WHERE order_id = ?').run(now().toISOString(), order.id);
     return {
-      order, sums: breakdown(order, config), paid: paid(order), issued: issued(order.id),
-      addressee: saved.addressee, note: saved.note,
+      order, sums: breakdown(order, config), paid: paid(order), issued: issued(order.id), noReceipt: noReceipt(order, config),
+      addressee: saved.addressee, honorific: saved.honorific, note: saved.note,
     };
   }
 
@@ -81,20 +85,22 @@ function createReceipts({ file, secret, config, getOrder, renderPdf, now = () =>
       const state = await view(token);
       if (!state) return null;
       const { order, sums } = state;
+      if (state.noReceipt) fail('代金引換のご注文は、運送会社の領収証をご利用ください');
       if (!state.paid) fail('ご入金の確認後に領収書を出せます');
       const saved = row.get(order.id);
       if (saved.total !== null && saved.total !== sums.total) fail('最初の発行の後で金額が変わっています。お店にお問い合わせください');
       // 固定する設定なら最初の値のまま。固定しないなら、入力があれば入れ替える。
       const choose = (locked, before, typed, fallback, label) => (locked && before !== null ? before : clean(typed || before || fallback, 40, label));
       const addressee = choose(config.lockAddressee, saved.addressee, input.addressee, order.buyer?.name, '宛名');
+      const honorific = honorificOf(config.lockAddressee && saved.honorific ? saved.honorific : input.honorific || saved.honorific);
       const note = choose(config.lockNote, saved.note, input.note, config.defaultNote, '但し書き');
       const no = issued(order.id) + 1;
-      const pdf = await renderPdf(documentHtml({ kind: 'receipt', order, sums, addressee, note, reissue: no > 1, config, date: now() }));
+      const pdf = await renderPdf(documentHtml({ kind: 'receipt', order, sums, addressee, honorific, note, reissue: no > 1, config, date: now() }));
       db.exec('BEGIN IMMEDIATE');
       try {
-        db.prepare('UPDATE links SET addressee = ?, note = ?, total = ? WHERE order_id = ?').run(addressee, note, sums.total, order.id);
-        db.prepare('INSERT INTO issues VALUES (?, ?, ?, ?, ?)').run(order.id, no, now().toISOString(), addressee, note);
-        if (saved.addressee !== null && saved.addressee !== addressee) changed.run(order.id, now().toISOString(), 'お客さん', saved.addressee, addressee);
+        db.prepare('UPDATE links SET addressee = ?, honorific = ?, note = ?, total = ? WHERE order_id = ?').run(addressee, honorific, note, sums.total, order.id);
+        db.prepare('INSERT INTO issues VALUES (?, ?, ?, ?, ?, ?)').run(order.id, no, now().toISOString(), addressee, honorific, note);
+        if (saved.addressee !== null && named(saved.addressee, saved.honorific) !== named(addressee, honorific)) changed.run(order.id, now().toISOString(), 'お客さん', named(saved.addressee, saved.honorific), named(addressee, honorific));
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
       return { pdf, no };
@@ -104,19 +110,20 @@ function createReceipts({ file, secret, config, getOrder, renderPdf, now = () =>
   }
 
   // スタッフ用：お客さんに頼まれた宛名の直し。発行の回数は増えない（出し直しには再発行の印が付く）。
-  function setAddressee(orderId, value, by) {
+  function setAddressee(orderId, value, by, honorific) {
     const job = queue.then(async () => {
       const addressee = clean(value, 40, '宛名');
       if (!await link(orderId)) fail('この注文は領収書の対象ではありません');
-      const before = row.get(orderId).addressee;
-      db.prepare('UPDATE links SET addressee = ? WHERE order_id = ?').run(addressee, orderId);
-      changed.run(orderId, now().toISOString(), clean(by, 40, '担当者'), before, addressee);
+      const saved = row.get(orderId);
+      const title = honorificOf(honorific || saved.honorific);
+      db.prepare('UPDATE links SET addressee = ?, honorific = ? WHERE order_id = ?').run(addressee, title, orderId);
+      changed.run(orderId, now().toISOString(), clean(by, 40, '担当者'), named(saved.addressee, saved.honorific), named(addressee, title));
     });
     queue = job.catch(() => {});
     return job;
   }
   const history = (orderId) => ({
-    issues: db.prepare('SELECT no, at, addressee, note FROM issues WHERE order_id = ? ORDER BY no').all(orderId),
+    issues: db.prepare('SELECT no, at, addressee, honorific, note FROM issues WHERE order_id = ? ORDER BY no').all(orderId),
     changes: db.prepare('SELECT at, by, before, after FROM changes WHERE order_id = ? ORDER BY rowid').all(orderId),
   });
 
@@ -132,15 +139,17 @@ function createReceipts({ file, secret, config, getOrder, renderPdf, now = () =>
   function status(orderId) {
     const saved = row.get(orderId);
     if (!saved) return null;
-    return { url: urlFor(orderId, saved.generation), issued: issued(orderId), opened: saved.opened, addressee: saved.addressee, note: saved.note };
+    return { url: urlFor(orderId, saved.generation), issued: issued(orderId), opened: saved.opened, addressee: saved.addressee, honorific: saved.honorific, note: saved.note };
   }
 
-  return { link, view, deliveryPdf, issue, setAddressee, history, renew, status, close: () => db.close() };
+  const label = (order) => (noReceipt(order, config) ? '納品書' : '領収書');
+
+  return { label, link, view, deliveryPdf, issue, setAddressee, history, renew, status, close: () => db.close() };
 }
 
 // 受注メールの差し込み「領収書のリンク」に渡す。
 async function withReceiptUrls(orders, receipts) {
-  return Promise.all(orders.map(async (o) => ({ ...o, receiptUrl: await receipts.link(o.id) })));
+  return Promise.all(orders.map(async (o) => ({ ...o, receiptUrl: await receipts.link(o.id), receiptLabel: receipts.label(o) })));
 }
 
 module.exports = { createReceipts, withReceiptUrls };

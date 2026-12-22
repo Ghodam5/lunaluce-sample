@@ -36,14 +36,14 @@ function makeServer({ receipts, config, apiToken, staffToken, findOrderId, onErr
     const [user, ...rest] = Buffer.from(encoded, 'base64').toString('utf8').split(':');
     if (!timingSafeEqual(digest(rest.join(':')), digest(staffToken))) return send(res, 401, 'text/plain; charset=utf-8', 'login', { 'WWW-Authenticate': 'Basic realm="staff", charset="UTF-8"' });
     // Origin を受け取れるように、この画面だけ同じサイト内には出どころを伝える。
-    const reply = (status, message) => send(res, status, 'text/html; charset=utf-8', staffPage(message), { 'Referrer-Policy': 'same-origin' });
+    const reply = (status, message) => send(res, status, 'text/html; charset=utf-8', staffPage(config, message), { 'Referrer-Policy': 'same-origin' });
     if (req.method === 'GET') return reply(200);
     if (req.method !== 'POST' || req.headers.origin !== new URL(config.baseUrl).origin) return reply(403, 'この画面から送り直してください');
     try {
       const form = new URLSearchParams(await body(req));
       const id = await findOrderId(String(form.get('number') || '').trim());
       if (!id) return reply(400, 'その注文番号は見つかりません');
-      await receipts.setAddressee(id, form.get('addressee'), user || 'staff');
+      await receipts.setAddressee(id, form.get('addressee'), user || 'staff', form.get('honorific'));
       return reply(200, '宛名を直しました');
     } catch (error) {
       if (!(error instanceof ReceiptError)) throw error;
@@ -81,7 +81,7 @@ function makeServer({ receipts, config, apiToken, staffToken, findOrderId, onErr
       }
       if (action === '/receipt' && req.method === 'POST') {
         const form = new URLSearchParams(await body(req));
-        const result = await receipts.issue(token, { addressee: form.get('addressee'), note: form.get('note') });
+        const result = await receipts.issue(token, { addressee: form.get('addressee'), honorific: form.get('honorific'), note: form.get('note') });
         return result ? file(res, 'receipt', result.pdf) : gone(res);
       }
       return gone(res);
