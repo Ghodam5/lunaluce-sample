@@ -244,7 +244,7 @@ test('お届け予定：根拠がそろわなければ日付を入れず先に�
     assert.ok(!/日頃/.test(item.mail.body), name);
     assert.equal(item.priority, priority, name);
   }
-  assert.ok(mailFor(order()).ready[0].mail.body.includes('確認後にご案内します'));
+  assert.ok(mailFor(order()).ready[0].mail.body.includes('名入れ内容の確認後にお届け予定をご案内します')); // 名入れがあり、確認前
 });
 
 test('後で案内する便を残し、優先の印は消えない。スタッフが入れた日付で案内の下書き', (t) => {
