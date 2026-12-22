@@ -11,7 +11,10 @@ for (let d = '2026-12-01'; d <= '2027-12-01'; d = addDays(d, 1)) {
   const day = new Date(d + 'T00:00:00Z').getUTCDay();
   if (day === 0 || day === 6 || (d >= '2026-12-29' && d <= '2027-01-04')) holidays.push(d);
 }
-const calendar = { from: '2026-12-01', to: '2027-12-01', holidays, halfDays: [] };
+// CALENDAR_FILE を指定すると、保存されたOMSのカレンダー設定で計算する
+const calendar = process.env.CALENDAR_FILE
+  ? require('./calendar-store.cjs').loadCalendar(process.env.CALENDAR_FILE).calendar
+  : { from: '2026-12-01', to: '2027-12-01', holidays, halfDays: [] };
 const base = { orderedAt: '2026-12-20T10:00:00+09:00', needsProof: true, confirmedAt: '2026-12-21T10:00:00+09:00' };
 const orders = [
   { ...base, id: 'R-001 架空', weddingDate: '2026-12-24', address: '東京都', lines: [{ productCode: 'sample-cake', category: '焼き菓子' }] },

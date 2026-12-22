@@ -9,6 +9,7 @@ npm run demo  # 架空の注文5件の「今日作る一覧」
 - order: `{ id, orderedAt, weddingDate?, requestedDate?, prefecture? | address?, needsProof?, confirmedAt?, produced?, cancelled?, override?: { makeDate?, shipDate? }, lines: [{ productCode, category? }] }`
 - calendar: OMSのカレンダー設定そのもの（`weekly, on, off, am, long`）か、OMSが書き出す `businessDays`（`from, to, holidays, halfDays`）。休みはOMSで決め、この部品には書かない。
 - 注意: OMSの設定は今はブラウザの中（localStorage `luna-oms-builder-draft-v1`）にある。サーバーで動かすには、OMS側でサーバーに保存する必要がある。
+- サーバー保存の設定は `loadCalendar(ファイル)`（calendar-store.cjs）で読み、返る `calendar` を渡す。保存する側（OMS本体）はCodexの担当。形は fixtures/calendar.json。
 - 返り値の status: `impossible`（今から作っても間に合わない）/ `behind`（遅れているが間に合う）/ `today` / `ok`
 
 ## 仮の値（config.json）
