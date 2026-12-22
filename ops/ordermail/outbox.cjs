@@ -86,6 +86,8 @@ function createOutbox({ file, config, templates, transport, now = () => new Date
 
   // 自動で出すのは、設定がオンの場面で、autoSince より後に記録された番号だけ（昔の注文にまとめて出さないため）。
   async function runAuto(jobs) {
+    // 見本以外で自動で出すには、autoSend をはっきり true にする（今はしない）。
+    if (config.mode !== 'preview' && config.autoSend !== true) throw new Error('自動送信はまだ有効にしていません');
     const since = config.autoSince;
     const fresh = (job) => config.auto[job.scene] && since && job.recordedAt && Date.parse(job.recordedAt) >= Date.parse(since);
     const current = preview(jobs.filter(fresh));

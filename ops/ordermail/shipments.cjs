@@ -13,11 +13,15 @@ function shippingJobs(orders, plans, receipts, { partialShipment }, confirmed = 
     return /(Z|[+-]\d\d:\d\d)$/.test(at) && !Number.isNaN(Date.parse(at)) ? at : '';
   };
   const byOrder = new Map();
+  // 同じ伝票番号が別の注文や便に付いていたら、どちらの宛先が正しいか分からないので両方止める。
+  const owners = new Map();
+  for (const r of receipts) owners.set(String(r.tracking), (owners.get(String(r.tracking)) || new Set()).add(`${r.orderId}:${r.no}`));
   for (const row of receipts) {
     const order = orders.find((o) => o.id === row.orderId);
     const tracking = String(row.tracking ?? '');
     if (!order) { held.push({ row, reason: '注文が見つからない' }); continue; }
     if (!/^\d{12}$/.test(tracking)) { held.push({ row, reason: '伝票番号の形が違う' }); continue; }
+    if (owners.get(tracking).size > 1) { held.push({ row, reason: '同じ伝票番号が別の注文か便にも付いている' }); continue; }
     if (row.control !== undefined && row.control !== `W${order.id}P${row.no}`) { held.push({ row, reason: '管理番号が注文と合わない' }); continue; }
     if (!byOrder.has(order)) byOrder.set(order, []);
     byOrder.get(order).push(row);

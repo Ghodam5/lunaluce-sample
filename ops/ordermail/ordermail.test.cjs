@@ -25,7 +25,7 @@ const receipt = (no, tracking, extra = {}) => ({ orderId: '9001', no, control: `
 const twoParcels = (o) => split.split(o, split.createPlan(o), { items: [{ lineId: '2', quantity: 1 }], reason: '試験' }, require('../ordersplit/config.json'));
 const make = (config = {}, transport, file = ':memory:') => {
   const sent = [];
-  const outbox = createOutbox({ file, templates, config: { ...base, mode: 'test', autoSince: '2027-01-01T00:00:00Z', ...config }, transport: transport || (async (m) => { sent.push(m); }) });
+  const outbox = createOutbox({ file, templates, config: { ...base, mode: 'test', autoSend: true, autoSince: '2027-01-01T00:00:00Z', ...config }, transport: transport || (async (m) => { sent.push(m); }) });
   return { outbox, sent };
 };
 const confirm = (receipts) => receipts.map((r) => ({ orderId: r.orderId, no: r.no, shippedAt: r.recordedAt }));
@@ -231,7 +231,6 @@ test('お届け予定：根拠がそろわなければ日付を入れず先に�
     ['仮の数字', dated(), real, false],
     ['都道府県なし', dated({ address: '' }), context, false],
     ['制作日数が未登録', dated({ lines: [{ id: '1', sku: 'Z', category: '未登録', name: '新商品', quantity: 1, options: {} }] }), context, false],
-    ['名入れの確認待ち', dated({ needsProof: true, confirmedAt: null }), context, false],
     ['カレンダーなし', dated(), { ...context, calendar: undefined }, false],
     ['間に合わない', dated({ weddingDate: '2027-04-05' }), context, true],
     ['仮の数字でも間に合わない', dated({ weddingDate: '2027-04-05' }), real, true],
@@ -241,7 +240,7 @@ test('お届け予定：根拠がそろわなければ日付を入れず先に�
     const result = mailFor(o, undefined, ctx);
     assert.equal(result.count, 1, name);
     const [item] = result.ready;
-    assert.ok(item.mail.body.includes('ご注文を受け付けました。\nお届け予定は確認後にご案内します。'), name);
+    assert.ok(item.mail.body.includes('ご注文を受け付けました。お届け予定は確認後にご案内します。'), name);
     assert.ok(!/日頃/.test(item.mail.body), name);
     assert.equal(item.priority, priority, name);
   }
@@ -281,4 +280,21 @@ test('お届け予定：便ごとの届け先で計算する', () => {
   const o = dated({ weddingDate: '2027-06-12' });
   const plan = split.split(o, split.createPlan(o), { items: [{ lineId: '2', quantity: 1 }], reason: '試験', destination: { address: '沖縄県' } }, require('../ordersplit/config.json'));
   assert.deepEqual(estimate(o, plan, context).parcels.map((p) => p.date), ['6月11日頃', '6月11日頃']);
+});
+
+test('名入れの確認前は日付なし。何を待っているかを書き、確認前は日付を入れられない', (t) => {
+  const followups = createFollowups({ file: ':memory:', now: () => new Date(context.now) });
+  t.after(() => followups.close());
+  const named = dated({ confirmedAt: null, lines: [{ id: '1', sku: 'A', category: '焼き菓子', name: '見本の菓子', quantity: 1, options: { 名入れのお名前: 'A & B' } }] });
+  for (const o of [named, dated({ confirmedAt: null, needsProof: true })]) {
+    for (const ctx of [context, { ...context, config: shipConfig }]) {
+      const { body } = mailFor(o, undefined, ctx).ready[0].mail;
+      assert.ok(body.includes('ご注文を受け付けました。名入れ内容の確認後にお届け予定をご案内します。'), body);
+      assert.ok(!/日頃/.test(body));
+    }
+  }
+  assert.ok(make().outbox.preview([receivedJob(named)]).ready[0].mail.body.includes('名入れ内容の確認後'));
+  assert.ok(mailFor({ ...named, confirmedAt: '2027-03-31T10:00:00+09:00' }).ready[0].mail.body.includes('日頃'));
+  followups.keep(named, estimate(named, undefined, context));
+  assert.throws(() => followups.setDate(named, undefined, 1, '2027-05-01', '試験'), /確認がまだ/);
 });

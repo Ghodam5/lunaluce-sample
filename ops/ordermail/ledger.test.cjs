@@ -29,7 +29,7 @@ test('便ごとの保存のたびに1通。同じ保存・競合では増えな�
     resolvePlan: (id) => ({ site: 'fixture', orderId: id, paymentMethod: '銀行振込', plan: plans[id] }),
   });
   const sent = [];
-  const config = { ...require('./config.json'), mode: 'test', autoSince: '2026-01-01T00:00:00Z' };
+  const config = { ...require('./config.json'), mode: 'test', autoSend: true, autoSince: '2026-01-01T00:00:00Z' };
   const outbox = createOutbox({ file: ':memory:', config, templates: require('./templates.json'), transport: async (m) => sent.push(m) });
   t.after(() => { outbox.close(); ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 

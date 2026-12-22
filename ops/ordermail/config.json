@@ -9,6 +9,7 @@
   "testRecipients": [],
   "partialShipment": "each",
   "auto": { "received": false, "shipped": true },
+  "autoSend": false,
   "autoSince": "",
   "pollMinutes": 5
 }

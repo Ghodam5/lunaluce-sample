@@ -83,6 +83,7 @@ function makeServer({ store, adapters = {}, staffToken, apiToken, onError = () =
         let data;
         try { data = JSON.parse(await read(req)); } catch { throw new UserError('JSONが読めません'); }
         if (url.pathname === '/api/orders') return json(res, store.order(data));
+        if (url.pathname === '/api/use') return json(res, { changed: store.use(String(data.id), data) });
         if (url.pathname === '/api/made') return json(res, { changed: store.made(String(data.id)) });
         if (url.pathname === '/api/cancel') return json(res, { changed: store.cancel(String(data.id)) });
         if (url.pathname === '/api/imported') { store.markImported(data.channel); return json(res, { ok: true }); }

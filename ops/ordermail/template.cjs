@@ -48,7 +48,7 @@ function context(job, config) {
     残りの便: restParcels ? `残りの品は別の便（あと${restParcels}便）でお送りします。` : '',
     書類の名前: order.receiptLabel || '領収書', // 代引きは「納品書」
     領収書のリンク: order.receiptUrl || '',
-    お届け予定: job.scene === 'received' ? estimateText(job.estimate) : job.dateText || '',
+    お届け予定: job.scene === 'received' ? estimateText(job.estimate, order) : job.dateText || '',
   };
 }
 

@@ -306,6 +306,46 @@
         }
       ],
       "weddingDate": "2027-06-12"
+    },
+    {
+      "id": "9013",
+      "number": "00009013",
+      "channel": "shop",
+      "purchaseCount": 2,
+      "weddingDate": "2027-05-08",
+      "delivery": {
+        "date": "2027-04-25"
+      },
+      "buyer": {
+        "name": "見本 十三",
+        "email": "sample9013@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "name": "見本のプチギフト",
+          "quantity": 30,
+          "options": {
+            "名入れのお名前": "Hanako & Taro",
+            "書体": "見本の書体A"
+          },
+          "category": "焼き菓子",
+          "sku": "SAMPLE-1"
+        },
+        {
+          "id": "2",
+          "name": "見本のウェルカムボード",
+          "quantity": 1,
+          "options": {
+            "名入れのお名前": "Taro & Hanako",
+            "日付": "2027.5.8"
+          },
+          "category": "ウェルカムボード",
+          "sku": "SAMPLE-2"
+        }
+      ],
+      "address": "愛知県一宮市（見本）",
+      "orderedAt": "2027-03-30T10:00:00+09:00"
     }
   ],
   "now": "2027-04-01T09:00:00+09:00",
