@@ -24,9 +24,7 @@ async function main() {
   });
   const returnAddress = process.env.MAILBRIDGE_RETURN_ADDRESS || 'mailbridge@luna-luce.jp';
   const knownNames = (process.env.MAILBRIDGE_KNOWN_NAMES || '').split(',').filter(Boolean);
-  const translator = process.env.ANTHROPIC_API_KEY
-    ? require('./translator.cjs').makeAnthropicTranslator(process.env.ANTHROPIC_API_KEY, process.env.MAILBRIDGE_MODEL || 'claude-haiku-5-5')
-    : null;
+  const translator = require('./translator.cjs').translatorFromEnv();
 
   await client.connect();
   const lock = await client.getMailboxLock('INBOX', { readOnly: true });

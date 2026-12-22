@@ -1,19 +1,18 @@
 'use strict';
 // Dry run: read one saved .eml file, classify it, and print the return mail to stdout.
-// Sends nothing and writes no files. Translation runs only if ANTHROPIC_API_KEY is set
+// Sends nothing and writes no files. Translation runs only if GOOGLE_TRANSLATE_API_KEY or ANTHROPIC_API_KEY is set
 // (the key is read from the environment and never printed).
 const fs = require('fs');
 const path = require('path');
 const { parseRawMessage } = require('./parse.cjs');
 const { processMessage } = require('./mailbridge.cjs');
-const { makeAnthropicTranslator } = require('./translator.cjs');
+const { translatorFromEnv } = require('./translator.cjs');
 
 async function main() {
   const file = process.argv[2];
   if (!file) throw new Error('usage: node dryrun.cjs <message.eml>');
   const parsed = parseRawMessage(fs.readFileSync(path.resolve(file), 'utf8'));
-  const key = process.env.ANTHROPIC_API_KEY;
-  const translator = key ? makeAnthropicTranslator(key, process.env.MAILBRIDGE_MODEL || 'claude-haiku-5-5') : null;
+  const translator = translatorFromEnv();
   const result = await processMessage({
     subject: parsed.subject,
     body: parsed.body,

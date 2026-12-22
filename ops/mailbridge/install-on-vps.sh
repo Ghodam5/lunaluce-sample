@@ -254,25 +254,56 @@ function makeAnthropicTranslator(apiKey, model) {
   };
 }
 
-module.exports = { makeAnthropicTranslator };
+// Google Cloud Translation (v2). The key goes in a header so it never appears in a URL or log.
+// HTML mode lets the masked placeholders be marked as "do not translate".
+const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const unescapeHtml = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+  if (e[0] !== '#') return ENTITIES[e.toLowerCase()] ?? m;
+  return String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1)));
+});
+
+function makeGoogleTranslator(apiKey) {
+  return async (text) => {
+    const q = escapeHtml(text.replace(/\r\n?/g, '\n'))
+      .replace(/\[\[[A-Z]+_\d+\]\]/g, '<span translate="no">$&</span>')
+      .replace(/\n/g, '<br>');
+    const res = await fetch('https://translation.googleapis.com/language/translate/v2', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({ q, target: 'ja', format: 'html' }),
+    });
+    if (!res.ok) throw new Error(`translation failed: HTTP ${res.status}`);
+    const out = (await res.json()).data.translations[0].translatedText;
+    return unescapeHtml(out.replace(/\s*<br\s*\/?>\s*/gi, '\n').replace(/<\/?span[^>]*>/gi, ''));
+  };
+}
+
+// Google if its key is set, otherwise Anthropic, otherwise no translation.
+function translatorFromEnv(env = process.env) {
+  if (env.GOOGLE_TRANSLATE_API_KEY) return makeGoogleTranslator(env.GOOGLE_TRANSLATE_API_KEY);
+  if (env.ANTHROPIC_API_KEY) return makeAnthropicTranslator(env.ANTHROPIC_API_KEY, env.MAILBRIDGE_MODEL || 'claude-haiku-5-5');
+  return null;
+}
+
+module.exports = { makeAnthropicTranslator, makeGoogleTranslator, translatorFromEnv };
 MBEOF_END
 cat > "$ROOT/code/dryrun.cjs" <<'MBEOF_END'
 'use strict';
 // Dry run: read one saved .eml file, classify it, and print the return mail to stdout.
-// Sends nothing and writes no files. Translation runs only if ANTHROPIC_API_KEY is set
+// Sends nothing and writes no files. Translation runs only if GOOGLE_TRANSLATE_API_KEY or ANTHROPIC_API_KEY is set
 // (the key is read from the environment and never printed).
 const fs = require('fs');
 const path = require('path');
 const { parseRawMessage } = require('./parse.cjs');
 const { processMessage } = require('./mailbridge.cjs');
-const { makeAnthropicTranslator } = require('./translator.cjs');
+const { translatorFromEnv } = require('./translator.cjs');
 
 async function main() {
   const file = process.argv[2];
   if (!file) throw new Error('usage: node dryrun.cjs <message.eml>');
   const parsed = parseRawMessage(fs.readFileSync(path.resolve(file), 'utf8'));
-  const key = process.env.ANTHROPIC_API_KEY;
-  const translator = key ? makeAnthropicTranslator(key, process.env.MAILBRIDGE_MODEL || 'claude-haiku-5-5') : null;
+  const translator = translatorFromEnv();
   const result = await processMessage({
     subject: parsed.subject,
     body: parsed.body,
@@ -318,9 +349,7 @@ async function main() {
   });
   const returnAddress = process.env.MAILBRIDGE_RETURN_ADDRESS || 'mailbridge@luna-luce.jp';
   const knownNames = (process.env.MAILBRIDGE_KNOWN_NAMES || '').split(',').filter(Boolean);
-  const translator = process.env.ANTHROPIC_API_KEY
-    ? require('./translator.cjs').makeAnthropicTranslator(process.env.ANTHROPIC_API_KEY, process.env.MAILBRIDGE_MODEL || 'claude-haiku-5-5')
-    : null;
+  const translator = require('./translator.cjs').translatorFromEnv();
 
   await client.connect();
   const lock = await client.getMailboxLock('INBOX', { readOnly: true });
@@ -413,7 +442,7 @@ cat > "$ROOT/code/file-replies.cjs" <<'MBEOF_END'
 const { ImapFlow } = require('imapflow');
 const { parseRawMessage } = require('./parse.cjs');
 const { processMessage } = require('./mailbridge.cjs');
-const { makeAnthropicTranslator } = require('./translator.cjs');
+const { translatorFromEnv } = require('./translator.cjs');
 const { folderFor, buildRawReturn, selectOld, FOLDER_PREFIX, RETENTION_DAYS } = require('./filing.cjs');
 
 function requireEnv(name) {
@@ -486,8 +515,7 @@ async function main() {
     auth: { user: requireEnv('MAILBRIDGE_IMAP_USER'), pass: requireEnv('MAILBRIDGE_IMAP_PASS') }, logger: false,
   });
   const knownNames = (process.env.MAILBRIDGE_KNOWN_NAMES || '').split(',').filter(Boolean);
-  const translator = process.env.ANTHROPIC_API_KEY
-    ? makeAnthropicTranslator(process.env.ANTHROPIC_API_KEY, process.env.MAILBRIDGE_MODEL || 'claude-haiku-5-5') : null;
+  const translator = translatorFromEnv();
   await client.connect();
   try {
     const lock = await client.getMailboxLock('INBOX', { readOnly: !write });

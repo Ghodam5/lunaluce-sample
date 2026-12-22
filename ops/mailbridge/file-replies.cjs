@@ -6,7 +6,7 @@
 const { ImapFlow } = require('imapflow');
 const { parseRawMessage } = require('./parse.cjs');
 const { processMessage } = require('./mailbridge.cjs');
-const { makeAnthropicTranslator } = require('./translator.cjs');
+const { translatorFromEnv } = require('./translator.cjs');
 const { folderFor, buildRawReturn, selectOld, FOLDER_PREFIX, RETENTION_DAYS } = require('./filing.cjs');
 
 function requireEnv(name) {
@@ -79,8 +79,7 @@ async function main() {
     auth: { user: requireEnv('MAILBRIDGE_IMAP_USER'), pass: requireEnv('MAILBRIDGE_IMAP_PASS') }, logger: false,
   });
   const knownNames = (process.env.MAILBRIDGE_KNOWN_NAMES || '').split(',').filter(Boolean);
-  const translator = process.env.ANTHROPIC_API_KEY
-    ? makeAnthropicTranslator(process.env.ANTHROPIC_API_KEY, process.env.MAILBRIDGE_MODEL || 'claude-haiku-5-5') : null;
+  const translator = translatorFromEnv();
   await client.connect();
   try {
     const lock = await client.getMailboxLock('INBOX', { readOnly: !write });
