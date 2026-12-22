@@ -40,10 +40,10 @@ test('write files into the category folder, creates it once, and marks the origi
     { uid: 3, raw: raw('Old', 'x'), seen: true },
   ]);
   const rows = await fileNewReplies(c, { write: true, storeAddress: STORE, now: new Date('2026-12-22T00:00:00Z') });
-  assert.deepEqual(rows.map((r) => r.folder), ['MailBridge/nameire', 'MailBridge/complaint']);
+  assert.deepEqual(rows.map((r) => r.folder), ['INBOX.MailBridge.nameire', 'INBOX.MailBridge.complaint']);
   assert.equal(c.calls.appended.length, 2);
   assert.deepEqual(c.calls.appended[0].flags, ['\\Seen']);
   assert.deepEqual(c.calls.flagged.map((x) => x.uid), [1, 2]);
-  assert.deepEqual(c.calls.created, ['MailBridge/nameire', 'MailBridge/complaint']);
+  assert.deepEqual(c.calls.created, ['INBOX.MailBridge', 'INBOX.MailBridge.nameire', 'INBOX.MailBridge.complaint']);
   assert.match(c.calls.appended[0].raw, /X-MailBridge-Category: nameire/);
 });

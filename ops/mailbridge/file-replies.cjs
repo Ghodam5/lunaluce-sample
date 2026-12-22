@@ -40,9 +40,18 @@ async function fileNewReplies(client, { write, storeAddress, knownNames = [], tr
   return report;
 }
 
+// Creates the folder and any missing parents (e.g. INBOX.MailBridge before INBOX.MailBridge.nameire).
 async function ensureFolder(client, path) {
-  const list = await client.list();
-  if (!list.some((f) => f.path === path)) await client.mailboxCreate(path);
+  const have = new Set((await client.list()).map((f) => f.path));
+  const parts = path.split('.');
+  let cur = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    cur = cur + '.' + parts[i];
+    if (!have.has(cur)) {
+      await client.mailboxCreate(cur);
+      have.add(cur);
+    }
+  }
 }
 
 // Count-only: lists old messages in INBOX and in MailBridge/* folders. Nothing is changed.
@@ -89,7 +98,7 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch((e) => { console.error(e.message); process.exit(1); });
+  main().catch((e) => { console.error("ERROR", e.name, e.message, JSON.stringify(e.responseText || e.serverResponseCode || ""), e.stack); process.exit(1); });
 }
 
 module.exports = { fileNewReplies, countOldOriginals };

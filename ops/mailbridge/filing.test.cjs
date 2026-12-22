@@ -11,9 +11,9 @@ async function sample(body, subject, from) {
 }
 
 test('folder names follow the category', () => {
-  assert.equal(f.folderFor('nameire'), 'MailBridge/nameire');
-  assert.equal(f.folderFor('complaint'), 'MailBridge/complaint');
-  assert.equal(f.folderFor('unknown-x'), 'MailBridge/other');
+  assert.equal(f.folderFor('nameire'), 'INBOX.MailBridge.nameire');
+  assert.equal(f.folderFor('complaint'), 'INBOX.MailBridge.complaint');
+  assert.equal(f.folderFor('unknown-x'), 'INBOX.MailBridge.other');
 });
 
 test('raw return copy has tags, Reply-To to the customer, and an encoded Japanese subject', async () => {

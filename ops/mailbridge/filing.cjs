@@ -2,7 +2,8 @@
 // Plan A: no sending. Each classified reply is written as a message into a folder of the
 // MailBridge mailbox (IMAP APPEND). Pure functions here; the IMAP calls are in file-replies.cjs.
 
-const FOLDER_PREFIX = 'MailBridge/';
+// The server uses '.' as the hierarchy delimiter under INBOX (checked 2026-12-22), so folders are INBOX.MailBridge.<name>.
+const FOLDER_PREFIX = 'INBOX.MailBridge.';
 const FOLDER_BY_CATEGORY = {
   nameire: 'nameire',
   order: 'order',
