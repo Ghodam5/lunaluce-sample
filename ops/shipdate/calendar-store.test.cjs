@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadCalendar, parseCalendarFile } = require('./calendar-store.cjs');
-const { planOrder } = require('./plan.cjs');
+const { planOrder, dayState } = require('./plan.cjs');
 const config = require('./config.json');
 
 const fixture = path.join(__dirname, 'fixtures/calendar.json');
@@ -35,4 +35,19 @@ test('broken or unknown content is an error, not a guess', () => {
   ]) {
     assert.throws(() => parseCalendarFile(broken), /カレンダー設定が読めない/, broken);
   }
+});
+
+test('file in the server shape is read, with every day rule applied', () => {
+  const loaded = loadCalendar(path.join(__dirname, 'fixtures/calendar-server.json'));
+  assert.deepEqual([loaded.state, loaded.revision], ['saved', 2]);
+  const states = ['2026-12-25', '2026-12-28', '2026-12-30', '2027-01-09', '2027-01-10', '2027-01-05'].map((d) => dayState(loaded.calendar, d));
+  assert.deepEqual(states, ['am', 'off', 'off', 'on', 'off', 'on']);
+  assert.equal(plan(loaded.calendar).shipDate, '2027-01-06'); // 12/28も休みなので1日後ろ
+});
+
+test('never saved and "not managed" can be told apart', () => {
+  const unsaved = loadCalendar(path.join(__dirname, 'fixtures/none.json'));
+  const unmanaged = parseCalendarFile(text({ revision: 3, days: null }));
+  assert.deepEqual([unsaved.state, unsaved.revision, unsaved.calendar], ['unsaved', 0, null]);
+  assert.deepEqual([unmanaged.state, unmanaged.revision, unmanaged.calendar], ['unmanaged', 3, null]);
 });

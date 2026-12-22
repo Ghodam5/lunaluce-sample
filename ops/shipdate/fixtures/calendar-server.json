@@ -1,0 +1,1 @@
+{"schema":"luna-oms-calendar/1","revision":2,"updatedAt":"2026-12-22T09:30:00.000Z","updatedBy":"staff","days":{"weekly":[0,6],"on":["2027-01-09"],"off":["2026-12-28"],"am":["2026-12-25"],"long":[{"id":"newyear","name":"架空休業","from":"2026-12-29","to":"2027-01-04","lead":1,"band":true,"note":""}]}}

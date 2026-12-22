@@ -2,7 +2,8 @@
 // サーバーに保存されたOMSのカレンダー設定（calendar.json）を読む。読むだけで、書かない。
 // 形: { schema: 'luna-oms-calendar/1', revision, updatedAt, updatedBy, days: { weekly, on, off, am, long } | null }
 //   days が null = OMSで営業日を管理していない。
-// ファイルがない・管理していない → calendar は null（逆算は土日休みで数えて知らせる）。
+// 返す state: 'unsaved'（まだ一度も保存していない＝ファイルなし）/ 'unmanaged'（days が null）/ 'saved'。
+// unsaved と unmanaged は calendar が null（逆算は土日休みで数えて知らせる）。
 // 中身が壊れている・知らない形 → エラーにする（違う休みで計算しない）。
 const fs = require('node:fs');
 
@@ -38,6 +39,7 @@ function parseCalendarFile(text) {
   if (!Number.isInteger(data.revision) || data.revision < 1) bad('revision がない');
   if (!('days' in data)) bad('days がない');
   return {
+    state: data.days === null ? 'unmanaged' : 'saved',
     calendar: data.days === null ? null : parseDays(data.days),
     revision: data.revision,
     updatedAt: data.updatedAt || '',
@@ -49,7 +51,7 @@ function loadCalendar(file) {
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (error) {
-    if (error.code === 'ENOENT') return { calendar: null, revision: 0, updatedAt: '' };
+    if (error.code === 'ENOENT') return { state: 'unsaved', calendar: null, revision: 0, updatedAt: '' };
     throw error;
   }
   return parseCalendarFile(text);
