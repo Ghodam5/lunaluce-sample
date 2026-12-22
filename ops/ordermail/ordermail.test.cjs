@@ -28,7 +28,8 @@ const make = (config = {}, transport, file = ':memory:') => {
   const outbox = createOutbox({ file, templates, config: { ...base, mode: 'test', autoSince: '2027-01-01T00:00:00Z', ...config }, transport: transport || (async (m) => { sent.push(m); }) });
   return { outbox, sent };
 };
-const jobsFor = (o, receipts, plans = {}, mode = 'each') => shippingJobs([o], plans, receipts, { partialShipment: mode }).jobs;
+const confirm = (receipts) => receipts.map((r) => ({ orderId: r.orderId, no: r.no, shippedAt: r.recordedAt }));
+const jobsFor = (o, receipts, plans = {}, mode = 'each') => shippingJobs([o], plans, receipts, { partialShipment: mode }, confirm(receipts)).jobs;
 
 test('差し込み：名前・商品・式の日・名入れ・伝票番号が入り、ない項目は行ごと消える', () => {
   const { outbox } = make();
@@ -172,4 +173,29 @@ test('一部発送の設定を途中で変えても二度送らない', async ()
     await outbox.runAuto(jobsFor(o, receipts, plans, then));
     assert.equal(sent.length, before);
   }
+});
+
+test('伝票番号が入っただけでは発送メールを作らない。出荷を確定した便だけ', () => {
+  const o = order();
+  const plans = { 9001: twoParcels(o) };
+  const receipts = [receipt(1, '000000000001'), receipt(2, '000000000002')];
+  const run = (confirmed, mode = 'each') => shippingJobs([o], plans, receipts, { partialShipment: mode }, confirmed);
+  assert.deepEqual([run().jobs.length, run().unconfirmed.length], [0, 2]);
+  assert.equal(run([{ orderId: '9001', no: 1, shippedAt: '' }]).jobs.length, 0);
+  assert.equal(run([{ orderId: '9001', no: 1, shippedAt: '2027-01-11 10:00' }]).jobs.length, 0); // 時刻の地域が分からない
+  const one = [{ orderId: '9001', no: 1, shippedAt: '2027-01-11T10:00:00+09:00' }];
+  assert.deepEqual(run(one).jobs.map((j) => [j.key, j.restParcels, j.recordedAt]), [['shipped:9001:1', 1, one[0].shippedAt]]);
+  assert.equal(run(one, 'wait_all').jobs.length, 0);
+});
+
+test('受注メール：指定の内容は商品ごとに全部出る。お礼メールの文や配信停止は入らない', () => {
+  const { outbox } = make();
+  const o = order({ lines: [
+    { id: '1', name: '見本ボード', quantity: 1, options: { 名入れのお名前: 'A & B', 日付: '2027.5.8' } },
+    { id: '2', name: '見本ギフト', quantity: 2, options: { 名入れのお名前: 'C\nD' } },
+  ] });
+  const [item] = outbox.preview([receivedJob(o)]).ready;
+  assert.ok(item.mail.body.includes('ご指定の内容：\n・見本ボード\n　名入れのお名前：A & B\n　日付：2027.5.8\n・見本ギフト\n　名入れのお名前：C\n　　D'));
+  assert.ok(!/配信停止|レビュー|お式の日（/.test(item.mail.body));
+  assert.equal(item.scene, 'received');
 });

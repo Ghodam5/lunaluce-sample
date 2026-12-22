@@ -1,9 +1,10 @@
 # 受注メール（試作）
-テンプレートに注文の中身を差し込み、送る前に確認して送る。伝票番号が記録されたら発送メールを自動で出す。
+テンプレートに注文の中身を差し込み、送る前に確認して送る。受注メールと発送メールは別。発送メールは、伝票番号があり、かつ出荷を確定した便だけ。お礼メール（../stepmail）とは別の部品。
 **本番の送信先にはつながっていない。** `mode` は `preview`（何も送らない・記録しない）か `test`（試験用の宛先だけ）。
 ```
 npm test      # 外部の部品は不要（Node 24、../ordersplit を使う）
 npm run demo  # 架空の注文の見本を表示し、out/ に .eml を作る
+npm run preview  # 受注メールをまとめて確認する out/preview.html
 ```
 ## 中身
 - `template.cjs` 差し込み。空でもよい項目はその行ごと消し、足りなければ出さない
@@ -15,6 +16,7 @@ npm run demo  # 架空の注文の見本を表示し、out/ に .eml を作る
 ## つなぐ相手に必要なもの
 - 注文：`{ id, number, channel:'shop', buyer:{name,email}, lines:[{id,name,quantity,options}], weddingDate?, delivery?:{date}, purchaseCount?, receiptUrl?, cancelled?, hold? }`
 - 伝票番号：`{ orderId, no, control:'W<id>P<no>', tracking, recordedAt }`（recordedAt はタイムゾーン付きの ISO 形式）。分けていない注文は no=1
+- 出荷の確定：`[{ orderId, no, shippedAt }]`（タイムゾーン付き）。無い便は `unconfirmed` に出て、メールは作らない
 - 便：ordersplit の plan（分けていない注文は不要）
 - 送る手段：`transport(mail)`。相手がはっきり断ったときは `error.definite = true`
 

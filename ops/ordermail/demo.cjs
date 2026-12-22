@@ -17,7 +17,7 @@ const order = {
   ],
 };
 const plan = split.split(order, split.createPlan(order), { items: [{ lineId: '2', quantity: 1 }], reason: '名入れの品を後から送る' }, require('../ordersplit/config.json'));
-const { jobs } = shippingJobs([order], { 9001: plan }, [{ orderId: '9001', no: 1, control: 'W9001P1', tracking: '000000000001' }], config);
+const { jobs } = shippingJobs([order], { 9001: plan }, [{ orderId: '9001', no: 1, control: 'W9001P1', tracking: '000000000001' }], config, [{ orderId: '9001', no: 1, shippedAt: '2027-04-20T15:00:00+09:00' }]);
 const outbox = createOutbox({ file: ':memory:', config, templates: require('./templates.json'), transport: null });
 const result = outbox.preview([...jobs, { scene: 'received', key: 'received:9001', order }]);
 fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });

@@ -34,7 +34,9 @@ test('便ごとの保存のたびに1通。同じ保存・競合では増えな�
   t.after(() => { outbox.close(); ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
   const mailOrders = orders.map((o) => ({ ...o, channel: 'shop', buyer: { name: '見本 花子', email: 'hanako@example.com' } }));
-  const run = () => sendSaved({ file, site: 'fixture', orders: mailOrders, plans, outbox, config });
+  const confirmed = [];
+  const ship = (orderId, no) => confirmed.push({ orderId, no, shippedAt: new Date().toISOString() });
+  const run = () => sendSaved({ file, site: 'fixture', orders: mailOrders, plans, outbox, config, confirmed });
   const save = (id, no, tracking) => {
     const found = ledger.decorate(orders).find((o) => o.id === id).b2Shipment;
     const receipt = found.receipts.find((r) => r.no === no);
@@ -45,6 +47,9 @@ test('便ごとの保存のたびに1通。同じ保存・競合では増えな�
   assert.equal(sent.length, 0);
   assert.equal(save('1234', 2, '000000000002'), 1);
   await run();
+  assert.equal(sent.length, 0); // 伝票番号だけでは出ない
+  ship('1234', 2);
+  await run();
   assert.equal(sent.length, 1);
   assert.ok(sent[0].body.includes('合成品2') && !sent[0].body.includes('合成品1') && sent[0].body.includes('あと1便'));
   assert.equal(save('1234', 2, '000000000002'), 0); // 同じCSVの再取込
@@ -53,6 +58,8 @@ test('便ごとの保存のたびに1通。同じ保存・競合では増えな�
   assert.equal(sent.length, 1);
   save('1234', 1, '000000000001');
   save('1235', 1, '000000000003');
+  ship('1234', 1);
+  ship('1235', 1);
   await run();
   await run();
   assert.equal(sent.length, 3);

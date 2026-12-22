@@ -1,0 +1,143 @@
+{
+  "orders": [
+    {
+      "id": "9001",
+      "number": "00009001",
+      "channel": "shop",
+      "purchaseCount": 2,
+      "weddingDate": "2027-05-08",
+      "delivery": {
+        "date": "2027-04-25"
+      },
+      "buyer": {
+        "name": "見本 花子",
+        "email": "hanako@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "name": "見本のプチギフト",
+          "quantity": 30,
+          "options": {
+            "名入れのお名前": "Hanako & Taro",
+            "書体": "見本の書体A"
+          }
+        },
+        {
+          "id": "2",
+          "name": "見本のウェルカムボード",
+          "quantity": 1,
+          "options": {
+            "名入れのお名前": "Taro & Hanako",
+            "日付": "2027.5.8"
+          }
+        }
+      ]
+    },
+    {
+      "id": "9002",
+      "number": "00009002",
+      "channel": "shop",
+      "purchaseCount": 1,
+      "buyer": {
+        "name": "見本 次郎",
+        "email": "jiro@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "name": "見本の焼き菓子",
+          "quantity": 50,
+          "options": {}
+        }
+      ]
+    },
+    {
+      "id": "9003",
+      "number": "00009003",
+      "channel": "shop",
+      "buyer": {
+        "name": "見本 三子",
+        "email": ""
+      },
+      "lines": [
+        {
+          "id": "1",
+          "name": "見本の品",
+          "quantity": 1,
+          "options": {}
+        }
+      ]
+    },
+    {
+      "id": "9004",
+      "number": "00009004",
+      "channel": "rakuten",
+      "buyer": {
+        "name": "見本 四郎",
+        "email": "shiro@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "name": "見本の品",
+          "quantity": 1,
+          "options": {}
+        }
+      ]
+    },
+    {
+      "id": "9005",
+      "number": "00009005",
+      "channel": "shop",
+      "cancelled": true,
+      "buyer": {
+        "name": "見本 五月",
+        "email": "satsuki@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "name": "見本の品",
+          "quantity": 1,
+          "options": {}
+        }
+      ]
+    },
+    {
+      "id": "9006",
+      "number": "00009006",
+      "channel": "shop",
+      "hold": true,
+      "buyer": {
+        "name": "見本 六花",
+        "email": "rikka@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "name": "見本の品",
+          "quantity": 1,
+          "options": {}
+        }
+      ]
+    },
+    {
+      "id": "9007",
+      "number": "00009007",
+      "channel": "shop",
+      "buyer": {
+        "name": "",
+        "email": "nanashi@example.com"
+      },
+      "lines": [
+        {
+          "id": "1",
+          "name": "見本の品",
+          "quantity": 1,
+          "options": {}
+        }
+      ]
+    }
+  ]
+}

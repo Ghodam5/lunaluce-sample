@@ -19,8 +19,10 @@ test('定期読み：番号が増えた回だけ1通作る。読めない回が�
   const out = path.join(dir, 'out');
   const order = { id: '1', number: '00000001', channel: 'shop', buyer: { name: '見本 花子', email: 'hanako@example.com' }, lines: [{ id: '1', name: '見本A', quantity: 1, options: {} }] };
   const config = { ...require('./config.json'), autoSince: '2026-01-01T00:00:00Z' };
-  const run = previewRun({ file, site: 'fixture', config, dir: out, load: () => ({ orders: [order], plans: { 1: createPlan(order) } }) });
+  const confirmed = [];
+  const run = previewRun({ file, site: 'fixture', config, dir: out, load: () => ({ orders: [order], plans: { 1: createPlan(order) }, confirmed }) });
   const results = [];
+
   const errors = [];
   const poll = startPolling(run, 10, (error, result) => (error ? errors.push(error) : results.push(result)));
   t.after(() => { poll.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -31,6 +33,9 @@ test('定期読み：番号が増えた回だけ1通作る。読めない回が�
   await until(() => results.length);
   db.exec("INSERT INTO b2_receipts(site,order_id,parcel,control,snapshot,tracking) VALUES('fixture','1',1,'W1P1','x','000000000001')");
   db.close();
+  await until(() => results.some((r) => r.unconfirmed.length)); // 番号だけでは作らない
+  assert.equal(results.flatMap((r) => r.created).length, 0);
+  confirmed.push({ orderId: '1', no: 1, shippedAt: new Date().toISOString() });
   await until(() => results.some((r) => r.created.length));
   const seen = results.length;
   await until(() => results.length > seen + 3);

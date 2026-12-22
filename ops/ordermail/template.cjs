@@ -25,7 +25,11 @@ function context(job, config) {
     if (!line) throw new Error(`注文にない明細が便にある: ${lineId}`);
     return { line, quantity };
   });
-  const names = items.map(({ line }) => String(line.options?.['名入れのお名前'] ?? '').trim()).filter(Boolean);
+  // 指定の内容は商品ごとに、全部の項目を出す（どの品の文字かをお客さんが確かめられるように）。
+  const chosen = items.flatMap(({ line }) => {
+    const rows = Object.entries(line.options || {}).map(([k, v]) => [oneLine(k), String(v ?? '').trim()]).filter(([, v]) => v);
+    return rows.length ? [`・${oneLine(line.name)}`, ...rows.map(([k, v]) => `　${k}：${v.replace(/\r?\n/g, '\n　　')}`)] : [];
+  });
   const count = order.purchaseCount;
   return {
     店名: config.shopName,
@@ -34,7 +38,7 @@ function context(job, config) {
       : count === 1 ? 'はじめてのご注文、ありがとうございます。' : 'このたびはご注文ありがとうございます。',
     注文番号: oneLine(order.number),
     商品: items.map(({ line, quantity }) => `・${oneLine(line.name)} × ${quantity}`).join('\n'),
-    名入れの文字: [...new Set(names)].join('\n'),
+    名入れの文字: chosen.join('\n'),
     式の日: day(order.weddingDate),
     お届け希望日: day(order.delivery?.date),
     出す日: day(order.shipDate),

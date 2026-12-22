@@ -38,14 +38,14 @@ function saveDrafts(results, dir) {
   }).map((r) => r.key);
 }
 
-// load() は毎回 { orders, plans } を返す（本番の受注からの受け渡しはまだない）。
+// load() は毎回 { orders, plans, confirmed } を返す（本番の受注からの受け渡しはまだない）。
 function previewRun({ file, site, load, config, dir, templates = require('./templates.json') }) {
   if (config.mode !== 'preview') throw new Error('このまま動かせるのは preview だけです');
   return async () => {
     const outbox = createOutbox({ file: ':memory:', config, templates, transport: null });
     try {
-      const { results, blocked, held, waiting } = await sendSaved({ file, site, ...await load(), outbox, config });
-      return { created: saveDrafts(results, dir), blocked, held, waiting };
+      const { results, blocked, held, waiting, unconfirmed } = await sendSaved({ file, site, ...await load(), outbox, config });
+      return { created: saveDrafts(results, dir), blocked, held, waiting, unconfirmed };
     } finally { outbox.close(); }
   };
 }
@@ -66,7 +66,7 @@ if (require.main === module) {
   let last = '';
   startPolling(run, config.pollMinutes * 60_000, (error, result) => {
     const text = error ? `読めなかった: ${error.message}`
-      : JSON.stringify({ 作った: result.created, 出せない: result.blocked, 保留: result.held.map((h) => h.reason), 開始前: result.waiting.length });
+      : JSON.stringify({ 作った: result.created, 出せない: result.blocked, 保留: result.held.map((h) => h.reason), 開始前: result.waiting.length, 出荷の確定待ち: result.unconfirmed.length });
     if (text !== last) console.log(new Date().toISOString(), text);
     last = text;
   });

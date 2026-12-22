@@ -1,11 +1,17 @@
 'use strict';
-// 伝票番号（Codexの保存の形 {orderId, no, control, tracking, recordedAt}）から、発送メールの元を作る。
+// 伝票番号（Codexの保存の形 {orderId, no, control, tracking, recordedAt}）と出荷の確定から、発送メールの元を作る。
+// 伝票番号が入っただけでは発送にしない。confirmed = [{orderId, no, shippedAt}] にある便だけが対象。
 // 番号を書き込んだり直したりはしない。合わないものは held に出して、人が見る。
 const { createPlan, check } = require('../ordersplit/split.cjs');
 
-function shippingJobs(orders, plans, receipts, { partialShipment }) {
+function shippingJobs(orders, plans, receipts, { partialShipment }, confirmed = []) {
   const jobs = [];
   const held = [];
+  const unconfirmed = []; // 伝票番号はあるが、出荷の確定がまだ
+  const shippedAt = (orderId, no) => {
+    const at = confirmed.find((c) => c.orderId === orderId && c.no === no)?.shippedAt || '';
+    return /(Z|[+-]\d\d:\d\d)$/.test(at) && !Number.isNaN(Date.parse(at)) ? at : '';
+  };
   const byOrder = new Map();
   for (const row of receipts) {
     const order = orders.find((o) => o.id === row.orderId);
@@ -23,10 +29,10 @@ function shippingJobs(orders, plans, receipts, { partialShipment }) {
     held.push(...unknown.map((row) => ({ row, reason: 'ない便の番号' })));
     const parcels = plan.parcels.map((p) => {
       const mine = rows.filter((r) => r.no === p.no);
-      return {
-        no: p.no, lines: p.lines, tracking: [...new Set(mine.map((r) => r.tracking))].sort(),
-        recordedAt: mine.map((r) => r.recordedAt || '').sort().at(-1) || '',
-      };
+      const at = shippedAt(order.id, p.no);
+      if (mine.length && !at) unconfirmed.push({ orderId: order.id, no: p.no });
+      // recordedAt は出荷を確定した時刻。自動送信の「開始時刻より後」はこれで見る。
+      return { no: p.no, lines: p.lines, tracking: at ? [...new Set(mine.map((r) => r.tracking))].sort() : [], recordedAt: at };
     });
     const sent = parcels.filter((p) => p.tracking.length);
     const rest = parcels.length - sent.length;
@@ -41,7 +47,7 @@ function shippingJobs(orders, plans, receipts, { partialShipment }) {
       jobs.push({ scene: 'shipped', key: `shipped:${order.id}:all`, order, parcel: { lines, tracking }, recordedAt: sent.map((p) => p.recordedAt).sort().at(-1) });
     } else throw new Error('partialShipment の設定が正しくない');
   }
-  return { jobs, held };
+  return { jobs, held, unconfirmed };
 }
 
 const receivedJob = (order) => ({ scene: 'received', key: `received:${order.id}`, order });
