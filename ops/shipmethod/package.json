@@ -1,0 +1,7 @@
+{
+  "name": "luna-luce-shipmethod",
+  "private": true,
+  "version": "0.1.0",
+  "description": "配送方法の切り替え：便の中身から送り方と箱の大きさを選ぶ。何も送らず、何も保存しない。",
+  "scripts": { "test": "node --test", "demo": "node demo.cjs" }
+}
