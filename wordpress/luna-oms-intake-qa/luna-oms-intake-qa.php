@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce 検証受注 → OMS v2
  * Description: Hostinger検証店で確定した注文をOMS v2に送信します。
- * Version: 0.6.0
+ * Version: 0.6.1
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -60,7 +60,10 @@ function luna_oms_intake_order( $id ) {
 						$list  = @unserialize( $value, array( 'allowed_classes' => false ) );
 						$value = is_array( $list ) ? $list : $value;
 					}
-					return is_array( $value ) ? implode( '、', $value ) : (string) $value;
+					$text = is_array( $value ) ? implode( '、', $value ) : (string) $value;
+					// Saving the order in the admin screen turns line breaks into CRLF. Without this
+					// OMS would take an untouched message for a correction.
+					return str_replace( array( "\r\n", "\r" ), "\n", $text );
 				},
 				(array) $line['options']
 			),
