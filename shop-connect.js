@@ -10,12 +10,17 @@
 var s=document.currentScript;
 var q=(location.search.match(/[?&]connect=([01])/)||[])[1];
 var host=location.hostname;
-var on=q?q==='1':(/^https?:$/.test(location.protocol)&&!/\.github\.io$/.test(host)&&!/^(localhost|127\.|\[::1\])/.test(host));
+var brownQa=host==='methodic-ivory-capybara-47.hostingersite.com' && /^\/renewal-options-qa\//.test(location.pathname);
+var on=!brownQa && (q?q==='1':(/^https?:$/.test(location.protocol)&&!/\.github\.io$/.test(host)&&!/^(localhost|127\.|\[::1\])/.test(host)));
 var v=((s&&s.getAttribute('src')||'').match(/\?v=(\d+)/)||[])[1]||'';
 function load(src){document.write('<script src="'+src+'"><\/script>');}
 window.LUNA_CONNECT={on:on,stages:[],
  // catalog.js のあと（shop-connect-listing.js から呼ぶ）：新OMSで「出さない」にした商品を一覧から外す
  listing:function(){if(!on)return;load('oms-listing.js?t='+Math.floor(Date.now()/60000));this.stages.push('listing');}};
+if(brownQa){
+ if(q!=='0')load('/?luna_oms_hostinger_catalog=1');
+ return;
+}
 if(!on)return;
 load('/?lunaluce_sales_feed=1');load('welcart-sales-merge.js?v='+v);
 window.LUNA_CONNECT.stages.push('sales');

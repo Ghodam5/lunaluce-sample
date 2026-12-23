@@ -135,11 +135,11 @@
         }
       ],
       "skus": [],
-      "minq": 40,
+      "minq": 25,
       "notes": []
     },
-    "minq": 40,
-    "minnote": "",
+    "minq": 25,
+    "minnote": "最低注文数は25個以上です。",
     "hasName": true,
     "petit": true,
     "seal": false,

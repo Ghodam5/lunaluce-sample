@@ -26,7 +26,7 @@
     "skus": [
       {
         "code": "pb251namedarumab",
-        "t": "お名入れだるまボックス PB (こんぺいとう) ※1色10個からご注文受付",
+        "t": "お名入れだるまボックス PB (こんぺいとう) ※1色12個からご注文受付",
         "price": 228
       }
     ],
@@ -163,11 +163,11 @@
         }
       ],
       "skus": [],
-      "minq": 10,
+      "minq": 12,
       "notes": []
     },
-    "minq": 10,
-    "minnote": "",
+    "minq": 12,
+    "minnote": "最低注文数は1色12個以上です。",
     "hasName": true,
     "petit": true,
     "seal": false,

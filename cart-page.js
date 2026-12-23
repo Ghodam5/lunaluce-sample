@@ -2,16 +2,28 @@
 (function(){
 'use strict';
 if(!document.getElementById('demo-cart-lines'))return;
-const esc=OrderForm.escape,FREE=20000;
+const esc=OrderForm.escape,FREE=3980;
 let CART=[],localChange=false,hydrating=true,problems=[];
 const money=n=>n.toLocaleString('ja-JP')+'円';
 function mutate(fn){localChange=true;try{fn()}catch(e){document.getElementById('cart-feedback').textContent=e.message}finally{localChange=false}}
-function readCart(){CART=DemoCart.read().map(r=>{const p0=ShopCatalog.get(r.id),p=window.ProductOptions?ProductOptions.forRow(p0,r):p0;return Object.assign({},p,{product:p,row:r,id:'r'+p.id.replace(/[^\w-]/g,'')+'s'+r.sku,name:p.title,short:p.title,img:p.image.replace(/^images\//,''),price:DemoCart.price(r)})})}
+function readCart(){CART=DemoCart.read().map(r=>{const p0=ShopCatalog.get(r.id),p=window.ProductOptions?ProductOptions.forRow(p0,r):p0;return Object.assign({},p,{product:p,row:r,id:r.lineId,name:p.title,short:p.title,img:p.image.replace(/^images\//,''),price:DemoCart.price(r)})})}
+function heldLine(c){
+ const row=c.row;
+ const choices=row.candidates.map(i=>'<option value="'+i+'">'+esc(c.product.skus[i].t)+'（'+money(c.product.skus[i].price)+'）</option>').join('');
+ const resolve=choices?'<form data-resolve><label>保存時の商品タイプ<select required><option value="">選択してください</option>'+choices+'</select></label><button type="submit">このタイプで確認する</button></form>':'';
+ return '<article class="ci" data-id="'+c.id+'" data-product="'+c.product.id+'"><div><h2>'+esc(c.product.title)+'</h2><p role="alert">'+esc(row.issue)+'</p><p>保存時のSKU：'+esc(row.skuCode||'記録なし')+' ／ 数量 '+row.qty+'</p>'+resolve+'<button type="button" data-remove="'+c.id+'">削除</button></div></article>';
+}
+function previousInputs(p,row){
+ const lines=Object.entries(row.previousText||{}).map(([key,value])=>'<li>'+esc(p.spec?.fields[Number(key.slice(1))]?.label||key)+'：'+esc(value)+'</li>');
+ return lines.length?'<p>以前の入力内容</p><ul>'+lines.join('')+'</ul>':'';
+}
 function drawRows(){
  readCart();
  document.getElementById('demo-cart-lines').innerHTML=CART.length?CART.map(c=>{
-  const p=c.product,r=c.row,hasFields=p.spec&&p.spec.fields.some(f=>f.part!=='notice'&&f.part!=='common');
-  return '<article class="ci" data-id="'+c.id+'" data-product="'+p.id+'">'+(p.image?'<a href="'+ShopCatalog.link(p)+'"><img src="'+esc(window.ProductOptions?ProductOptions.image(p,r):p.image)+'" alt="'+esc(p.title)+'"></a>':'<div class="sample-noimage">商品写真は準備中</div>')+'<div><div class="tp">'+esc(p.category||'サンプル商品')+'</div><h2><a href="'+ShopCatalog.link(p)+'">'+esc(p.title)+'</a></h2><p class="product-code">商品番号：'+esc(p.code||p.id)+'</p>'+(r.opts&&r.opts.length?'<dl class="cart-opts">'+r.opts.map(o=>'<div><dt>'+esc(o.name)+'</dt><dd>'+esc(o.value)+(o.note?'<small>（'+esc(o.note)+'）</small>':'')+'</dd></div>').join('')+'</dl>':(p.skus[r.sku]?'<p>'+esc(p.skus[r.sku].t)+'</p>':''))+'<p class="note">単価 '+money(c.price)+(p.pack===50?'／50個セット':'')+'</p><form class="cart-quantity"><label for="q-'+c.id+'">数量'+(p.pack===50?'（セット）':'')+'</label><div class="row"><div class="qty"><button type="button" data-q="-1" aria-label="数量を減らす">−</button><input type="number" min="1" max="999" step="1" value="'+r.qty+'" inputmode="numeric" aria-label="数量" id="q-'+c.id+'" required><button type="button" data-q="1" aria-label="数量を増やす">＋</button></div><button type="submit">更新</button><button type="button" data-remove="'+c.id+'">削除</button></div><p class="cart-error" role="alert"></p></form><strong class="sub" id="sub-'+c.id+'"></strong><p class="line-fee" id="xf-'+c.id+'"></p></div>'+(hasFields?'<div class="nbox" id="nb-'+c.id+'"><p class="need" id="need-'+c.id+'"></p><label class="chk"><input type="checkbox" id="ck-'+c.id+'" '+(r.enabled?'checked':'')+'>'+(p.hasName?'名入れする・ご指定を入力する':'この商品のご指定を入力する')+'<small>この商品に必要な欄がすべて出ます</small></label><div class="nform" id="f-'+c.id+'">'+OrderForm.html('c'+c.id,Object.assign({},p,{spec:Object.assign({},p.spec,{skus:[]})}))+'</div>'+(p.minnote?'<p class="note">'+esc(p.minnote)+'</p>':'')+'</div>':'')+'</article>'
+  const p=c.product,r=c.row;
+  if(r.issue)return heldLine(c);
+  const required=OrderForm.requiresInput(p),hasFields=p.spec&&p.spec.fields.some(f=>f.part!=='notice'&&f.part!=='common');
+  return '<article class="ci" data-id="'+c.id+'" data-product="'+p.id+'">'+(p.image?'<a href="'+ShopCatalog.link(p)+'"><img src="'+esc(window.ProductOptions?ProductOptions.image(p,r):p.image)+'" alt="'+esc(p.title)+'"></a>':'<div class="sample-noimage">商品写真は準備中</div>')+'<div><div class="tp">'+esc(p.category||'サンプル商品')+'</div><h2><a href="'+ShopCatalog.link(p)+'">'+esc(p.title)+'</a></h2><p class="product-code">商品番号：'+esc(r.skuCode||p.code||p.id)+'</p>'+(r.opts&&r.opts.length?'<dl class="cart-opts">'+r.opts.map(o=>'<div><dt>'+esc(o.name)+'</dt><dd>'+esc(o.value)+(o.note?'<small>（'+esc(o.note)+'）</small>':'')+'</dd></div>').join('')+'</dl>':(p.skus[r.sku]?'<p>'+esc(p.skus[r.sku].t)+'</p>':''))+'<p class="note line-unit">単価 '+money(c.price)+(p.pack===50?'／50個セット':'')+'</p><form class="cart-quantity"><label for="q-'+c.id+'">数量'+(p.pack===50?'（セット）':'')+'</label><div class="row"><div class="qty"><button type="button" data-q="-1" aria-label="数量を減らす">−</button><input type="number" min="1" max="999" step="1" value="'+r.qty+'" inputmode="numeric" aria-label="数量" id="q-'+c.id+'" required><button type="button" data-q="1" aria-label="数量を増やす">＋</button></div><button type="submit">更新</button><button type="button" data-remove="'+c.id+'">削除</button></div><p class="cart-error" role="alert"></p></form><strong class="sub" id="sub-'+c.id+'"></strong><p class="line-fee" id="xf-'+c.id+'"></p></div>'+(hasFields?'<div class="nbox" id="nb-'+c.id+'"><p class="need" id="need-'+c.id+'"></p><label class="chk"><input type="checkbox" id="ck-'+c.id+'" '+(required?'checked disabled':r.enabled?'checked':'')+'>'+(p.hasName?'名入れする・ご指定を入力する':'この商品のご指定を入力する')+'<small>この商品に必要な欄がすべて出ます</small></label><div class="nform" id="f-'+c.id+'">'+OrderForm.html('c'+c.id,Object.assign({},p,{spec:Object.assign({},p.spec,{skus:[]})}))+'</div>'+previousInputs(p,r)+(p.minnote?'<p class="note">'+esc(p.minnote)+'</p>':'')+'</div>':'')+'</article>'
  }).join(''):'<div class="empty-cart"><h2>カートは空です</h2><p>商品を選び、数量を指定して追加してください。</p><a class="btn wh" href="category.html?g=all">商品を選ぶ</a><a class="btn co" href="item.html?id=58190">GOEN PBで名入れを試す</a></div>';
  CART.forEach(c=>{const f=document.getElementById('f-'+c.id);if(f)OrderForm.restore(f,'c'+c.id,c.product,c.row.values)});
  renderCart();
@@ -26,22 +38,24 @@ function renderCampaign(){
 function renderCart(){
  let total=0,fees=0,draft=0;const summaries=[],freeRows=[];problems=[];
  CART.forEach(c=>{
-  const p=c.product,r=c.row,q=r.qty,sub=q*c.price,box=document.getElementById('f-'+c.id),ck=document.getElementById('ck-'+c.id);
+  const p=c.product,r=c.row,q=r.qty;
+  if(r.issue){problems.push(p.title+'：'+r.issue);return}
+  const required=OrderForm.requiresInput(p), enabled=required||r.enabled, sub=q*c.price,box=document.getElementById('f-'+c.id),ck=document.getElementById('ck-'+c.id);
   total+=sub;freeRows.push({id:p.id,price:c.price,qty:q});document.getElementById('sub-'+c.id).textContent=money(sub);
   if(!box)return;
   const enough=q>=p.minq,need=document.getElementById('need-'+c.id);
-  need.hidden=enough;need.textContent='あと'+(p.minq-q)+'個で名入れできます（'+p.minq+'個から）';ck.disabled=!enough;box.classList.toggle('on',enough&&r.enabled);
+  need.hidden=enough;need.textContent='あと'+(p.minq-q)+'個で名入れできます（'+p.minq+'個から）';ck.disabled=required||!enough;box.classList.toggle('on',enough&&enabled);
   const result=OrderForm.evaluate(p,r);fees+=result.fee;draft=Math.max(draft,result.draft);OrderForm.preview(box,'c'+c.id,p,result);
   document.getElementById('xf-'+c.id).textContent=result.parts.join('／')+(result.draft?'（原稿作成料は注文全体で1回）':'');
-  if(r.enabled&&enough){
+  if(enabled&&enough){
    const missing=result.need.concat(result.bad);missing.forEach(t=>problems.push(p.title+'：'+t));
    summaries.push('<div class="nrow"><b>'+esc(p.title)+' ×'+q+'</b>'+result.summary.map(s=>'<small>'+esc(s.label)+'：'+esc(s.text)+'</small>').join('')+(missing.length?'<small class="bad">未入力・要確認：'+esc(missing.join('／'))+'</small>':'')+(result.fee?'<small class="fee">追加料金 '+money(result.fee)+'</small>':'')+'</div>');
-  }else if(r.enabled&&!enough)problems.push(p.title+'：名入れの最低数量を満たしていません。');
+  }else if(enabled&&!enough)problems.push(p.title+'：名入れの最低数量を満たしていません。');
  });
  const campaign=renderCampaign();if(campaign){total+=campaign.total;if(!campaign.valid)problems.push('5円でご縁キャンペーン：対象の引出物が20個に届いていないため、このままでは注文できません。対象商品を追加するかキャンペーン商品を削除してください。')}
  const options=window.optCost?window.optCost():0;total+=fees+draft+options;
  document.getElementById('nfee').innerHTML=(summaries.length?'<h3>名入れ・ご指定の内容</h3>'+summaries.join(''):'')+(fees?'<p>商品ごとの追加料金：'+money(fees)+'</p>':'')+(draft?'<p id="draft-fee">原稿作成手数料：500円（1注文につき1回）</p>':'');
- document.getElementById('tot').textContent=money(total);const S=window.LunaStore,F=S?S.info.shipping.freeThreshold:FREE,left=S?S.freeLeft(freeRows):Math.max(0,FREE-total);document.getElementById('tbar').style.width=Math.min(100,(F-left)/F*100)+'%';
+ document.getElementById('tot').textContent=money(total);const S=window.LunaStore,F=S?S.info.shipping.freeThreshold:FREE,left=S?S.freeLeft(freeRows):Math.max(0,FREE-freeRows.reduce((sum,row)=>sum+row.price*row.qty,0));document.getElementById('tbar').style.width=Math.min(100,(F-left)/F*100)+'%';
  document.getElementById('tship').innerHTML=left<=0?'<b>送料無料</b>になりました（本州・四国・九州）':'あと<b>'+money(left)+'</b>'+(S&&S.info.shipping.freeBasis==='excl'?'（税別）':'')+'で送料無料';
  document.getElementById('cart-options').hidden=!CART.length&&!campaign;document.getElementById('cart-summary').hidden=!CART.length&&!campaign;
  const empty=document.querySelector('.empty-cart');if(empty)empty.hidden=!!campaign;
@@ -51,16 +65,16 @@ function renderCart(){
 function lineFor(el){const node=el.closest('.ci');return node&&CART.find(c=>c.id===node.dataset.id)}
 function updateQty(c,value){
  const input=document.getElementById('q-'+c.id),error=input.closest('form').querySelector('.cart-error');
- try{localChange=true;DemoCart.set(c.product.id,value,c.row.sku);c.row.qty=Number(value);input.value=c.row.qty;error.textContent='';renderCart()}catch(e){error.textContent=e.message}finally{localChange=false}
+ try{localChange=true;DemoCart.set(c.id,value);c.row.qty=Number(value);c.price=DemoCart.price(c.row);input.value=c.row.qty;input.closest('.ci').querySelector('.line-unit').textContent='単価 '+money(c.price)+(c.product.pack===50?'／50個セット':'');error.textContent='';renderCart()}catch(e){error.textContent=e.message}finally{localChange=false}
 }
-document.getElementById('demo-cart-lines').addEventListener('submit',e=>{const c=lineFor(e.target);if(!c)return;e.preventDefault();updateQty(c,document.getElementById('q-'+c.id).value)});
-document.getElementById('demo-cart-lines').addEventListener('click',e=>{const c=lineFor(e.target);if(!c)return;const button=e.target.closest('button');if(!button)return;if(button.dataset.q){updateQty(c,Math.max(1,Math.min(999,c.row.qty+Number(button.dataset.q))))}if(button.dataset.remove){mutate(()=>DemoCart.remove(c.product.id,c.row.sku));drawRows()}});
+document.getElementById('demo-cart-lines').addEventListener('submit',e=>{const c=lineFor(e.target);if(!c)return;e.preventDefault();if(e.target.matches('[data-resolve]')){const select=e.target.querySelector('select');if(select.reportValidity()){mutate(()=>DemoCart.resolve(c.id,Number(select.value)));drawRows()}return}updateQty(c,document.getElementById('q-'+c.id).value)});
+document.getElementById('demo-cart-lines').addEventListener('click',e=>{const c=lineFor(e.target);if(!c)return;const button=e.target.closest('button');if(!button)return;if(button.dataset.q){updateQty(c,Math.max(1,Math.min(999,c.row.qty+Number(button.dataset.q))))}if(button.dataset.remove){mutate(()=>DemoCart.remove(c.id));drawRows()}});
 document.getElementById('demo-cart-lines').addEventListener('change',e=>{
  const c=lineFor(e.target);if(!c)return;
- if(e.target.id==='ck-'+c.id){c.row.enabled=e.target.checked;mutate(()=>DemoCart.patch(c.product.id,c.row.sku,{enabled:c.row.enabled}));renderCart()}
+ if(e.target.id==='ck-'+c.id){c.row.enabled=e.target.checked;mutate(()=>DemoCart.patch(c.id,{enabled:c.row.enabled}));renderCart()}
  if(e.target.id==='q-'+c.id)updateQty(c,e.target.value);
 });
-function saveFields(e){const c=lineFor(e.target);if(!c||!e.target.closest('.nform'))return;const box=document.getElementById('f-'+c.id);c.row.values=OrderForm.collect(box,'c'+c.id,c.product);mutate(()=>DemoCart.patch(c.product.id,c.row.sku,{values:c.row.values}));renderCart()}
+function saveFields(e){const c=lineFor(e.target);if(!c||!e.target.closest('.nform'))return;const box=document.getElementById('f-'+c.id);c.row.values=OrderForm.collect(box,'c'+c.id,c.product);mutate(()=>DemoCart.patch(c.id,{values:c.row.values}));renderCart()}
 document.getElementById('demo-cart-lines').addEventListener('input',saveFields);document.getElementById('demo-cart-lines').addEventListener('change',saveFields);
 document.getElementById('check-order').addEventListener('click',()=>{
  renderCart();const box=document.getElementById('order-check');box.hidden=false;
@@ -79,9 +93,9 @@ const BAGIMG={'さくら':'opt-bag-sakura.jpg','レース':'opt-bag-lace.jpg','�
 const NOSHIIMG={'A':'opt-noshi-musubikiri.jpg','B':'opt-noshi-chou.jpg','D':'opt-noshi-heart.jpg'};
 const PRICE={noshi:20,both:90,wrap:90},MODE={noshi:'熨斗だけ',both:'包装＋熨斗',wrap:'包装だけ'};
 const $=id=>document.getElementById(id);
-const qOf=c=>c.id==='all'?CART.filter(x=>!x.petit).reduce((s,x)=>s+(parseInt(($('q-'+x.id)||{}).value)||0),0):parseInt(($('q-'+c.id)||{}).value)||0;
+const qOf=c=>c.id==='all'?CART.filter(x=>!x.petit&&!x.row.issue).reduce((s,x)=>s+(parseInt(($('q-'+x.id)||{}).value)||0),0):parseInt(($('q-'+c.id)||{}).value)||0;
 function petitQty(){const campaign=DemoCart.campaignSummary();return CART.filter(c=>c.petit).reduce((s,c)=>s+qOf(c),0)+(campaign?campaign.qty:0);}
-function wrapItems(){return CART.filter(c=>!c.petit);}
+function wrapItems(){return CART.filter(c=>!c.petit&&!c.row.issue);}
 function paperItems(){return CART.filter(c=>!c.petit&&c.price>=800);}
 const sumQ=a=>a.reduce((s,c)=>s+qOf(c),0);
 const itemOf=id=>id==='all'?{id:'all',short:'対象の商品',name:'対象の商品',petit:false,img:''}:CART.find(c=>c.id===id);

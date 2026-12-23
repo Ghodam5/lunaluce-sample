@@ -56,34 +56,70 @@
           ]
         },
         {
-          "k": "名入れ：両親の名前",
-          "part": "text",
-          "role": "n",
+          "k": "商品の仕様を選ぶ",
+          "part": "choice",
+          "role": "s",
           "label": "両親贈呈用2枚目:フレーム",
           "req": true,
           "form": "選択（1つ）",
           "lim": null,
-          "ph": ""
+          "ph": "",
+          "opts": [
+            {
+              "t": "ゴールド"
+            },
+            {
+              "t": "シルバー"
+            }
+          ],
+          "previousText": true
         },
         {
-          "k": "名入れ：両親の名前",
-          "part": "text",
-          "role": "n",
+          "k": "商品の仕様を選ぶ",
+          "part": "choice",
+          "role": "s",
           "label": "両親贈呈用2枚目:プレートデザイン",
           "req": true,
           "form": "選択（1つ）",
           "lim": null,
-          "ph": ""
+          "ph": "",
+          "opts": [
+            {
+              "t": "バタフライ"
+            },
+            {
+              "t": "レース"
+            },
+            {
+              "t": "ブラウン"
+            },
+            {
+              "t": "ローズ"
+            }
+          ],
+          "previousText": true
         },
         {
-          "k": "名入れ：両親の名前",
-          "part": "text",
-          "role": "n",
+          "k": "商品の仕様を選ぶ",
+          "part": "choice",
+          "role": "s",
           "label": "両親贈呈用2枚目:フラワーパーツ",
           "req": true,
           "form": "選択（1つ）",
           "lim": null,
-          "ph": ""
+          "ph": "",
+          "opts": [
+            {
+              "t": "オールホワイト"
+            },
+            {
+              "t": "ピュアホワイト"
+            },
+            {
+              "t": "ピンクゴールド"
+            }
+          ],
+          "previousText": true
         },
         {
           "k": "商品の仕様を選ぶ",
@@ -103,34 +139,70 @@
           ]
         },
         {
-          "k": "名入れ：両親の名前",
-          "part": "text",
-          "role": "n",
+          "k": "商品の仕様を選ぶ",
+          "part": "choice",
+          "role": "s",
           "label": "両親贈呈用1枚目:フレーム",
           "req": true,
           "form": "選択（1つ）",
           "lim": null,
-          "ph": ""
+          "ph": "",
+          "opts": [
+            {
+              "t": "ゴールド"
+            },
+            {
+              "t": "シルバー"
+            }
+          ],
+          "previousText": true
         },
         {
-          "k": "名入れ：両親の名前",
-          "part": "text",
-          "role": "n",
+          "k": "商品の仕様を選ぶ",
+          "part": "choice",
+          "role": "s",
           "label": "両親贈呈用1枚目:フラワーパーツ",
           "req": true,
           "form": "選択（1つ）",
           "lim": null,
-          "ph": ""
+          "ph": "",
+          "opts": [
+            {
+              "t": "オールホワイト"
+            },
+            {
+              "t": "ピュアホワイト"
+            },
+            {
+              "t": "ピンクゴールド"
+            }
+          ],
+          "previousText": true
         },
         {
-          "k": "名入れ：両親の名前",
-          "part": "text",
-          "role": "n",
+          "k": "商品の仕様を選ぶ",
+          "part": "choice",
+          "role": "s",
           "label": "両親贈呈用1枚目:プレートデザイン",
           "req": true,
           "form": "選択（1つ）",
           "lim": null,
-          "ph": ""
+          "ph": "",
+          "opts": [
+            {
+              "t": "バタフライ"
+            },
+            {
+              "t": "レース"
+            },
+            {
+              "t": "ブラウン"
+            },
+            {
+              "t": "ローズ"
+            }
+          ],
+          "previousText": true
         },
         {
           "k": "商品の仕様を選ぶ",
@@ -283,7 +355,8 @@
       ],
       "skus": [],
       "minq": null,
-      "notes": []
+      "notes": [],
+      "requireInput": true
     },
     "minq": 1,
     "minnote": "最低数量は未確認。サンプルでは1個から入力を試せます。",

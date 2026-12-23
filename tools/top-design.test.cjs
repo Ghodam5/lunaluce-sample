@@ -103,7 +103,7 @@ test('Hostingerのときだけ Welcart・OMS のデータを読み、GitHub Page
   const vm = require('node:vm');
   const run = (href) => {
     const u = new URL(href), written = [];
-    const ctx = { window: {}, document: { currentScript: { getAttribute: () => 'shop-connect.js?v=93' }, write: s => written.push(s) }, location: { protocol: u.protocol, hostname: u.hostname, search: u.search }, Date };
+    const ctx = { window: {}, document: { currentScript: { getAttribute: () => 'shop-connect.js?v=93' }, write: s => written.push(s) }, location: { protocol: u.protocol, hostname: u.hostname, pathname: u.pathname, search: u.search }, Date };
     vm.runInNewContext(src, ctx);
     ctx.window.LUNA_CONNECT.listing();
     return written.join('');
@@ -113,6 +113,9 @@ test('Hostingerのときだけ Welcart・OMS のデータを読み、GitHub Page
   const on = run('https://wp-test.srv2050136.hstgr.cloud/renewal-demo/top-design.html');
   a.ok(on.includes('/?lunaluce_sales_feed=1') && on.includes('welcart-sales-merge.js?v=93') && on.includes('oms-listing.js'));
   a.ok(run('https://ghodam5.github.io/lunaluce-sample/top-design.html?connect=1').includes('lunaluce_sales_feed'));
+  const qa = 'https://methodic-ivory-capybara-47.hostingersite.com/renewal-options-qa/top-design.html';
+  a.equal(run(qa), '<script src="/?luna_oms_hostinger_catalog=1"></script>');
+  a.equal(run(qa + '?connect=0'), '');
   for (const f of ['top-design.html', 'category-design.html', 'item-design.html']) {
     const h = fs.readFileSync(path.join(root, f), 'utf8');
     const i = h.indexOf('shop-connect.js?v='), c = h.indexOf('catalog.js?v='), l = h.indexOf('shop-connect-listing.js?v=');

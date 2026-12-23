@@ -4,7 +4,7 @@
   "serviceEndpoint": null,
   "shipping": {
     "verified": false,
-    "freeThreshold": 20000,
+    "freeThreshold": 3980,
     "taxBasis": "本番公開前に税込・税抜と除外条件を要確認",
     "regions": [
       {

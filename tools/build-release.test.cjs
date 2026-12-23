@@ -20,6 +20,11 @@ test('公開用は見本の印・index.html・http:// が無く、検索に出�
   a.match(top, /<link rel="canonical" href="https:\/\/www\.luna-luce\.jp\/">/);
   a.equal((top.match(/<h1[\s>]/g) || []).length, 1);
   a.ok(R.EXCLUDE_PAGES.has('index.html'));
+  const cart = fs.readFileSync(path.join(root, 'sample-cart.html'), 'utf8');
+  a.match(cart, /id="welcart-transfer"/);
+  a.match(cart, /welcart-cart-handoff-weightdoll20\.js\?v=109/);
+  a.doesNotMatch(R.clean(cart), /welcart-transfer|welcart-cart-handoff|luna_oms_hostinger_catalog/);
+  a.match(R.clean(cart), /税込3,980円以上で送料無料/);
   a.match(R.ROBOTS, /Allow: \//);
   a.ok(R.problems('x.html', '<div class="sample-bar">a</div><a href="index.html">b</a>').length >= 2);
 });

@@ -5,7 +5,7 @@
       "id": "bar-free",
       "active": true,
       "label": "送料",
-      "text": "税別{free}円以上で送料無料（本州・四国・九州）",
+      "text": "税込{free}円以上で送料無料（本州・四国・九州）",
       "href": "shipping.html"
     },
     {
@@ -36,7 +36,7 @@
       {
         "id": "ft-free",
         "active": true,
-        "text": "税別{free}円以上で送料無料（本州・四国・九州）"
+        "text": "税込{free}円以上で送料無料（本州・四国・九州）"
       },
       {
         "id": "ft-fee",
@@ -56,8 +56,8 @@
     ]
   },
   "shipping": {
-    "freeThreshold": 20000,
-    "freeBasis": "excl",
+    "freeThreshold": 3980,
+    "freeBasis": "incl",
     "regions": [
       {
         "id": "honshu",

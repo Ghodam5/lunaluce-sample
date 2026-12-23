@@ -145,7 +145,11 @@
           "req": false,
           "form": "テキスト複数行",
           "lim": null,
-          "ph": ""
+          "ph": "",
+          "requireIf": {
+            "f": 3,
+            "has": "08.自由文"
+          }
         },
         {
           "k": "特典",
@@ -160,7 +164,8 @@
       ],
       "skus": [],
       "minq": null,
-      "notes": []
+      "notes": [],
+      "requireInput": true
     },
     "minq": 1,
     "minnote": "最低数量は未確認。サンプルでは1個から入力を試せます。",

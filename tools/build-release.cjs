@@ -16,7 +16,7 @@ const pages = Object.keys(JSON.parse(read(path.join(root, 'site-src/pages.json')
 
 const EXCLUDE_PAGES = new Set(['index.html']);
 // 直下のファイルのうち、本番に置かないもの（作業用の資料・見本の画面写真）
-const EXCLUDE_FILE = f => /\.md$/.test(f) || /^(o1280|o390)-\d+\.png$/.test(f) || /^tw\d\.png$/.test(f) || f.startsWith('.');
+const EXCLUDE_FILE = f => /\.md$/.test(f) || /^(o1280|o390)-\d+\.png$/.test(f) || /^tw\d\.png$/.test(f) || f.startsWith('.') || f === 'welcart-cart-handoff-weightdoll20.js';
 const COPY_DIRS = ['images', 'bundles'];
 const ROBOTS = 'User-agent: *\nAllow: /\n';
 

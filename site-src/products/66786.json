@@ -73,7 +73,19 @@
           "req": true,
           "form": "テキスト1行",
           "lim": null,
-          "ph": ""
+          "ph": "",
+          "showIf": {
+            "f": 0,
+            "has": [
+              "ブライダル用",
+              "一般ギフト用"
+            ]
+          },
+          "limitWhen": {
+            "f": 0,
+            "has": "一般ギフト用",
+            "max": 20
+          }
         },
         {
           "k": "同意・確認",
@@ -95,7 +107,8 @@
       ],
       "skus": [],
       "minq": 10,
-      "notes": []
+      "notes": [],
+      "requireInput": true
     },
     "minq": 10,
     "minnote": "",

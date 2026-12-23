@@ -65,8 +65,13 @@ function bind(host,p,select,onChange){
 function image(p,row){if(!has(p)||!row||!p.skus[row.sku])return p.image;var sp=p.skus[row.sku].photos;if(Array.isArray(sp)&&sp[0])return sp[0].src;var o=p.skus[row.sku].o,src='';p.options.forEach(function(ax,a){var val=ax.values.find(function(x){return x.v===o[a]});if(!src&&val&&val.photos&&val.photos[0])src=val.photos[0].src});return src||p.image}
 /* 名入れの入力欄のうち、選んだ選択肢に関係ない欄（例：メッセージを選んだときのイニシャル欄）を外した商品の写しを返す。
    欄の番号（f0, f1…）がずれないよう、外す欄は「表示だけの空の欄」に置き換える。 */
-function forRow(p,row){if(!has(p)||!p.spec||!row||!p.skus[row.sku])return p;var o=p.skus[row.sku].o;if(!p.spec.fields.some(function(f){return f.when}))return p;
- var fields=p.spec.fields.map(function(f){if(!f.when||(f.when.in||[]).indexOf(o[f.when.axis])>=0)return f;return {k:f.k,part:'notice',label:'',req:false}});
+function forRow(p,row){if(!p.spec||!row||!p.skus[row.sku])return p;
+ var sku=p.skus[row.sku];if(!p.spec.fields.some(function(f){return f.when}))return p;
+ var fields=p.spec.fields.map(function(f){
+  if(!f.when)return f;
+  var visible=f.when.codes ? f.when.codes.includes(sku.code) : (f.when.in||[]).includes(sku.o?.[f.when.axis]);
+  return visible ? f : {k:f.k,part:'notice',label:'',req:false};
+ });
  return Object.assign({},p,{spec:Object.assign({},p.spec,{fields:fields})});}
 window.ProductOptions={forRow:forRow,image:image,has:has,html:html,bind:bind,describe:describe,text:text,skuIndex:skuIndex};
 })();

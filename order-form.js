@@ -6,7 +6,8 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 // 設計図（spec.fields）は商品データ（注文入力項目_商品別_*.json）から作る。part = 部品の種類
 const PARTNAME={text:'名入れの文字（1行）',area:'名入れの文字（複数行）',msgsel:'メッセージを選ぶ',choice:'選ぶ（仕様・お急ぎなど）',agree:'同意・確認',memo:'備考・ご要望',notice:'お知らせ（表示だけ）',common:'カート共通の欄へ（熨斗・包装・配送）'};
 function fieldHTML(id,f,i){
- const fid=id+'-f'+i,req=f.req?' <em class="rq">必須</em>':'',lab=esc(f.label);
+ const fid=id+'-f'+i,req=f.req?' <em class="rq">必須</em>':
+  f.requireIf?' <em class="rq" data-conditional-required hidden>必須</em>':'',lab=esc(f.label);
  if(f.part==='notice')return '<p class="fnotice">'+lab+'</p>';
  if(f.part==='common')return '';
  let inner='';
@@ -14,7 +15,7 @@ function fieldHTML(id,f,i){
  else if(f.part==='area'||f.part==='memo')inner='<textarea id="'+fid+'" rows="3" placeholder="'+esc(f.ph||'')+'"></textarea>';
  else if(f.part==='msgsel'||f.part==='choice')inner='<select id="'+fid+'"><option value="">選択してください</option>'+(f.opts||[]).map((o,j)=>'<option value="'+j+'">'+esc(o.full||o.t)+'</option>').join('')+'</select>';
  else if(f.part==='agree')inner='<div class="agree">'+(f.opts||[]).map((o,j)=>'<label class="ag"><input type="'+((f.opts||[]).length===1?'checkbox':'radio')+'" name="'+fid+'" value="'+j+'"><span>'+esc(o.t)+'</span></label>').join('')+'</div>';
- const cnt=(f.lim||f.over)?'<p class="ccount" id="'+fid+'-c"></p>':'';
+ const cnt=(f.lim||f.over||f.limitWhen)?'<p class="ccount" id="'+fid+'-c"></p>':'';
  return '<div class="nf ff p-'+f.part+'" data-i="'+i+'" id="'+fid+'-w"'+(f.showIf?' hidden':'')+'><label for="'+fid+'">'+lab+req+'<span>'+(f.lim?f.lim+'文字まで':'')+'</span></label>'+inner+cnt+'</div>';
 }
 function formHTML(id,c){
@@ -36,15 +37,23 @@ function summaryVals(box,id,c){const sp=c.spec,out=[];const sk=box.querySelector
 
 function collect(box,id,p){const values={};p.spec.fields.forEach((f,i)=>{const v=valOf(box,id,f,i);if(v!==null)values['f'+i]=String(v)});return values;}
 function restore(box,id,p,values){p.spec.fields.forEach((f,i)=>{const v=values['f'+i];if(v===undefined)return;if(f.part==='agree'){box.querySelectorAll('input[name="'+id+'-f'+i+'"]').forEach(e=>e.checked=e.value===v)}else{const e=box.querySelector('#'+id+'-f'+i);if(e)e.value=v}});}
+function matches(condition,fields,value){
+ const source=fields[condition.f],index=value(condition.f),text=source?.opts?.[index]?.t;
+ const terms=Array.isArray(condition.has)?condition.has:[condition.has];
+ return typeof text==='string'&&terms.some(term=>text.includes(term));
+}
+function requiresInput(p){return p.spec?.requireInput===true}
 function evaluate(p,row){
  const out={fee:0,draft:0,parts:[],need:[],bad:[],summary:[],counts:[],names:[],dates:[],messages:[],design:[]};
- if(!p.spec||!row.enabled||row.qty<p.minq)return out;
+ if(!p.spec||(!row.enabled&&!requiresInput(p))||row.qty<p.minq)return out;
  const fields=p.spec.fields,values=row.values||{};
- function value(i){const v=values['f'+i],f=fields[i];if(v===undefined||v==='')return null;if(f.opts){const n=Number(v);return Number.isInteger(n)&&n>=0&&n<f.opts.length?n:null}return String(v)}
- function visible(f){if(!f.showIf)return true;const index=value(f.showIf.f),src=fields[f.showIf.f];return index!==null&&src.opts&&src.opts[index].t.indexOf(f.showIf.has)>=0}
+ function value(i){const v=values['f'+i],f=fields[i];if(!f||v===undefined||String(v).trim()==='')return null;if(f.opts){const n=Number(v);return Number.isInteger(n)&&n>=0&&n<f.opts.length?n:null}return String(v)}
+ function visible(f){return !f.showIf||matches(f.showIf,fields,value)}
  fields.forEach((f,i)=>{
   if(!visible(f)||f.part==='notice'||f.part==='common')return;
-  const v=value(i);if(f.req&&(v===null||v===''))out.need.push(f.label);
+  const v=value(i);
+  const required=f.req||(f.requireIf&&matches(f.requireIf,fields,value));
+  if(required&&v===null)out.need.push(f.label);
   if(v!==null&&v!==''){
    const o=f.opts?f.opts[v]:null,text=o?(o.full||o.t):String(v);
    out.summary.push({label:f.label,text:text});
@@ -55,8 +64,9 @@ function evaluate(p,row){
     if(drafting)out.draft=Math.max(out.draft,500);else{const cost=o.fee.amt*(o.fee.per==='unit'?row.qty:1);out.fee+=cost;out.parts.push(text+'：'+cost.toLocaleString()+'円'+(o.fee.from?'〜':''))}
    }
   }
-  if(f.lim){
-   const count=[...(v===null?'':String(v))].length,extra=Math.max(0,count-f.lim);let note='合計 '+count+' / '+f.lim+' 文字';
+  const limit=f.lim||(f.limitWhen&&matches(f.limitWhen,fields,value)?f.limitWhen.max:0);
+  if(limit){
+   const count=[...(v===null?'':String(v))].length,extra=Math.max(0,count-limit);let note='合計 '+count+' / '+limit+' 文字';
    if(extra){
     if(f.over){
      let agreed=true;if(f.over.agreeField!==undefined){const af=fields[f.over.agreeField],av=value(f.over.agreeField);agreed=av!==null&&af.opts&&!!af.opts[av].over}
@@ -70,9 +80,14 @@ function evaluate(p,row){
  });return out;
 }
 function preview(box,id,p,result){
- p.spec.fields.forEach((f,i)=>{if(!f.showIf)return;const src=p.spec.fields[f.showIf.f],v=valOf(box,id,src,f.showIf.f),on=v!==null&&src.opts&&src.opts[v].t.indexOf(f.showIf.has)>=0;const w=box.querySelector('#'+id+'-f'+i+'-w');if(w)w.hidden=!on});
+ const fields=p.spec.fields, conditional=condition=>matches(condition,fields,i=>fields[i]?valOf(box,id,fields[i],i):null);
+ fields.forEach((f,i)=>{
+  if(f.showIf){const w=box.querySelector('#'+id+'-f'+i+'-w');if(w)w.hidden=!conditional(f.showIf)}
+  if(f.requireIf){const marker=box.querySelector('#'+id+'-f'+i+'-w [data-conditional-required]');if(marker)marker.hidden=!conditional(f.requireIf)}
+  if(f.limitWhen){const e=box.querySelector('#'+id+'-f'+i+'-c');if(e&&!conditional(f.limitWhen)){e.textContent='';e.classList.remove('over')}}
+ });
  result.counts.forEach(c=>{const e=box.querySelector('#'+id+'-f'+c.i+'-c');if(e){e.textContent=c.text;e.classList.toggle('over',c.over)}});
  [['p1',result.design.concat(result.messages).join('／')],['p2',result.names.join(' & ')||'お名前'],['p3',result.dates.join(' ')]].forEach(x=>{const e=box.querySelector('#'+id+'-'+x[0]);if(e)e.textContent=x[1]});
 }
-window.OrderForm={html:formHTML,collect:collect,restore:restore,evaluate:evaluate,preview:preview,escape:esc};
+window.OrderForm={html:formHTML,collect:collect,restore:restore,evaluate:evaluate,preview:preview,escape:esc,requiresInput:requiresInput};
 })();

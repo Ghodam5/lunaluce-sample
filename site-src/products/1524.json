@@ -87,7 +87,7 @@
           "label": "イニシャル(1文字)",
           "req": true,
           "form": "テキスト1行",
-          "lim": null,
+          "lim": 1,
           "ph": ""
         },
         {
@@ -177,7 +177,8 @@
         }
       ],
       "minq": null,
-      "notes": []
+      "notes": [],
+      "requireInput": true
     },
     "minq": 1,
     "minnote": "最低数量は未確認。サンプルでは1個から入力を試せます。",

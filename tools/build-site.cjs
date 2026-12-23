@@ -44,7 +44,7 @@ function bundleCss(html){
 }
 // v98 送料無料の金額は本文に数字を書かず、OMSの「お店の案内・送料・税率」（store-info.json）の値を差し込む（{{storeFree}}＝20,000 など、{{storeFreeBasis}}＝税別/税込）
 const storeShip=JSON.parse(read(path.join(src,'store-info.json'))).shipping;
-const storeVars={storeFree:Number(storeShip.freeThreshold).toLocaleString('ja-JP'),storeFreeBasis:storeShip.freeBasis==='excl'?'税別':'税込'};
+const storeVars={storeFreeAmount:storeShip.freeThreshold,storeFree:Number(storeShip.freeThreshold).toLocaleString('ja-JP'),storeFreeBasis:storeShip.freeBasis==='excl'?'税別':'税込'};
 let stale=[];for(const [file,settings] of Object.entries(pages)){
  if(path.basename(file)!==file||!file.endsWith('.html'))throw Error('Invalid page path');
  const source=read(path.join(src,'pages',file));
@@ -65,6 +65,8 @@ let stale=[];for(const [file,settings] of Object.entries(pages)){
  out=out.replace(/<head>/,'<head><meta name="robots" content="noindex,nofollow" data-sample-only>');
  // v98 商品カードの名前を整え（★・社内の4桁番号を外す）、入数が分かる商品は1個あたりの値段を書く（product-display.js と同じ決まり。商品データは変えない）
  {const D=require('../product-display.js');out=out.replace(/(<a class="prod"(?:(?!<\/a>)[\s\S])*?<h3>)([^<]*)(<\/h3><div class="price">)([\d,]+)(円<small> 税込<\/small>)/g,(_,a,t,b,pr,c)=>a+D.name(t)+b+pr+c+D.perUnitHtml(t,Number(pr.replace(/,/g,''))));out=out.replace(/(<a class="prod"[^>]*><div class="ph"><img [^>]*?alt=")([^"]*)/g,(_,a,t)=>a+D.name(t));}
+ // 既に配信済みのv109の送料関連JSと旧キャッシュを区別する。
+ if(version===109)out=out.replace(/((?:src)="(?:site-settings|store-info-data|cart-page|item-page)\.js\?v=109)"/g,'$1&amp;ship=3980incl-r1"');
  out=bundleCss(out);
  pageContract.checkRendered(file,out,contract,root);
  const dest=path.join(root,file);
