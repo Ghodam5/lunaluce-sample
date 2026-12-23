@@ -60,6 +60,7 @@ mysql_admin oms < 001-orders.sql
 mysql_admin oms < 002-order-delivery.sql
 mysql_admin oms < 003-order-shipment.sql
 mysql_admin oms < 004-order-state.sql
+mysql_admin oms < 005-order-corrections.sql
 {
   printf "CREATE USER 'welcart_intake'@'%s' IDENTIFIED BY '%s' REQUIRE SSL;\n" "$subnet" "$(<secrets/db_password)"
   printf "GRANT SELECT, INSERT ON oms.orders TO 'welcart_intake'@'%s';\n" "$subnet"
