@@ -26,7 +26,7 @@ const run = async () => {
 // 本番はOMSのログインを使う。手元では代わりに、好きなログイン名と画面に出るパスワードで入る。
 // admin は管理者。super1 と super2 には、この手元の試しだけ確定の権限を付ける。
 for (const account of ['super1', 'super2']) {
-  for (const permission of ['stock.count.approve', 'correction.approve.stock', 'correction.approve.order']) store.changePermission({ by: 'admin', role: 'admin', account, permission, action: 'add' });
+  for (const permission of ['stock.count.approve', 'stock.receive.approve', 'correction.approve.stock', 'correction.approve.order']) store.changePermission({ by: 'admin', role: 'admin', account, permission, action: 'add' });
 }
 const staffToken = process.env.STAFF_TOKEN || crypto.randomBytes(24).toString('hex');
 const identify = (req) => {

@@ -9,7 +9,7 @@ const { makeServer } = require('./server.cjs');
 const config = require('./config.json');
 const data = require('./sample-data.json');
 
-const APPROVE = ['stock.count.approve', 'correction.approve.stock', 'correction.approve.order'];
+const APPROVE = ['stock.count.approve', 'stock.receive.approve', 'correction.approve.stock', 'correction.approve.order'];
 // 架空の管理者 admin が権限を付ける。
 const grant = (store, account, permission, action = 'add') => store.changePermission({ by: 'admin', role: 'admin', account, permission, action });
 
@@ -280,7 +280,7 @@ test('発注リスト：線を切ったら出る。発注中の分があれば�
   s.store.ordered(s.m('BODY-CLOCK').id, 30);
   s.store.ordered(s.m('SWEETS').id, 40);
   assert.deepEqual(s.store.reorderList(), []);
-  s.store.receive(s.m('SWEETS').id, 40);
+  s.store.receive(s.m('SWEETS').id, 40, { by: 'hanako' });
   assert.deepEqual([s.m('SWEETS').stock, s.m('SWEETS').onOrder], [40, 0]);
 });
 
@@ -293,7 +293,8 @@ test('棚卸し：出しただけでは変わらず承認待ち。承認で差�
   assert.match(s.store.problems().join(), /棚卸しが1件、承認待ち/);
   assert.throws(() => s.store.submitCount({ [id]: 960 }, { reason: 'x', by: 'taro' }), /承認待ちの棚卸し/);
   for (const by of ['hanako', 'admin', 'taro']) assert.throws(() => s.store.decideCount(c, { by, approve: true }), /権限/);
-  s.store.receive(id, 50); // 数えた後の入荷は残る
+  s.store.ordered(id, 50);
+  s.store.receive(id, 50, { by: 'taro' }); // 数えた後の入荷は残る
   assert.equal(s.store.decideCount(c, { by: 'super1', approve: true }), true);
   assert.equal(s.store.decideCount(c, { by: 'super2', approve: true }), false);
   assert.equal(s.m('SEAL').stock, 1020);
@@ -525,4 +526,76 @@ test('画面：権限を外したアカウントは、その作業を送れな�
   const page = await view('/permissions', 'senmu', 'admin');
   assert.match(page, /senmu<\/td><td>taro<\/td><td>棚卸しの承認<\/td><td>付けた/);
   assert.doesNotMatch(page, /\$\{/);
+});
+
+const arrive = (s, qty, extra = {}) => s.store.receive(s.m('SEAL').id, qty, { by: 'hanako', ...extra });
+const seal = (s) => [s.m('SEAL').stock, s.m('SEAL').onOrder];
+
+test('入荷：発注した数まではそのまま足し、超える分は承認されるまで足さない', (t) => {
+  const s = setup(t);
+  s.store.ordered(s.m('SEAL').id, 100);
+  assert.deepEqual(arrive(s, 60), { added: 60, waiting: 0 });
+  assert.deepEqual(seal(s), [1060, 40]);
+  assert.deepEqual(arrive(s, 70, { run: 'r', reason: 'おまけ' }), { added: 40, waiting: 30 });
+  assert.deepEqual(arrive(s, 70, { run: 'r' }), { added: 0, waiting: 0 }); // 押し直し
+  assert.throws(() => arrive(s, 80, { run: 'r' }), /違う内容/);
+  assert.deepEqual(seal(s), [1100, 0]);
+  assert.match(s.store.digestLines().join(), /発注外の入荷が1件/);
+  const id = s.store.receipts()[0].id;
+  for (const by of ['hanako', 'taro', 'admin']) assert.throws(() => s.store.decideReceipt(id, { by, approve: true }), /権限/);
+  assert.equal(s.store.decideReceipt(id, { by: 'super1', approve: true }), true);
+  assert.equal(s.store.decideReceipt(id, { by: 'super2', approve: true }), false);
+  assert.deepEqual(seal(s), [1130, 0]);
+  const [r] = s.store.receipts();
+  assert.deepEqual([r.ordered, r.extra, r.reason, r.by, r.decidedBy, r.status], [40, 30, 'おまけ', 'hanako', 'super1', 'approved']);
+});
+
+test('入荷：発注なしは全部承認待ち。本人は承認できず、却下と取り下げでは変わらない', (t) => {
+  const s = setup(t);
+  assert.deepEqual(arrive(s, 20), { added: 0, waiting: 20 });
+  arrive(s, 5, { by: 'super1' });
+  const [mine, other] = s.store.receipts();
+  assert.throws(() => s.store.decideReceipt(mine.id, { by: 'super1', approve: true }), /自分が入れた/);
+  assert.throws(() => s.store.decideReceipt(other.id, { by: 'taro', approve: false }), /権限/);
+  assert.equal(s.store.decideReceipt(other.id, { by: 'hanako', approve: false }), true); // 取り下げ
+  assert.equal(s.store.decideReceipt(mine.id, { by: 'super2', approve: false }), true);
+  assert.deepEqual(seal(s), [1000, 0]);
+  assert.throws(() => arrive(s, 1, { by: '' }), /担当者/);
+  grant(s.store, 'hanako', 'stock.receive', 'remove');
+  assert.throws(() => arrive(s, 1), /入荷の権限/);
+});
+
+test('入荷：承認待ちの品を棚卸しで数えても、二重に足さない', (t) => {
+  const s = setup(t);
+  const id = s.m('SEAL').id;
+  arrive(s, 30); // 棚には置いてあるが、記録は 1000 のまま
+  const receipt = s.store.receipts()[0].id;
+  s.clock.at = new Date('2026-12-22T10:00:00+09:00');
+  const count = s.store.submitCount({ [id]: 1030 }, { reason: '月末', by: 'taro' });
+  assert.throws(() => s.store.decideReceipt(receipt, { by: 'super1', approve: true }), /先に棚卸し/);
+  s.store.decideCount(count, { by: 'super2', approve: true });
+  s.store.decideReceipt(receipt, { by: 'super1', approve: true });
+  assert.equal(s.m('SEAL').stock, 1030);
+  assert.match(s.store.receipts()[0].note, /棚卸し済み/);
+});
+
+test('入荷の画面：承認の欄は権限のある別の人にだけ出る。理由の文字は差し込めない', async (t) => {
+  const s = setup(t);
+  const server = makeServer({ store: s.store, apiToken: 'p'.repeat(32) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const as = (user) => ({ 'x-oms-user': user, 'x-oms-role': 'staff' });
+  const post = (p, user, body) => fetch(base + p, { method: 'POST', redirect: 'manual', headers: { ...as(user), origin: base, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
+  const page = async (user) => (await fetch(base, { headers: as(user) })).text();
+  assert.equal((await post('/receive', 'hanako', { id: s.m('SEAL').id, qty: '7', run: 'w', reason: '<b>x</b>' })).status, 303);
+  assert.ok(!(await page('hanako')).includes('承認して棚の数に足す'));
+  assert.ok(!(await page('taro')).includes('承認して棚の数に足す'));
+  const view = await page('super1');
+  assert.ok(view.includes('承認して棚の数に足す') && !view.includes('<b>x'));
+  const id = s.store.receipts()[0].id;
+  assert.equal((await post('/receive/decide', 'taro', { id, decision: 'approve' })).status, 400);
+  assert.equal(s.m('SEAL').stock, 1000);
+  assert.equal((await post('/receive/decide', 'super1', { id, decision: 'approve' })).status, 303);
+  assert.equal(s.m('SEAL').stock, 1007);
 });

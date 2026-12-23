@@ -33,15 +33,36 @@ function foodSection(store) {
     : `${label[l.status]}${form('/food', `${hidden('id', l.id)}${hidden('code', l.code)}<select name="status"><option value="none">発注していなかった（取り置きを外す）</option><option value="ordered">発注していた</option></select>`, '確認した')}`}</td></tr>`).join('')}</table>`;
 }
 
-function mainPage(store, message) {
+const clock = (iso) => new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
+// 発注外の入荷。承認待ちと、決まった物の記録。
+function receiptSection(store, me) {
+  const extra = store.receipts().filter((r) => r.extra);
+  if (!extra.length) return '';
+  const approver = store.can(me.user, 'stock.receive.approve');
+  const what = (r) => `${escape(r.name)}：届いた ${r.ordered + r.extra}（発注の分 ${r.ordered} は追加済み、発注外 <strong>${r.extra}</strong>）／入れた人：${escape(r.by)}（${clock(r.at)}）${r.reason ? `／理由：${escape(r.reason)}` : ''}`;
+  const decide = (r) => {
+    const withdraw = form('/receive/decide', `${hidden('id', r.id)}${hidden('decision', 'reject')}`, '取り下げる');
+    if (r.by === me.user) return `<p class="note">自分が入れた入荷は承認できません。別の確定権限者の承認まで保留です。</p>${withdraw}`;
+    if (!approver) return '<p>承認を待っています。</p>';
+    return form('/receive/decide', `${hidden('id', r.id)}<select name="decision"><option value="approve">承認して棚の数に足す</option><option value="reject">却下する</option></select>`, '実行');
+  };
+  const pending = extra.filter((r) => r.status === 'pending');
+  const done = extra.filter((r) => r.status !== 'pending');
+  return `<h2>発注外の入荷（承認待ち）</h2>${pending.map((r) => `<section><p>${what(r)}</p>${decide(r)}</section>`).join('') || '<p>ありません。</p>'}
+    ${done.length ? `<details><summary>承認・却下の記録</summary>${done.map((r) => `<p>${r.status === 'approved' ? '承認' : '却下'} ${escape(r.decidedBy)}（${clock(r.decidedAt)}）／${what(r)}${r.note ? `<br>${escape(r.note)}` : ''}</p>`).join('')}</details>` : ''}`;
+}
+
+function mainPage(store, message, me) {
   const list = store.reorderList();
   const low = new Set(list.map((m) => m.id));
   return layout('材料と発注', `${store.problems().map((p) => `<p class="note">${escape(p)}</p>`).join('')}
     <h2>発注するもの</h2>${list.length ? `<table><tr><th>材料</th><th>数</th><th>仕入れ先</th><th>届くまで</th><th>発注済み</th><th>発注した</th></tr>${list.map((m) =>
       `<tr><td>${escape(m.name)}</td><td>${m.qty || '未設定'}</td><td>${escape(m.supplier)}</td><td>${m.leadDays}日</td><td>${m.onOrder}</td><td>${form('/ordered', `${hidden('id', m.id)}${hidden('run', crypto.randomUUID())}${num('qty', '発注した数', m.qty)}`, '発注した')}</td></tr>`).join('')}</table>` : '<p>今はありません。</p>'}
     ${foodSection(store)}
+    ${receiptSection(store, me)}
+    <p>「届いた」に入れた数は、発注中の数まではそのまま足します。超える分と発注なしの分は、承認されるまで足しません。</p>
     <h2>材料</h2><table><tr><th>番号</th><th>名前</th><th>棚の数</th><th>注文の取り置き</th><th>使える数</th><th>発注中</th><th>届いた</th></tr>${store.materials().map((m) =>
-      `<tr${low.has(m.id) ? ' class="low"' : ''}><td>${escape(m.code)}</td><td>${escape(m.name)}${m.food ? '（食品）' : ''}${m.mode === 'order' ? '（取り寄せ）' : ''}</td><td>${m.stock}</td><td>${m.reserved}</td><td>${m.available}</td><td>${m.onOrder}</td><td>${form('/receive', `${hidden('id', m.id)}${num('qty', '届いた数')}`, '入荷')}</td></tr>`).join('')}</table>
+      `<tr${low.has(m.id) ? ' class="low"' : ''}><td>${escape(m.code)}</td><td>${escape(m.name)}${m.food ? '（食品）' : ''}${m.mode === 'order' ? '（取り寄せ）' : ''}</td><td>${m.stock}</td><td>${m.reserved}</td><td>${m.available}</td><td>${m.onOrder}</td><td>${form('/receive', `${hidden('id', m.id)}${hidden('run', crypto.randomUUID())}${num('qty', '届いた数')} <input name="reason" maxlength="100" placeholder="発注外の理由（任意）" aria-label="発注外の理由">`, '入荷')}</td></tr>`).join('')}</table>
     ${store.materials().map((m) => `<details><summary>「${escape(m.name)}」を直す</summary>${materialForm(m)}</details>`).join('')}<details><summary>材料を足す</summary>${materialForm()}</details>`, message);
 }
 
@@ -84,7 +105,6 @@ function correctionsPage(store, message, me) {
     <h2>訂正の記録</h2>${all.filter((c) => c.status !== 'pending').map((c) => `<p>${c.status === 'approved' ? '確定' : '却下'}：${escape(target(c.owner))}の${KIND[c.kind]} ${escape(show(c.before))} → ${escape(show(c.after))}<br>理由：${escape(c.reason)}／申請：${escape(c.requestedBy)}／${c.status === 'approved' ? '確定' : '却下'}：${escape(c.decidedBy)}（${time(c.decidedAt)}）${c.note ? `<br>${escape(c.note)}` : ''}${c.kind === 'order' && c.status === 'approved' ? '<br>仕入れ先への発注は取り消されていません。' : ''}</p>`).join('') || '<p>ありません。</p>'}`, message);
 }
 
-const clock = (iso) => new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
 function countPage(store, message, me) {
   const all = store.countRequests();
   const pending = all.filter((c) => c.status === 'pending');
@@ -208,7 +228,8 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
       }
       else if (url.pathname === '/food') store.purchase(g('id'), g('code'), g('status'));
       else if (url.pathname === '/ordered') store.ordered(Number(g('id')), g('qty'), g('run'), me.user);
-      else if (url.pathname === '/receive') store.receive(Number(g('id')), g('qty'));
+      else if (url.pathname === '/receive') store.receive(Number(g('id')), g('qty'), { by: me.user, run: g('run'), reason: g('reason') });
+      else if (url.pathname === '/receive/decide') store.decideReceipt(g('id'), { by: me.user, approve: g('decision') === 'approve' });
       else if (url.pathname === '/count') {
         store.submitCount(Object.fromEntries([...f].filter(([k]) => /^m\d+$/.test(k)).map(([k, v]) => [k.slice(1), v])), { reason: g('reason'), by: me.user });
         back = '/count';
