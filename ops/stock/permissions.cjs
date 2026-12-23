@@ -1,5 +1,6 @@
 'use strict';
-// ログインアカウントごとの「できる作業」。全員が持つ基本の作業と、付けた人だけの確定。
+// ログインアカウントごとの「できる作業」。全員が持つ基本の作業で、アカウントごとに外せる。
+// 承認と確定はここで決めない。OMSに「管理者」でログインした人（スーパーユーザー）がする。
 // 人数や名前はここに書かない。付け外しできるのはOMSの権限が「管理者」の人だけで、すべて履歴に残る。
 // 今の状態は、履歴のいちばん新しい行で決まる（行は消さない・直さない）。
 const PERMISSIONS = {
@@ -10,12 +11,7 @@ const PERMISSIONS = {
   'stock.count': '棚卸し（数えた結果を出す）',
   'master.edit': '材料・商品・お店のコードの登録',
   'correction.request': '訂正の申請',
-  'stock.count.approve': '棚卸しの承認',
-  'correction.approve.stock': '在庫の訂正の確定（制作数・失敗の数）',
-  'correction.approve.order': '発注記録の訂正の確定',
 };
-const APPROVE = ['stock.count.approve', 'correction.approve.stock', 'correction.approve.order'];
-const STAFF = Object.keys(PERMISSIONS).filter((p) => !APPROVE.includes(p));
 // OMSのログイン名の決まりに合わせる。
 const NAME = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 
@@ -25,7 +21,7 @@ function createPermissions(db, { at, fail, tx }) {
   const can = (user, permission) => {
     if (!user || !Object.hasOwn(PERMISSIONS, permission)) return false;
     const action = latest(user, permission);
-    return action ? action === 'add' : STAFF.includes(permission);
+    return action ? action === 'add' : true;
   };
   // by と role は OMS のログインから渡す。
   function change({ by, role, account, permission, action } = {}) {
@@ -41,9 +37,7 @@ function createPermissions(db, { at, fail, tx }) {
     });
   }
   const history = () => db.prepare('SELECT at, by, account, permission, action FROM permission_log ORDER BY id DESC').all();
-  // その権限を持つ、付け外しの履歴に出てくる人。
-  const holders = (permission) => db.prepare('SELECT DISTINCT account FROM permission_log ORDER BY account').all().map((r) => r.account).filter((u) => can(u, permission));
-  return { can, change, history, holders };
+  return { can, change, history };
 }
 
 module.exports = { createPermissions, PERMISSIONS };

@@ -103,7 +103,6 @@ function productionPage(store, message) {
 const WARNING = '<p class="note"><strong>画面の記録を直しても、仕入れ先への発注は取り消されません。</strong>取り消しや数の変更は、仕入れ先に直接連絡してください。</p>';
 const KIND = { made: '制作数', fail: '失敗の数', order: '数' };
 function correctionsPage(store, message, me) {
-  const mine = (kind) => store.canApprove(me.user, kind);
   const names = Object.fromEntries(store.materials().map((m) => [m.code, m.name]));
   const productName = (code) => store.product(code)?.name || code;
   const show = (detail) => (detail.products ? Object.entries(detail.products).map(([c, n]) => `${productName(c)} ${n}個`).join('、') : `${names[detail.material] || detail.material} ${detail.quantity}`);
@@ -112,12 +111,12 @@ function correctionsPage(store, message, me) {
   const all = store.corrections();
   const pending = all.filter((c) => c.status === 'pending');
   const open = new Set(pending.map((c) => `${c.owner} ${c.run}`));
-  const approvers = store.approvers();
-  return layout('打ち間違いの訂正', `<p>ログイン中：${escape(me.user)}。申請はログインした人なら誰でもできます。確定できるのは ${escape(approvers.join('、') || '未設定')} だけです。元の記録は消えません。</p>
+  const approver = me.role === 'admin';
+  return layout('打ち間違いの訂正', `<p>ログイン中：${escape(me.user)}。申請はログインした人なら誰でもできます。確定できるのはスーパーユーザー（OMSの管理者）だけです。元の記録は消えません。</p>
     <h2>確定待ち</h2>${pending.map((c) => `<section><p>${escape(target(c.owner))}の${KIND[c.kind]}：<strong>${escape(show(c.before))} → ${escape(show(c.after))}</strong><br>理由：${escape(c.reason)}／申請：${escape(c.requestedBy)}（${time(c.requestedAt)}）</p>${c.kind === 'order' ? WARNING : ''}
-      ${mine(c.kind) && c.needsAnother && c.requestedBy === me.user
-        ? `<p class="note">自分の申請は確定できません。別の確定権限者の確定まで保留です。</p>${form('/corrections/decide', `${hidden('id', c.id)}${hidden('decision', 'reject')}`, '申請を取り下げる')}`
-        : mine(c.kind) ? form('/corrections/decide', `${hidden('id', c.id)}<select name="decision"><option value="approve">確定する</option><option value="reject">却下する</option></select>`, '実行') : '<p>確定できる人の確定を待っています。</p>'}</section>`).join('') || '<p>ありません。</p>'}
+      ${approver && c.needsAnother && c.requestedBy === me.user
+        ? `<p class="note">自分の申請は確定できません。別のスーパーユーザーの確定まで保留です。</p>${form('/corrections/decide', `${hidden('id', c.id)}${hidden('decision', 'reject')}`, '申請を取り下げる')}`
+        : approver ? form('/corrections/decide', `${hidden('id', c.id)}<select name="decision"><option value="approve">確定する</option><option value="reject">却下する</option></select>`, '実行') : '<p>スーパーユーザーの確定を待っています。</p>'}</section>`).join('') || '<p>ありません。</p>'}
     <h2>訂正を申請する</h2>${store.correctable().filter((r) => !open.has(`${r.owner} ${r.run}`)).map((r) => `<details><summary>${escape(target(r.owner))}　${KIND[r.kind]}：${escape(show(r.current))}（${time(r.at)}${r.by ? `、${escape(r.by)}` : ''}）</summary>${r.kind === 'order' ? WARNING : ''}
       ${form('/corrections/request', `${hidden('owner', r.owner)}${hidden('run', r.run)}${r.current.products ? Object.entries(r.current.products).map(([c, n]) => `<label>直した後の数（${escape(productName(c))}） ${num(`q_${c}`, `${productName(c)}の直した後の数`, n)}</label>`).join('') : `<label>直した後の数 ${num('value', '直した後の数', r.current.quantity)}</label>`}${field('理由', 'reason', '', 'required maxlength="100"')}`, '申請する')}</details>`).join('') || '<p>ありません。</p>'}
     <h2>訂正の記録</h2>${all.filter((c) => c.status !== 'pending').map((c) => `<p>${c.status === 'approved' ? '確定' : '却下'}：${escape(target(c.owner))}の${KIND[c.kind]} ${escape(show(c.before))} → ${escape(show(c.after))}<br>理由：${escape(c.reason)}／申請：${escape(c.requestedBy)}／${c.status === 'approved' ? '確定' : '却下'}：${escape(c.decidedBy)}（${time(c.decidedAt)}）${c.note ? `<br>${escape(c.note)}` : ''}${c.kind === 'order' && c.status === 'approved' ? '<br>仕入れ先への発注は取り消されていません。' : ''}</p>`).join('') || '<p>ありません。</p>'}`, message);
@@ -126,12 +125,12 @@ function correctionsPage(store, message, me) {
 function countPage(store, message, me) {
   const all = store.countRequests();
   const pending = all.filter((c) => c.status === 'pending');
-  const approver = store.can(me.user, 'stock.count.approve');
+  const approver = me.role === 'admin';
   const sign = (n) => (n > 0 ? `+${n}` : String(n));
   const table = (c) => `<table><tr><th>材料</th><th>数えた時の記録</th><th>数えた数</th><th>差</th></tr>${c.lines.map((l) => `<tr><td>${escape(l.name)}</td><td>${l.recorded}</td><td>${l.counted}</td><td>${sign(l.counted - l.recorded)}</td></tr>`).join('')}</table>`;
   const decide = (c) => {
-    if (!approver) return '<p>承認を待っています。</p>';
-    if (c.by === me.user) return `<p class="note">自分が数えた結果は承認できません。別の確定権限者の承認まで保留です。</p>${form('/count/decide', `${hidden('id', c.id)}${hidden('decision', 'reject')}`, '取り下げる')}`;
+    if (!approver) return '<p>スーパーユーザーの承認を待っています。</p>';
+    if (c.by === me.user) return `<p class="note">自分が数えた結果は承認できません。別のスーパーユーザーの承認まで保留です。</p>${form('/count/decide', `${hidden('id', c.id)}${hidden('decision', 'reject')}`, '取り下げる')}`;
     return form('/count/decide', `${hidden('id', c.id)}<select name="decision"><option value="approve">承認して棚の数を変える</option><option value="reject">却下する</option></select>`, '実行');
   };
   return layout('棚卸し', `<p>数えた結果を出すと承認待ちになります。承認されるまで、棚の数は変わりません。</p>
@@ -192,7 +191,7 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
     res.end(body);
   };
   const json = (res, body) => reply(res, 200, JSON.stringify(body), 'application/json');
-  // 画面の操作ごとに要る権限。訂正の確定は、申請の中身で決まるので stock.cjs が確かめる。
+  // 画面の操作ごとに要る権限。承認と確定は管理者かどうかで、stock.cjs が確かめる。
   const NEEDS = { '/production': 'production.record', '/spoil': 'production.record', '/ordered': 'purchase.order', '/food': 'purchase.confirm', '/receive': 'stock.receive', '/count': 'stock.count',
     '/material': 'master.edit', '/product': 'master.edit', '/code': 'master.edit', '/ratios': 'master.edit', '/corrections/request': 'correction.request' };
   const pages = { '/': mainPage, '/production': productionPage, '/corrections': correctionsPage, '/count': countPage, '/permissions': permissionsPage, '/products': productsPage };
@@ -241,7 +240,7 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
         store.requestCorrection({ owner: g('owner'), run: g('run'), value: f.has('value') ? g('value') : lines, reason: g('reason'), by: me.user });
         back = '/corrections';
       } else if (url.pathname === '/corrections/decide') {
-        store.decideCorrection(g('id'), { by: me.user, approve: g('decision') === 'approve' });
+        store.decideCorrection(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
         back = '/corrections';
       }
       else if (url.pathname === '/food') store.purchase(g('id'), g('code'), g('status'));
@@ -253,7 +252,7 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
         store.submitCount(Object.fromEntries([...f].filter(([k]) => /^m\d+$/.test(k)).map(([k, v]) => [k.slice(1), v])), { reason: g('reason'), by: me.user });
         back = '/count';
       } else if (url.pathname === '/count/decide') {
-        store.decideCount(g('id'), { by: me.user, approve: g('decision') === 'approve' });
+        store.decideCount(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
         back = '/count';
       } else if (url.pathname === '/permissions') {
         store.changePermission({ by: me.user, role: me.role, account: g('account'), permission: g('permission'), action: g('permissionAction') });

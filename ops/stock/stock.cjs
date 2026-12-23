@@ -200,12 +200,12 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     });
   }
   // 承認で棚の数が変わる。数えた後の入荷や制作は残るように、数えた時の差だけを足し引きする。
-  function decideCount(id, { by, approve } = {}) {
+  function decideCount(id, { by, role, approve } = {}) {
     return tx(() => {
-      if (!permissions.can(by, 'stock.count.approve')) fail('棚卸しを承認する権限がありません');
+      if (!by || role !== 'admin') fail('棚卸しを承認できるのは、スーパーユーザー（OMSの管理者）だけです');
       const c = db.prepare('SELECT * FROM stock_counts WHERE id = ?').get(Number(id)) || fail('棚卸しの申請がありません');
       if (c.status !== 'pending') return false;
-      if (approve && c.by === by) fail('自分が数えた結果は承認できません。別の確定権限者の承認まで保留です');
+      if (approve && c.by === by) fail('自分が数えた結果は承認できません。別のスーパーユーザーの承認まで保留です');
       if (approve) {
         for (const l of db.prepare('SELECT * FROM stock_count_lines WHERE count_id = ?').all(c.id)) {
           const m = material(l.material_id);
@@ -482,12 +482,9 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     return [...food, ...unknown];
   }
 
-  // --- 打ち間違いの訂正：誰でも申請でき、確定は管理者（config.approvers）だけ ---
+  // --- 打ち間違いの訂正：誰でも申請でき、確定はスーパーユーザー（OMSの管理者）だけ ---
   // 誰が何をできるかはログイン名で決める（permissions.cjs）。
   const permissions = createPermissions(db, { at, fail, tx });
-  const approveOf = (kind) => (kind === 'order' ? 'correction.approve.order' : 'correction.approve.stock');
-  const approvers = () => [...new Set(['made', 'order'].flatMap((k) => permissions.holders(approveOf(k))))];
-  const canApprove = (by, kind) => permissions.can(by, approveOf(kind));
   // 発注した数を減らす訂正は「発注済み」を取り消すので、申請した本人では確定できない。
   const needsAnother = (c) => c.kind === 'order' && JSON.parse(c.after).quantity < JSON.parse(c.before).quantity;
   const original = (owner, run) => db.prepare("SELECT * FROM uses WHERE order_id = ? AND run = ? AND kind IN ('made','fail','order')").get(owner, run);
@@ -562,16 +559,16 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     }
     return '';
   }
-  // by は OMS のログイン名。
-  function decideCorrection(id, { by, approve } = {}) {
+  // by と role は OMS のログインから渡す。
+  function decideCorrection(id, { by, role, approve } = {}) {
     return tx(() => {
       const c = db.prepare('SELECT * FROM corrections WHERE id = ?').get(Number(id)) || fail('申請がありません');
-      if (!canApprove(by, c.kind)) fail('この訂正を確定する権限がありません');
+      if (!by || role !== 'admin') fail('訂正を確定できるのは、スーパーユーザー（OMSの管理者）だけです');
       if (c.status !== 'pending') return false;
       let note = '';
       const done = (status) => db.prepare('UPDATE corrections SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(status, by, at(), note, c.id);
       if (!approve) { done('rejected'); return true; } // 却下（取り下げ）は本人でもできる
-      if (needsAnother(c) && c.requested_by === by) fail('「発注済み」を取り消す訂正は、申請した本人では確定できません。別の確定権限者が確定するまで保留です');
+      if (needsAnother(c) && c.requested_by === by) fail('「発注済み」を取り消す訂正は、申請した本人では確定できません。別のスーパーユーザーが確定するまで保留です');
       const record = original(c.owner, c.run);
       if (JSON.stringify(effective(record)) !== c.before) fail('申請の後に記録が変わっています。却下して、申請し直してください');
       const before = JSON.parse(c.before);
@@ -712,7 +709,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     return [...(list.length ? ['【発注するもの】', ...list] : []), ...soldOut().map((p) => `・売り切れ：${p.name}（${p.code}）`), ...problems().map((t) => `・${t}`)];
   }
 
-  return { can: permissions.can, changePermission: permissions.change, permissionHistory: permissions.history, permissionHolders: permissions.holders, submitCount, decideCount, countRequests, canApprove, requestCorrection, decideCorrection, correctable, corrections, approvers, purchase, foodLines, use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, decideReceipt, receipts, decideOrder, orderExtras, saveProduct, product, products, mapCode, codes, setRatios,
+  return { can: permissions.can, changePermission: permissions.change, permissionHistory: permissions.history, submitCount, decideCount, countRequests, requestCorrection, decideCorrection, correctable, corrections, purchase, foodLines, use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, decideReceipt, receipts, decideOrder, orderExtras, saveProduct, product, products, mapCode, codes, setRatios,
     order, cancel, applyWorkState, sellable, quantities, markImported, importFresh, sync, reorderList, soldOut, problems, digestLines, close: () => db.close() };
 }
 
