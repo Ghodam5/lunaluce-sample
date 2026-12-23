@@ -22,7 +22,7 @@ function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shipconfirm-'));
   const enclosures = createEnclosures({ file: ':memory:', config: require('../enclosure/config.json') });
   const stock = createStock({ file: ':memory:', config: require('../stock/config.json') });
-  stock.saveMaterial({ code: 'BOX', name: '見本の箱', stock: 100 });
+  stock.saveMaterial({ code: 'BOX', name: '見本の箱', stock: 100 }, { opening: true });
   stock.saveProduct({ code: 'A', name: '見本の菓子', parts: [{ material: 'BOX', qty: 1 }] });
   stock.saveProduct({ code: 'B', name: '見本の板', parts: [{ material: 'BOX', qty: 2 }] });
   stock.order({ id: '9001', channel: 'shop', lines: order.lines });
@@ -82,7 +82,8 @@ test('材料は制作数と失敗を記録した時だけ。出荷では動か�
   s.press(1); s.press(2);
   assert.deepEqual(s.counts(), [9, 100]); // 制作数が未記録のまま出荷しても、材料は動かない
   s.stock.use('9001', { run: 'r1', lines: [{ code: 'A', quantity: 3 }, { code: 'B', quantity: 1 }] });
-  s.stock.spoil('9001', { run: 'f1', material: 'BOX', quantity: 1, reason: '印刷がずれた' });
+  s.stock.spoil('9001', { run: 'f1', material: 'BOX', quantity: 1, reason: '印刷がずれた', by: '試験' });
+  s.stock.decideSpoil(s.stock.spoils()[0].id, { by: '管理者', role: 'admin', approve: true });
   s.press(1); s.press(2);
   assert.deepEqual(s.counts(), [9, 94]);
 });
@@ -145,8 +146,8 @@ test('自動送信（試験用の宛先）：押し直しても1通。有効に�
 
 test('出荷確定で完成品と梱包箱は出した分だけ。押し直し・再起動でも二重に減らない', (t) => {
   const s = setup(t);
-  s.stock.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' });
-  s.stock.saveMaterial({ code: 'CARTON', name: '梱包箱', stock: 30, deduct: 'ship' });
+  s.stock.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' }, { opening: true });
+  s.stock.saveMaterial({ code: 'CARTON', name: '梱包箱', stock: 30, deduct: 'ship' }, { opening: true });
   s.stock.saveProduct({ code: 'CUPS', name: '完成品のカップ', parts: [{ material: 'CUP', qty: 1 }, { material: 'CARTON', qty: 1 }] });
   s.stock.order({ id: 'F1', channel: 'shop', lines: [{ sku: 'CUPS', quantity: 10 }] });
   const lines = [{ id: '1', sku: 'CUPS', name: '完成品のカップ', quantity: 10 }];

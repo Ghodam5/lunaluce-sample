@@ -37,7 +37,8 @@ function mainPage(store, message) {
   const items = store.items();
   const names = (ids) => ids.map((id) => items.find((i) => i.id === id)?.name).join('、');
   const alerts = store.held().map((m) => `<div class="note">チェックがなく出荷を止めています：<a href="/order?id=${encodeURIComponent(m.id)}">${escape(m.id)}</a>（${escape(m.items.join('、'))}）。スマホの作業画面でチェックすると解けます。</div>`).join('');
-  return layout('封入物と条件', `${alerts}<h2>封入物</h2><table><tr><th>名前</th><th>残り</th><th>発送前に使う分</th><th>入れてよい販路</th><th>期限・条件</th></tr>${items.map((i) =>
+  const waiting = store.unshipRequests().filter((r) => r.status === 'pending').map((r) => `<div class="note">出荷の取り消しが承認待ちです：<a href="/order?id=${encodeURIComponent(r.orderId)}">${escape(r.orderId)}</a>（申請：${escape(r.by)}）。承認はOMSで別のスーパーユーザーがします。</div>`).join('');
+  return layout('封入物と条件', `${waiting}${alerts}<h2>封入物</h2><table><tr><th>名前</th><th>残り</th><th>発送前に使う分</th><th>入れてよい販路</th><th>期限・条件</th></tr>${items.map((i) =>
     `<tr${i.lowNow ? ' class="low"' : ''}><td>${escape(i.name)}${i.active ? '' : '（使わない）'}</td><td>${i.stock}${form('/stock', `<input type="hidden" name="id" value="${i.id}"><input name="stock" type="number" min="0" value="${Math.max(i.stock, 0)}" aria-label="残りの数">`, '数え直した')}</td><td>${i.reserved}</td><td>${i.channels.map((c) => CHANNELS[c]).join('・')}</td><td>${escape(i.expires)} ${escape(i.terms)}</td></tr>`).join('')}</table>
     ${items.map((i) => `<details><summary>「${escape(i.name)}」を直す</summary>${itemForm(i)}</details>`).join('')}<details><summary>封入物を足す</summary>${itemForm()}</details>
     <h2>条件</h2><p>普通の条件は一番上の1つだけ使い、「追加」の条件は当てはまるものを全部足します。</p>
@@ -110,7 +111,10 @@ function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
         if (req.method === 'POST' && url.pathname === '/api/ship-check') return json(res, store.check(String(data.id), how));
         // 半券の確認なしで発送にする入口は閉じた。発送にするのは出荷確定（../shipconfirm）だけ。
         if (req.method === 'POST' && url.pathname === '/api/ship') return reply(res, 410, JSON.stringify({ error: 'この入口は使えません。半券を確かめて出荷確定してください' }), 'application/json');
-        if (req.method === 'POST' && url.pathname === '/api/unship') return json(res, { unshipped: store.unship(String(data.id), how) });
+        // 取り消しは申請と承認の2段。by と role は、呼ぶ側（OMS）がログインから入れる。
+        if (req.method === 'POST' && url.pathname === '/api/unship') return json(res, { requested: store.unship(String(data.id), { box: data.box, by: data.by }) });
+        if (req.method === 'POST' && url.pathname === '/api/unship/decide') return json(res, { decided: store.decideUnship(data.id, { by: data.by, role: data.role, approve: data.approve === true }) });
+        if (req.method === 'GET' && url.pathname === '/api/unship/requests') return json(res, { requests: store.unshipRequests() });
         return reply(res, 404, 'not found', 'text/plain');
       }
       const password = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString('utf8').split(':').slice(1).join(':');

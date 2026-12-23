@@ -75,8 +75,17 @@ test('発送で1回だけ減り、取り消すと戻る。発送後は条件を�
   s.store.toggleRule(3, false);
   s.store.assign(samples[2]);
   assert.deepEqual(s.names(s.yahoo), ['お礼カード']);
-  s.store.unship(s.yahoo);
+  assert.equal(s.store.unship(s.yahoo, { by: 'hanako' }), true);
+  assert.equal(s.store.unship(s.yahoo, { by: 'hanako' }), false); // 押し直し
+  assert.equal(s.byName('お礼カード').stock, 99); // 申請だけでは戻らない
+  assert.match(s.store.digestLines().join(), /取り消しが承認待ち/);
+  const [r] = s.store.unshipRequests();
+  assert.throws(() => s.store.decideUnship(r.id, { by: 'taro', role: 'staff', approve: true }), /スーパーユーザー/);
+  assert.throws(() => s.store.decideUnship(r.id, { by: 'hanako', role: 'admin', approve: true }), /自分が申請/);
+  assert.equal(s.store.decideUnship(r.id, { by: 'yoshi', role: 'admin', approve: true }), true);
+  assert.equal(s.store.decideUnship(r.id, { by: 'senmu', role: 'admin', approve: true }), false);
   assert.equal(s.byName('お礼カード').stock, 100);
+  assert.equal(s.store.view(s.yahoo).started, false);
 });
 
 test('封入物と納品書が全部チェックされていないと出荷できない', (t) => {

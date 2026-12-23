@@ -48,6 +48,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, info TEXT NOT NULL, items TEXT NOT NULL, rules TEXT NOT NULL, manual TEXT NOT NULL DEFAULT '', shipped TEXT NOT NULL DEFAULT '[]') STRICT;
     CREATE TABLE IF NOT EXISTS stale (order_id TEXT PRIMARY KEY, reason TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS held (order_id TEXT PRIMARY KEY, items TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS unship_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT NOT NULL, boxes TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '') STRICT;
     CREATE TABLE IF NOT EXISTS stock_log (at TEXT NOT NULL, item_id INTEGER NOT NULL, change INTEGER NOT NULL, stock INTEGER NOT NULL, reason TEXT NOT NULL) STRICT;`);
   const at = () => now().toISOString();
   const today = () => new Date(now().getTime() + 9 * 3600e3).toISOString().slice(0, 10);
@@ -310,17 +311,46 @@ function createEnclosures({ file, config, now = () => new Date() }) {
       return true;
     });
   }
-  function unship(id, { box } = {}) {
+  // 発送の取り消しは申請するだけ。別のスーパーユーザー（OMSの管理者）が承認するまで、発送済みのまま、残りも戻さない。
+  function unship(id, { box, by } = {}) {
+    const who = text(by, 40, '担当者');
     return tx(() => {
-      const v = view(id);
-      const list = v.boxes.filter((b) => b.shipped && (box == null || b.no === box));
-      if (!list.length) return false;
-      if (list.some((b) => b.no === v.boxes[0].no)) for (const it of v.items) move(it.id, 1, `発送の取り消し ${id}`);
-      const left = shippedBoxes(known(id)).filter((no) => !list.some((b) => b.no === no));
-      db.prepare('UPDATE orders SET shipped = ? WHERE id = ?').run(JSON.stringify(left), id);
+      const list = view(id).boxes.filter((b) => b.shipped && (box == null || b.no === box));
+      if (!list.length || db.prepare("SELECT 1 FROM unship_requests WHERE order_id = ? AND status = 'pending'").get(id)) return false;
+      db.prepare('INSERT INTO unship_requests(order_id, boxes, by, at) VALUES (?,?,?,?)').run(id, JSON.stringify(list.map((b) => b.no)), who, at());
       return true;
     });
   }
+  // by と role は OMS のログインから渡す。
+  function decideUnship(requestId, { by, role, approve } = {}) {
+    return tx(() => {
+      const r = db.prepare('SELECT * FROM unship_requests WHERE id = ?').get(Number(requestId)) || fail('取り消しの申請がありません');
+      if (!by) fail('ログインが必要です');
+      if (!(!approve && r.by === by) && role !== 'admin') fail('出荷の取り消しを承認できるのは、スーパーユーザー（OMSの管理者）だけです');
+      if (r.status !== 'pending') return false;
+      if (approve && r.by === by) fail('自分が申請した取り消しは承認できません。別のスーパーユーザーの承認まで保留です');
+      const notes = [];
+      if (approve) {
+        const id = r.order_id;
+        const v = view(id);
+        const list = v.boxes.filter((b) => b.shipped && JSON.parse(r.boxes).includes(b.no));
+        if (list.some((b) => b.no === v.boxes[0].no)) {
+          for (const it of v.items) {
+            // 申請の後に数え直した物は、戻った分も数に入っているので足さない。
+            if (db.prepare("SELECT 1 FROM stock_log WHERE item_id = ? AND at >= ? AND reason = '数え直した'").get(it.id, r.at)) notes.push(`${it.name}は申請の後に数え直したので、残りは変えていません`);
+            else move(it.id, 1, `発送の取り消し ${id}（申請 ${r.by}・承認 ${by}）`);
+          }
+        }
+        const left = shippedBoxes(known(id)).filter((no) => !list.some((b) => b.no === no));
+        db.prepare('UPDATE orders SET shipped = ? WHERE id = ?').run(JSON.stringify(left), id);
+      }
+      db.prepare('UPDATE unship_requests SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(approve ? 'approved' : 'rejected', by, at(), notes.join('／'), r.id);
+      return true;
+    });
+  }
+  const unshipRequests = () => db.prepare('SELECT * FROM unship_requests ORDER BY id DESC').all().map((r) => ({
+    id: r.id, orderId: r.order_id, boxes: JSON.parse(r.boxes), by: r.by, at: r.at, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at, note: r.note,
+  }));
   function move(itemId, change, reason) {
     db.prepare('UPDATE items SET stock = stock + ? WHERE id = ?').run(change, itemId);
     db.prepare('INSERT INTO stock_log VALUES (?,?,?,?,?)').run(at(), itemId, change, item(itemId).stock, reason);
@@ -362,7 +392,8 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     const low = stockList().filter((i) => i.lowNow).map((i) => `・封入物が少ない：${i.name} 残り${i.stock}（発送前の注文で使う分 ${i.reserved}）`);
     const expiring = items().filter((i) => i.active && i.coupon && i.expires && i.expires <= new Date(now().getTime() + 14 * 86400e3).toISOString().slice(0, 10))
       .map((i) => `・クーポンの期限：${i.name} ${i.expires}`);
-    return [...low, ...expiring, ...held().map((m) => `・出荷を止めています：${m.id}（まだ：${m.items.join('、')}）`)];
+    const waiting = unshipRequests().filter((r) => r.status === 'pending').map((r) => `・出荷の取り消しが承認待ちです：${r.orderId}（申請：${r.by}）`);
+    return [...waiting, ...low, ...expiring, ...held().map((m) => `・出荷を止めています：${m.id}（まだ：${m.items.join('、')}）`)];
   }
 
   function seed() {
@@ -373,7 +404,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
   seed();
 
   return { items: stockList, item, saveItem, setStock, rules, saveRule, toggleRule, assign, view, setManual, resetManual,
-    cardSteps, addToSteps, check, ship, unship, applyWorkState, held, digestLines, close: () => db.close() };
+    cardSteps, addToSteps, check, ship, unship, decideUnship, unshipRequests, applyWorkState, held, digestLines, close: () => db.close() };
 }
 
 module.exports = { createEnclosures, isGift, UserError, Blocked, CHANNELS };

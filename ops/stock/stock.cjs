@@ -36,6 +36,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     CREATE TABLE IF NOT EXISTS stock_count_lines (count_id INTEGER NOT NULL, material_id INTEGER NOT NULL, recorded INTEGER NOT NULL, counted INTEGER NOT NULL, PRIMARY KEY(count_id, material_id)) STRICT;
     CREATE TABLE IF NOT EXISTS receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL UNIQUE, material_id INTEGER NOT NULL, ordered INTEGER NOT NULL, extra INTEGER NOT NULL, reason TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL, decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '') STRICT;
     CREATE TABLE IF NOT EXISTS order_extras (id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL UNIQUE, material_id INTEGER NOT NULL, within INTEGER NOT NULL, extra INTEGER NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '') STRICT;
+    CREATE TABLE IF NOT EXISTS spoils (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT NOT NULL, run TEXT NOT NULL, detail TEXT NOT NULL, reason TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', UNIQUE(order_id, run)) STRICT;
     CREATE TABLE IF NOT EXISTS counted (material_id INTEGER NOT NULL, at TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS corrections (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, run TEXT NOT NULL, kind TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL, reason TEXT NOT NULL,
       requested_by TEXT NOT NULL, requested_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '') STRICT;
@@ -55,14 +56,22 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   const byCode = (code) => { const r = db.prepare('SELECT * FROM materials WHERE code = ?').get(code); return r ? toMaterial(r) : null; };
 
   // role は OMS のログインから渡す。いつもの発注量（承認なしで発注できる数）を増やせるのは管理者だけ。
-  function saveMaterial(input, { role } = {}) {
+  // 新しい材料の最初の数は、棚卸しと同じ承認待ちにする。opening は導入時の一括登録だけ（画面と入口からは渡さない）。
+  function saveMaterial(input, { role, by, opening } = {}) {
     const code = text(input.code, 64, '材料の番号');
     const before = byCode(code);
     const mode = input.mode === 'order' ? 'order' : 'keep'; // order＝取り寄せ（注文が来てから発注）
     const values = [text(input.name, 60, '材料の名前'), input.food ? 1 : 0, mode, int(input.reorderPoint, '発注する数の線'), int(input.reorderQty, 'いつもの発注量'), text(input.supplier, 60, '仕入れ先', true), int(input.leadDays, '届くまでの日数'), input.deduct === 'ship' ? 1 : 0]; // ship＝制作しない完成品・梱包箱（出荷確定で減らす）
     if (int(input.reorderQty, 'いつもの発注量') > (before?.reorderQty ?? 0) && role !== 'admin') fail('いつもの発注量を増やせるのは、スーパーユーザー（OMSの管理者）だけです');
     if (before) db.prepare('UPDATE materials SET name=?, food=?, mode=?, reorder_point=?, reorder_qty=?, supplier=?, lead_days=?, at_ship=? WHERE id=?').run(...values, before.id);
-    else db.prepare('INSERT INTO materials(name, food, mode, reorder_point, reorder_qty, supplier, lead_days, at_ship, code, stock) VALUES (?,?,?,?,?,?,?,?,?,?)').run(...values, code, int(input.stock, '今の数'));
+    else tx(() => {
+      const first = int(input.stock, '今の数');
+      const who = first && !opening ? text(by, 40, '担当者') : '';
+      const id = Number(db.prepare('INSERT INTO materials(name, food, mode, reorder_point, reorder_qty, supplier, lead_days, at_ship, code, stock) VALUES (?,?,?,?,?,?,?,?,?,?)').run(...values, code, opening ? first : 0).lastInsertRowid);
+      if (!who) return;
+      const request = Number(db.prepare('INSERT INTO stock_counts(counted_at, by, reason) VALUES (?,?,?)').run(at(), who, '新しい材料の最初の数').lastInsertRowid);
+      db.prepare('INSERT INTO stock_count_lines VALUES (?,?,?,?)').run(request, id, 0, first);
+    });
     return byCode(code).id;
   }
   function move(id, change, reason) {
@@ -414,13 +423,48 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       consume(row, key, 'ship', products, true, `出荷 ${key}`);
     });
   }
-  // 制作の失敗：使えなくなった材料と数と理由。取り置き（これから作る分）は減らさない。
+  // 制作の失敗：使えなくなった材料と数と理由。別のスーパーユーザーが承認するまで棚の数は変わらない。取り置き（これから作る分）は減らさない。
   function spoil(id, { run, material: code, quantity, reason, by } = {}) {
     const found = byCode(text(code, 64, '材料の番号')) || fail('材料がありません');
     const detail = { material: found.code, quantity: int(quantity, '失敗した数', 1) };
     const why = text(reason, 100, '失敗の理由');
-    return record(id, run, 'fail', detail, why, by, (row, key) => move(found.id, -detail.quantity, `失敗 ${key}：${why}`));
+    const key = text(id, 64, '注文番号');
+    const runId = text(run, 64, '記録の番号');
+    const who = text(by, 40, '担当者');
+    return tx(() => {
+      const old = db.prepare('SELECT detail, reason FROM spoils WHERE order_id = ? AND run = ?').get(key, runId)
+        || db.prepare('SELECT detail, reason FROM uses WHERE order_id = ? AND run = ?').get(key, runId);
+      if (old) {
+        if (old.detail === JSON.stringify(detail) && old.reason === why) return false;
+        fail('同じ記録の番号で、違う内容は保存できません。画面を開き直してください');
+      }
+      if (!orderRow(key)) fail('取り置きのある注文ではありません');
+      db.prepare('INSERT INTO spoils(order_id, run, detail, reason, by, at) VALUES (?,?,?,?,?,?)').run(key, runId, JSON.stringify(detail), why, who, at());
+      return true;
+    });
   }
+  function decideSpoil(id, { by, role, approve } = {}) {
+    return tx(() => {
+      const r = db.prepare('SELECT * FROM spoils WHERE id = ?').get(Number(id)) || fail('失敗の申請がありません');
+      superOnly(r, by, role, approve, '失敗の記録');
+      if (r.status !== 'pending') return false;
+      if (approve && r.by === by) fail('自分が入れた失敗の記録は承認できません。別のスーパーユーザーの承認まで保留です');
+      let note = '';
+      if (approve) {
+        const detail = JSON.parse(r.detail);
+        const m = byCode(detail.material) || fail('材料がありません');
+        if (db.prepare("SELECT 1 FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE l.material_id = ? AND c.status = 'pending' AND c.counted_at >= ?").get(m.id, r.at)) fail(`${m.name}は、承認待ちの棚卸しがあります。先に棚卸しを承認か却下してください`);
+        db.prepare("INSERT INTO uses VALUES (?,?,'fail',?,?,?,?)").run(r.order_id, r.run, r.detail, r.reason, r.by, r.at);
+        note = adjustShelf(m.id, -detail.quantity, r.at, `失敗 ${r.order_id}（入れた人 ${r.by}・承認 ${by}）：${r.reason}`);
+        recompute(r.order_id);
+      }
+      db.prepare('UPDATE spoils SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(approve ? 'approved' : 'rejected', by, at(), note, r.id);
+      return true;
+    });
+  }
+  const spoils = () => db.prepare('SELECT * FROM spoils ORDER BY id DESC').all().map((r) => ({
+    id: r.id, orderId: r.order_id, ...JSON.parse(r.detail), reason: r.reason, by: r.by, at: r.at, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at, note: r.note,
+  }));
 
   // 制作の画面に出す一覧。制作しない商品は出さない。
   function productions() {
@@ -703,14 +747,15 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     const counting = db.prepare("SELECT COUNT(*) AS n FROM stock_counts WHERE status = 'pending'").get().n;
     const arriving = db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE status = 'pending'").get().n;
     const extraOrders = db.prepare("SELECT COUNT(*) AS n FROM order_extras WHERE status = 'pending'").get().n;
-    return [...(extraOrders ? [`いつもより多い発注が${extraOrders}件、承認待ちです`] : []), ...(arriving ? [`発注外の入荷が${arriving}件、承認待ちです`] : []), ...(waiting ? [`訂正の申請が${waiting}件、確定待ちです`] : []), ...(counting ? [`棚卸しが${counting}件、承認待ちです`] : []), ...cancelNotices(), ...unrecorded(), ...unknown, ...failed, ...db.prepare('SELECT text FROM notes').all().map((r) => r.text)];
+    const failures = db.prepare("SELECT COUNT(*) AS n FROM spoils WHERE status = 'pending'").get().n;
+    return [...(failures ? [`失敗の記録が${failures}件、承認待ちです`] : []), ...(extraOrders ? [`いつもより多い発注が${extraOrders}件、承認待ちです`] : []), ...(arriving ? [`発注外の入荷が${arriving}件、承認待ちです`] : []), ...(waiting ? [`訂正の申請が${waiting}件、確定待ちです`] : []), ...(counting ? [`棚卸しが${counting}件、承認待ちです`] : []), ...cancelNotices(), ...unrecorded(), ...unknown, ...failed, ...db.prepare('SELECT text FROM notes').all().map((r) => r.text)];
   }
   function digestLines() {
     const list = reorderList().map((m) => `・発注：${m.name} ${m.qty || '（数は未設定）'}（${m.supplier || '仕入れ先未設定'}、届くまで${m.leadDays}日、使える数${m.available}）`);
     return [...(list.length ? ['【発注するもの】', ...list] : []), ...soldOut().map((p) => `・売り切れ：${p.name}（${p.code}）`), ...problems().map((t) => `・${t}`)];
   }
 
-  return { can: permissions.can, changePermission: permissions.change, permissionHistory: permissions.history, submitCount, decideCount, countRequests, requestCorrection, decideCorrection, correctable, corrections, purchase, foodLines, use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, decideReceipt, receipts, decideOrder, orderExtras, saveProduct, product, products, mapCode, codes, setRatios,
+  return { can: permissions.can, changePermission: permissions.change, permissionHistory: permissions.history, submitCount, decideCount, countRequests, requestCorrection, decideCorrection, correctable, corrections, purchase, foodLines, use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, decideReceipt, receipts, decideOrder, orderExtras, decideSpoil, spoils, saveProduct, product, products, mapCode, codes, setRatios,
     order, cancel, applyWorkState, sellable, quantities, markImported, importFresh, sync, reorderList, soldOut, problems, digestLines, close: () => db.close() };
 }
 

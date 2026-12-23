@@ -20,7 +20,7 @@ body{font-family:system-ui,sans-serif;margin:0 auto;max-width:960px;padding:12px
 
 const materialForm = (m = {}) => form('/material', `${field('材料の番号', 'code', m.code, `required maxlength="64"${m.code ? ' readonly' : ''}`)}${field('名前', 'name', m.name, 'required maxlength="60"')}
   <div>${check('食品（仕入れ先へ発注した明細は取り消さない）', 'food', '1', m.food)}${check('制作しない完成品・梱包箱（出荷確定で減らす）', 'deduct', 'ship', m.atShip)}${check('取り寄せ（注文が来てから発注。残りが0でも売り切れにしない）', 'mode', 'order', m.mode === 'order')}</div>
-  ${m.code ? '' : field('今の数', 'stock', 0, 'type="number" min="0"')}${field('この数を切ったら発注', 'reorderPoint', m.reorderPoint ?? 0, 'type="number" min="0"')}${field('いつもの発注量（増やせるのは管理者だけ）', 'reorderQty', m.reorderQty ?? 0, 'type="number" min="0"')}
+  ${m.code ? '' : field('今の数（別の管理者が承認すると反映）', 'stock', 0, 'type="number" min="0"')}${field('この数を切ったら発注', 'reorderPoint', m.reorderPoint ?? 0, 'type="number" min="0"')}${field('いつもの発注量（増やせるのは管理者だけ）', 'reorderQty', m.reorderQty ?? 0, 'type="number" min="0"')}
   ${field('仕入れ先', 'supplier', m.supplier, 'maxlength="60"')}${field('届くまでの日数', 'leadDays', m.leadDays ?? 0, 'type="number" min="0"')}`, '保存');
 
 const PURCHASE = [['none', '未発注'], ['ordering', '発注中'], ['ordered', '発注済み'], ['failed', '発注失敗'], ['unknown', '分からない']];
@@ -85,7 +85,25 @@ function mainPage(store, message, me) {
 }
 
 // 記録の番号は画面を開くたびに作る。同じ画面からの保存し直しは二重にならない。
-function productionPage(store, message) {
+// 失敗の記録は、承認されるまで棚の数が変わらない。
+function spoilSection(store, me) {
+  const all = store.spoils();
+  if (!all.length) return '';
+  const names = Object.fromEntries(store.materials().map((m) => [m.code, m.name]));
+  const what = (r) => `注文 ${escape(r.orderId)}：${escape(names[r.material] || r.material)} <strong>${r.quantity}</strong>個（${escape(r.reason)}）／入れた人：${escape(r.by)}（${clock(r.at)}）`;
+  const decide = (r) => {
+    const withdraw = form('/spoil/decide', `${hidden('id', r.id)}${hidden('decision', 'reject')}`, '取り下げる');
+    if (r.by === me.user) return `<p class="note">自分が入れた失敗の記録は承認できません。別のスーパーユーザーの承認まで保留です。</p>${withdraw}`;
+    if (me.role !== 'admin') return '<p>スーパーユーザーの承認を待っています。</p>';
+    return form('/spoil/decide', `${hidden('id', r.id)}<select name="decision"><option value="approve">承認して棚の数を減らす</option><option value="reject">却下する</option></select>`, '実行');
+  };
+  const pending = all.filter((r) => r.status === 'pending');
+  const done = all.filter((r) => r.status !== 'pending');
+  return `<h2>失敗の記録（承認待ち）</h2>${pending.map((r) => `<section><p>${what(r)}</p>${decide(r)}</section>`).join('') || '<p>ありません。</p>'}
+    ${done.length ? `<details><summary>承認・却下の記録</summary>${done.map((r) => `<p>${r.status === 'approved' ? '承認' : '却下'} ${escape(r.decidedBy)}（${clock(r.decidedAt)}）／${what(r)}${r.note ? `<br>${escape(r.note)}` : ''}</p>`).join('')}</details>` : ''}`;
+}
+
+function productionPage(store, message, me) {
   const materials = store.materials();
   const card = (o) => {
     const open = o.lines.filter((l) => l.made < l.quantity);
@@ -94,10 +112,10 @@ function productionPage(store, message) {
     return `<section><h2>注文 ${escape(o.id)}</h2><p class="${open.length ? 'note' : ''}">${status}${o.pressed && open.length ? '（工程は押されています）' : ''}</p>
       <table><tr><th>商品</th><th>注文の数</th><th>作った数の記録</th></tr>${o.lines.map((l) => `<tr><td>${escape(l.name)}</td><td>${l.quantity}</td><td>${l.made}</td></tr>`).join('')}</table>
       ${open.length ? form('/production', `${hidden('id', o.id)}${hidden('run', crypto.randomUUID())}${open.map((l) => `<label>今回作った数（${escape(l.name)}） ${num(`q_${l.code}`, `${l.name}の作った数`)}</label>`).join('')}`, '作った数を保存') : ''}
-      <details><summary>失敗を記録する</summary>${form('/spoil', `${hidden('id', o.id)}${hidden('run', crypto.randomUUID())}<label>使えなくなった材料 <select name="material">${materials.map((m) => `<option value="${escape(m.code)}">${escape(m.name)}</option>`).join('')}</select></label>${field('数', 'quantity', '', 'type="number" min="1" required')}${field('理由', 'reason', '', 'required maxlength="100"')}`, '失敗を保存')}</details>
+      <details><summary>失敗を記録する</summary>${form('/spoil', `${hidden('id', o.id)}${hidden('run', crypto.randomUUID())}<label>使えなくなった材料 <select name="material">${materials.map((m) => `<option value="${escape(m.code)}">${escape(m.name)}</option>`).join('')}</select></label>${field('数', 'quantity', '', 'type="number" min="1" required')}${field('理由', 'reason', '', 'required maxlength="100"')}`, '承認に回す')}</details>
       ${o.records.length ? `<ul>${o.records.map((r) => `<li>${r.kind === 'fail' ? `失敗：${escape(materials.find((m) => m.code === r.material)?.name || r.material)} ${r.quantity}個（${escape(r.reason)}）` : `制作：${Object.entries(r.products).map(([c, n]) => `${escape(o.lines.find((l) => l.code === c)?.name || c)} ${n}個`).join('、')}`}${r.by ? `　${escape(r.by)}` : ''}</li>`).join('')}</ul>` : ''}</section>`;
   };
-  return layout('制作の記録', `<p>名入れ材料が減るのは、ここで保存したときだけです。工程の印や出荷では減りません（完成品・梱包箱は出荷確定で減ります）。</p>${store.productions().map(card).join('') || '<p>今はありません。</p>'}`, message);
+  return layout('制作の記録', `<p>名入れ材料が減るのは、ここで保存したときだけです。工程の印や出荷では減りません（完成品・梱包箱は出荷確定で減ります）。</p>${spoilSection(store, me)}${store.productions().map(card).join('') || '<p>今はありません。</p>'}`, message);
 }
 
 const WARNING = '<p class="note"><strong>画面の記録を直しても、仕入れ先への発注は取り消されません。</strong>取り消しや数の変更は、仕入れ先に直接連絡してください。</p>';
@@ -226,10 +244,13 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
       const g = (name) => f.get(name) ?? '';
       if (NEEDS[url.pathname] && !store.can(me.user, NEEDS[url.pathname])) return reply(res, 403, layout('できませんでした', '<p><a href="/">最初に戻る</a></p>', 'この作業の権限がありません'));
       let back = '/';
-      if (url.pathname === '/material') store.saveMaterial({ code: g('code'), name: g('name'), food: f.has('food'), mode: g('mode'), deduct: g('deduct'), stock: g('stock'), reorderPoint: g('reorderPoint'), reorderQty: g('reorderQty'), supplier: g('supplier'), leadDays: g('leadDays') }, { role: me.role });
+      if (url.pathname === '/material') store.saveMaterial({ code: g('code'), name: g('name'), food: f.has('food'), mode: g('mode'), deduct: g('deduct'), stock: g('stock'), reorderPoint: g('reorderPoint'), reorderQty: g('reorderQty'), supplier: g('supplier'), leadDays: g('leadDays') }, { role: me.role, by: me.user });
       else if (url.pathname === '/production') {
         const lines = [...f].filter(([k, v]) => k.startsWith('q_') && v.trim() && v.trim() !== '0').map(([k, v]) => ({ code: k.slice(2), quantity: Number(v) }));
         store.use(g('id'), { run: g('run'), lines, by: me.user });
+        back = '/production';
+      } else if (url.pathname === '/spoil/decide') {
+        store.decideSpoil(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
         back = '/production';
       } else if (url.pathname === '/spoil') {
         store.spoil(g('id'), { run: g('run'), material: g('material'), quantity: g('quantity'), reason: g('reason'), by: me.user });

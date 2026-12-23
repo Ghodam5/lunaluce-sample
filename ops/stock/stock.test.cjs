@@ -18,7 +18,7 @@ function setup(t, { conf = {}, ledger } = {}) {
   const store = createStock({ file: path.join(dir, 's.db'), config: { ...config, ...conf }, now: () => clock.at, ledger });
   t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   if (!ledger) {
-    for (const m of data.materials) store.saveMaterial({ ...m, stock: m.code === 'SEAL' ? 1000 : m.stock }, { role: 'admin' });
+    for (const m of data.materials) store.saveMaterial({ ...m, stock: m.code === 'SEAL' ? 1000 : m.stock }, { role: 'admin', opening: true });
     for (const p of data.products) store.saveProduct(p);
     for (const c of data.codes) store.mapCode(...c);
   }
@@ -29,6 +29,9 @@ function setup(t, { conf = {}, ledger } = {}) {
   const order = (id, sku, quantity, channel = 'rakuten') => store.order({ id, channel, lines: [{ sku, quantity }] });
   return { store, clock, m, sentTo, adapters, imported, order, file: path.join(dir, 's.db') };
 }
+
+// 失敗は申請して、別の管理者が承認すると減る。
+const approveSpoils = (s) => s.store.spoils().filter((r) => r.status === 'pending').reverse().forEach((r) => s.store.decideSpoil(r.id, { by: 'boss2', role: 'admin', approve: true }));
 
 test('名入れ品は材料で数える。お店ごとにコードが違っても同じ在庫。セットは中身まで開く', (t) => {
   const s = setup(t);
@@ -117,7 +120,7 @@ test('発注ボタン：足りない数なら残りはスタッフ確認。押�
 
 test('混ざった注文：発注済みの食品の明細だけ残る。ほかは取り置きを外し、使った材料と出した分は戻さない', (t) => {
   const s = setup(t);
-  s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' }, { role: 'admin' });
+  s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' }, { role: 'admin', opening: true });
   s.store.saveProduct({ code: 'DEMO-CUP', name: '完成品のカップ', parts: [{ material: 'CUP', qty: 1 }] });
   s.store.order({ id: 'MIX', channel: 'shop', lines: [{ sku: 'DEMO-GIFT', quantity: 10 }, { sku: 'DEMO-CUP', quantity: 10 }, { sku: 'DEMO-CLOCK', quantity: 2 }, { sku: 'NAZO', quantity: 1 }] });
   s.store.ordered(s.m('SWEETS').id, 10, 'mix');
@@ -131,7 +134,7 @@ test('混ざった注文：発注済みの食品の明細だけ残る。ほか�
 });
 
 const finished = (s) => {
-  s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' }, { role: 'admin' });
+  s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' }, { role: 'admin', opening: true });
   s.store.saveProduct({ code: 'DEMO-CUP', name: '完成品のカップ', parts: [{ material: 'CUP', qty: 1 }, { material: 'BOX-L', qty: 1 }] });
   const cup = () => [s.m('CUP').stock, s.m('CUP').reserved, s.m('BOX-L').stock, s.m('BOX-L').reserved];
   const ship = (id, box, quantity) => s.store.shipped(id, { run: 'box-' + box, channel: 'shop', lines: [{ sku: 'DEMO-CUP', quantity }] });
@@ -206,6 +209,9 @@ test('失敗は、その材料だけ数の分減って理由が残る。保存�
   const broken = { run: 'f1', material: 'BODY-CLOCK', quantity: 1, reason: '彫刻でガラスが割れた', by: '見本' };
   assert.equal(s.store.spoil('A', broken), true);
   assert.equal(s.store.spoil('A', broken), false);
+  assert.equal(s.m('BODY-CLOCK').stock, 12); // 承認するまで減らない
+  approveSpoils(s);
+  assert.equal(s.store.spoil('A', broken), false);
   assert.deepEqual([s.m('BODY-CLOCK').stock, s.m('BODY-CLOCK').reserved, s.m('BOX-L').stock], [11, 2, 80]);
   assert.throws(() => s.store.spoil('A', { ...broken, run: 'f2', reason: ' ' }), /理由/);
   assert.throws(() => s.store.spoil('A', { ...broken, quantity: 2 }), /違う内容/);
@@ -214,6 +220,7 @@ test('失敗は、その材料だけ数の分減って理由が残る。保存�
   assert.equal(order.lines[0].made, 0); // 失敗は作った数に入れない
   s.store.use('A', { run: 'm1', lines: [{ code: 'DEMO-CLOCK', quantity: 2 }] });
   s.store.spoil('A', { ...broken, run: 'f3' }); // 全部作った後の失敗も記録できる
+  approveSpoils(s);
   assert.equal(s.m('BODY-CLOCK').stock, 8);
 });
 
@@ -355,7 +362,7 @@ test('画面と入口：OMSのログインと合言葉が要る。よそのペ�
   const send = (origin) => fetch(`${base}/material`, { method: 'POST', redirect: 'manual', headers: { ...basic, origin }, body: new URLSearchParams({ code: 'NEW', name: '新しい材料', stock: '5' }) });
   assert.equal((await send('http://example.invalid')).status, 403);
   assert.equal((await send(base)).status, 303);
-  assert.equal(s.m('NEW').stock, 5);
+  assert.deepEqual([s.m('NEW').stock, s.store.countRequests()[0].lines[0].counted], [0, 5]); // 最初の数は承認待ち
 });
 
 
@@ -383,6 +390,7 @@ test('訂正：申請→確定。元の記録は残り、直した数で材料�
 const failRecord = (s) => {
   s.order('A', 'r-clock-01', 2);
   s.store.spoil('A', { run: 'f', material: 'SEAL', quantity: 9, reason: '印刷ずれ', by: 'hanako' });
+  approveSpoils(s);
   const fl = record(s, 'fail');
   return s.store.requestCorrection({ owner: fl.owner, run: fl.run, value: 1, reason: '打ち間違い', by: 'hanako' });
 };
@@ -473,6 +481,7 @@ test('訂正：棚卸しで数えた後は棚を動かさない。却下は何�
   const s = setup(t);
   s.order('A', 'r-clock-01', 2);
   s.store.spoil('A', { run: 'f', material: 'SEAL', quantity: 9, reason: '印刷ずれ', by: 'hanako' });
+  approveSpoils(s);
   s.clock.at = new Date('2026-12-22T10:00:00+09:00');
   const counted = s.store.submitCount({ [s.m('SEAL').id]: 999 }, { reason: '数え直し', by: 'hanako' });
   s.store.decideCount(counted, { by: 'super1', role: 'admin', approve: true });
@@ -673,4 +682,45 @@ test('入荷と発注の画面：承認の欄は管理者ログインの別の�
   assert.equal((await post('/ordered/decide', 'yoshi', { id: order, decision: 'approve' }, 'admin')).status, 303);
   assert.equal((await post('/receive/decide', 'yoshi', { id: receipt, decision: 'approve' }, 'admin')).status, 303);
   assert.equal(s.m('SEAL').stock, 1007);
+});
+
+test('失敗の記録：本人は承認できず、却下では減らない。申請の後に数えた分は二重に引かない', (t) => {
+  const s = setup(t);
+  s.order('A', 'r-clock-01', 2);
+  const id = s.m('SEAL').id;
+  const fail = (run, by = 'hanako') => s.store.spoil('A', { run, material: 'SEAL', quantity: 9, reason: 'ずれ', by });
+  assert.throws(() => fail('x', ''), /担当者/);
+  fail('a', 'yoshi');
+  const [mine] = s.store.spoils();
+  assert.match(s.store.digestLines().join(), /失敗の記録が1件/);
+  assert.throws(() => s.store.decideSpoil(mine.id, { by: 'taro', role: 'staff', approve: true }), /スーパーユーザー/);
+  assert.throws(() => s.store.decideSpoil(mine.id, { by: 'yoshi', role: 'admin', approve: true }), /自分が入れた/);
+  s.store.decideSpoil(mine.id, { by: 'yoshi', role: 'admin', approve: false });
+  assert.equal(s.m('SEAL').stock, 1000);
+  fail('b');
+  s.clock.at = new Date('2026-12-22T10:00:00+09:00');
+  const count = s.store.submitCount({ [id]: 991 }, { reason: '月末', by: 'taro' });
+  assert.throws(() => approveSpoils(s), /先に棚卸し/);
+  s.store.decideCount(count, boss);
+  approveSpoils(s);
+  assert.equal(s.m('SEAL').stock, 991);
+  assert.match(s.store.spoils()[0].note, /棚卸し済み/);
+});
+
+test('新しい材料の最初の数は、別の管理者が承認するまで0', async (t) => {
+  const s = setup(t);
+  const server = makeServer({ store: s.store, apiToken: 'p'.repeat(32) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const res = await fetch(base + '/material', { method: 'POST', redirect: 'manual', headers: { 'x-oms-user': 'yoshi', 'x-oms-role': 'admin', origin: base }, body: new URLSearchParams({ code: 'NEW', name: '新しい材料', stock: '50', reorderPoint: '0', reorderQty: '0', leadDays: '0' }) });
+  assert.equal(res.status, 303);
+  assert.equal(s.m('NEW').stock, 0);
+  const [c] = s.store.countRequests();
+  assert.deepEqual([c.by, c.reason, c.lines[0].counted], ['yoshi', '新しい材料の最初の数', 50]);
+  assert.throws(() => s.store.decideCount(c.id, { by: 'yoshi', role: 'admin', approve: true }), /自分が数えた/);
+  assert.throws(() => s.store.saveMaterial({ code: 'N2', name: 'x', stock: 5 }, { role: 'admin' }), /担当者/);
+  assert.equal(s.m('N2'), undefined);
+  s.store.decideCount(c.id, boss);
+  assert.equal(s.m('NEW').stock, 50);
 });
