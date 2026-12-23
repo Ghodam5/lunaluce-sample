@@ -18,7 +18,7 @@ function setup(t, { conf = {}, ledger } = {}) {
   const store = createStock({ file: path.join(dir, 's.db'), config: { ...config, ...conf }, now: () => clock.at, ledger });
   t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   if (!ledger) {
-    for (const m of data.materials) store.saveMaterial({ ...m, stock: m.code === 'SEAL' ? 1000 : m.stock });
+    for (const m of data.materials) store.saveMaterial({ ...m, stock: m.code === 'SEAL' ? 1000 : m.stock }, { role: 'admin' });
     for (const p of data.products) store.saveProduct(p);
     for (const c of data.codes) store.mapCode(...c);
   }
@@ -117,7 +117,7 @@ test('発注ボタン：足りない数なら残りはスタッフ確認。押�
 
 test('混ざった注文：発注済みの食品の明細だけ残る。ほかは取り置きを外し、使った材料と出した分は戻さない', (t) => {
   const s = setup(t);
-  s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' });
+  s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' }, { role: 'admin' });
   s.store.saveProduct({ code: 'DEMO-CUP', name: '完成品のカップ', parts: [{ material: 'CUP', qty: 1 }] });
   s.store.order({ id: 'MIX', channel: 'shop', lines: [{ sku: 'DEMO-GIFT', quantity: 10 }, { sku: 'DEMO-CUP', quantity: 10 }, { sku: 'DEMO-CLOCK', quantity: 2 }, { sku: 'NAZO', quantity: 1 }] });
   s.store.ordered(s.m('SWEETS').id, 10, 'mix');
@@ -131,7 +131,7 @@ test('混ざった注文：発注済みの食品の明細だけ残る。ほか�
 });
 
 const finished = (s) => {
-  s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' });
+  s.store.saveMaterial({ code: 'CUP', name: '完成品のカップ', stock: 20, deduct: 'ship' }, { role: 'admin' });
   s.store.saveProduct({ code: 'DEMO-CUP', name: '完成品のカップ', parts: [{ material: 'CUP', qty: 1 }, { material: 'BOX-L', qty: 1 }] });
   const cup = () => [s.m('CUP').stock, s.m('CUP').reserved, s.m('BOX-L').stock, s.m('BOX-L').reserved];
   const ship = (id, box, quantity) => s.store.shipped(id, { run: 'box-' + box, channel: 'shop', lines: [{ sku: 'DEMO-CUP', quantity }] });
@@ -408,7 +408,7 @@ test('発注済みを取り消す訂正は本人では確定できない。別�
   const s = setup(t);
   pressed(s);
   const id = orderFix(s, 'super1');
-  assert.throws(() => s.store.decideCorrection(id, boss), /本人では確定できません/);
+  assert.throws(() => s.store.decideCorrection(id, boss), /自分が申請した/);
   assert.throws(() => s.store.decideCorrection(id, { by: 'super2', role: 'staff', approve: true }), /スーパーユーザー/);
   assert.deepEqual([s.store.corrections()[0].status, s.m('SWEETS').onOrder, s.store.foodLines()[0].status], ['pending', 10, 'ordered']);
   assert.equal(s.store.decideCorrection(id, { by: 'super2', role: 'admin', approve: true }), true);
@@ -427,11 +427,46 @@ test('発注の数を増やす訂正も本人では確定できない', (t) => {
   const s = setup(t);
   pressed(s);
   const id = orderFix(s, 'super1', 900);
-  assert.equal(s.store.corrections()[0].needsAnother, true);
-  assert.throws(() => s.store.decideCorrection(id, boss), /本人では確定できません/);
+  assert.throws(() => s.store.decideCorrection(id, boss), /自分が申請した/);
   assert.equal(s.m('SWEETS').onOrder, 10);
   assert.equal(s.store.decideCorrection(id, { by: 'super2', role: 'admin', approve: true }), true);
   assert.equal(s.m('SWEETS').onOrder, 900);
+});
+
+test('制作数と失敗の数の訂正も、本人では確定できない。取り下げはできる', (t) => {
+  const s = setup(t);
+  const id = failRecord(s); // 申請は hanako
+  assert.throws(() => s.store.decideCorrection(id, { by: 'hanako', role: 'admin', approve: true }), /自分が申請した/);
+  assert.equal(s.m('SEAL').stock, 991);
+  assert.equal(s.store.decideCorrection(id, { by: 'hanako', role: 'admin', approve: false }), true);
+  s.store.use('A', { run: 'm', lines: [{ code: 'DEMO-CLOCK', quantity: 2 }], by: 'super1' });
+  const made = record(s, 'made');
+  const mine = s.store.requestCorrection({ owner: made.owner, run: made.run, value: { 'DEMO-CLOCK': 1 }, reason: 'x', by: 'super1' });
+  assert.throws(() => s.store.decideCorrection(mine, boss), /自分が申請した/);
+  assert.equal(s.store.decideCorrection(mine, { ...boss, by: 'super2' }), true);
+});
+
+test('いつもの発注量を増やせるのは管理者だけ', async (t) => {
+  const s = setup(t);
+  const seal = data.materials.find((m) => m.code === 'SEAL');
+  const save = (reorderQty, role, code = 'SEAL') => s.store.saveMaterial({ ...seal, code, reorderQty }, { role });
+  for (const role of ['staff', 'worker', undefined]) assert.throws(() => save(501, role), /管理者/);
+  assert.throws(() => save(1, 'staff', 'NEW'), /管理者/);
+  save(0, 'staff', 'NEW');
+  save(500, 'staff'); // そのまま
+  save(100, 'staff'); // 減らす
+  assert.throws(() => save(500, 'staff'), /管理者/); // 戻すのも引き上げ
+  save(800, 'admin');
+  assert.equal(s.m('SEAL').reorderQty, 800);
+  const server = makeServer({ store: s.store, apiToken: 'p'.repeat(32) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = async (role) => (await fetch(base + '/material', { method: 'POST', redirect: 'manual', headers: { 'x-oms-user': 'taro', 'x-oms-role': role, origin: base }, body: new URLSearchParams({ ...seal, reorderQty: '900' }) })).status;
+  assert.equal(await post('staff'), 400);
+  assert.equal(s.m('SEAL').reorderQty, 800);
+  assert.equal(await post('admin'), 303);
+  assert.equal(s.m('SEAL').reorderQty, 900);
 });
 
 test('訂正：棚卸しで数えた後は棚を動かさない。却下は何も変えない', (t) => {

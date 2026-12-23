@@ -20,7 +20,7 @@ body{font-family:system-ui,sans-serif;margin:0 auto;max-width:960px;padding:12px
 
 const materialForm = (m = {}) => form('/material', `${field('材料の番号', 'code', m.code, `required maxlength="64"${m.code ? ' readonly' : ''}`)}${field('名前', 'name', m.name, 'required maxlength="60"')}
   <div>${check('食品（仕入れ先へ発注した明細は取り消さない）', 'food', '1', m.food)}${check('制作しない完成品・梱包箱（出荷確定で減らす）', 'deduct', 'ship', m.atShip)}${check('取り寄せ（注文が来てから発注。残りが0でも売り切れにしない）', 'mode', 'order', m.mode === 'order')}</div>
-  ${m.code ? '' : field('今の数', 'stock', 0, 'type="number" min="0"')}${field('この数を切ったら発注', 'reorderPoint', m.reorderPoint ?? 0, 'type="number" min="0"')}${field('いつもの発注量', 'reorderQty', m.reorderQty ?? 0, 'type="number" min="0"')}
+  ${m.code ? '' : field('今の数', 'stock', 0, 'type="number" min="0"')}${field('この数を切ったら発注', 'reorderPoint', m.reorderPoint ?? 0, 'type="number" min="0"')}${field('いつもの発注量（増やせるのは管理者だけ）', 'reorderQty', m.reorderQty ?? 0, 'type="number" min="0"')}
   ${field('仕入れ先', 'supplier', m.supplier, 'maxlength="60"')}${field('届くまでの日数', 'leadDays', m.leadDays ?? 0, 'type="number" min="0"')}`, '保存');
 
 const PURCHASE = [['none', '未発注'], ['ordering', '発注中'], ['ordered', '発注済み'], ['failed', '発注失敗'], ['unknown', '分からない']];
@@ -114,7 +114,7 @@ function correctionsPage(store, message, me) {
   const approver = me.role === 'admin';
   return layout('打ち間違いの訂正', `<p>ログイン中：${escape(me.user)}。申請はログインした人なら誰でもできます。確定できるのはスーパーユーザー（OMSの管理者）だけです。元の記録は消えません。</p>
     <h2>確定待ち</h2>${pending.map((c) => `<section><p>${escape(target(c.owner))}の${KIND[c.kind]}：<strong>${escape(show(c.before))} → ${escape(show(c.after))}</strong><br>理由：${escape(c.reason)}／申請：${escape(c.requestedBy)}（${time(c.requestedAt)}）</p>${c.kind === 'order' ? WARNING : ''}
-      ${approver && c.needsAnother && c.requestedBy === me.user
+      ${approver && c.requestedBy === me.user
         ? `<p class="note">自分の申請は確定できません。別のスーパーユーザーの確定まで保留です。</p>${form('/corrections/decide', `${hidden('id', c.id)}${hidden('decision', 'reject')}`, '申請を取り下げる')}`
         : approver ? form('/corrections/decide', `${hidden('id', c.id)}<select name="decision"><option value="approve">確定する</option><option value="reject">却下する</option></select>`, '実行') : '<p>スーパーユーザーの確定を待っています。</p>'}</section>`).join('') || '<p>ありません。</p>'}
     <h2>訂正を申請する</h2>${store.correctable().filter((r) => !open.has(`${r.owner} ${r.run}`)).map((r) => `<details><summary>${escape(target(r.owner))}　${KIND[r.kind]}：${escape(show(r.current))}（${time(r.at)}${r.by ? `、${escape(r.by)}` : ''}）</summary>${r.kind === 'order' ? WARNING : ''}
@@ -226,7 +226,7 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
       const g = (name) => f.get(name) ?? '';
       if (NEEDS[url.pathname] && !store.can(me.user, NEEDS[url.pathname])) return reply(res, 403, layout('できませんでした', '<p><a href="/">最初に戻る</a></p>', 'この作業の権限がありません'));
       let back = '/';
-      if (url.pathname === '/material') store.saveMaterial({ code: g('code'), name: g('name'), food: f.has('food'), mode: g('mode'), deduct: g('deduct'), stock: g('stock'), reorderPoint: g('reorderPoint'), reorderQty: g('reorderQty'), supplier: g('supplier'), leadDays: g('leadDays') });
+      if (url.pathname === '/material') store.saveMaterial({ code: g('code'), name: g('name'), food: f.has('food'), mode: g('mode'), deduct: g('deduct'), stock: g('stock'), reorderPoint: g('reorderPoint'), reorderQty: g('reorderQty'), supplier: g('supplier'), leadDays: g('leadDays') }, { role: me.role });
       else if (url.pathname === '/production') {
         const lines = [...f].filter(([k, v]) => k.startsWith('q_') && v.trim() && v.trim() !== '0').map(([k, v]) => ({ code: k.slice(2), quantity: Number(v) }));
         store.use(g('id'), { run: g('run'), lines, by: me.user });

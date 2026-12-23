@@ -11,7 +11,7 @@ const data = require('./sample-data.json');
 const file = process.env.STOCK_DB || path.join(__dirname, 'demo.db');
 for (const suffix of ['', '-journal']) fs.rmSync(file + suffix, { force: true });
 const store = createStock({ file, config });
-for (const m of data.materials) store.saveMaterial(m);
+for (const m of data.materials) store.saveMaterial(m, { role: 'admin' });
 for (const p of data.products) store.saveProduct(p);
 for (const c of data.codes) store.mapCode(...c);
 for (const o of data.orders) store.order(o);

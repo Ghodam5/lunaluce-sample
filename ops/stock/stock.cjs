@@ -54,11 +54,13 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   const material = (id) => toMaterial(db.prepare('SELECT * FROM materials WHERE id = ?').get(id) || fail('材料が見つかりません'));
   const byCode = (code) => { const r = db.prepare('SELECT * FROM materials WHERE code = ?').get(code); return r ? toMaterial(r) : null; };
 
-  function saveMaterial(input) {
+  // role は OMS のログインから渡す。いつもの発注量（承認なしで発注できる数）を増やせるのは管理者だけ。
+  function saveMaterial(input, { role } = {}) {
     const code = text(input.code, 64, '材料の番号');
     const before = byCode(code);
     const mode = input.mode === 'order' ? 'order' : 'keep'; // order＝取り寄せ（注文が来てから発注）
     const values = [text(input.name, 60, '材料の名前'), input.food ? 1 : 0, mode, int(input.reorderPoint, '発注する数の線'), int(input.reorderQty, 'いつもの発注量'), text(input.supplier, 60, '仕入れ先', true), int(input.leadDays, '届くまでの日数'), input.deduct === 'ship' ? 1 : 0]; // ship＝制作しない完成品・梱包箱（出荷確定で減らす）
+    if (int(input.reorderQty, 'いつもの発注量') > (before?.reorderQty ?? 0) && role !== 'admin') fail('いつもの発注量を増やせるのは、スーパーユーザー（OMSの管理者）だけです');
     if (before) db.prepare('UPDATE materials SET name=?, food=?, mode=?, reorder_point=?, reorder_qty=?, supplier=?, lead_days=?, at_ship=? WHERE id=?').run(...values, before.id);
     else db.prepare('INSERT INTO materials(name, food, mode, reorder_point, reorder_qty, supplier, lead_days, at_ship, code, stock) VALUES (?,?,?,?,?,?,?,?,?,?)').run(...values, code, int(input.stock, '今の数'));
     return byCode(code).id;
@@ -485,8 +487,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   // --- 打ち間違いの訂正：誰でも申請でき、確定はスーパーユーザー（OMSの管理者）だけ ---
   // 誰が何をできるかはログイン名で決める（permissions.cjs）。
   const permissions = createPermissions(db, { at, fail, tx });
-  // 発注の数の訂正は、増やすのも減らすのも、申請した本人では確定できない（多い発注の承認を避けられないように）。
-  const needsAnother = (c) => c.kind === 'order';
+  // 訂正は、申請した本人では確定できない（取り下げはできる）。
   const original = (owner, run) => db.prepare("SELECT * FROM uses WHERE order_id = ? AND run = ? AND kind IN ('made','fail','order')").get(owner, run);
   // value は直した後の数。made は { 商品番号: 数 }、fail と order は数。0 は「なかった」。
   function requestCorrection({ owner, run, value, reason, by } = {}) {
@@ -568,7 +569,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       let note = '';
       const done = (status) => db.prepare('UPDATE corrections SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(status, by, at(), note, c.id);
       if (!approve) { done('rejected'); return true; } // 却下（取り下げ）は本人でもできる
-      if (needsAnother(c) && c.requested_by === by) fail('発注の数の訂正は、申請した本人では確定できません。別のスーパーユーザーが確定するまで保留です');
+      if (c.requested_by === by) fail('自分が申請した訂正は確定できません。別のスーパーユーザーが確定するまで保留です');
       const record = original(c.owner, c.run);
       if (JSON.stringify(effective(record)) !== c.before) fail('申請の後に記録が変わっています。却下して、申請し直してください');
       const before = JSON.parse(c.before);
@@ -591,7 +592,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   }
   const corrections = () => db.prepare('SELECT * FROM corrections ORDER BY id DESC').all().map((c) => ({
     id: c.id, owner: c.owner, run: c.run, kind: c.kind, before: JSON.parse(c.before), after: JSON.parse(c.after), reason: c.reason,
-    requestedBy: c.requested_by, needsAnother: needsAnother(c), requestedAt: c.requested_at, status: c.status, decidedBy: c.decided_by, decidedAt: c.decided_at, note: c.note,
+    requestedBy: c.requested_by, requestedAt: c.requested_at, status: c.status, decidedBy: c.decided_by, decidedAt: c.decided_at, note: c.note,
   }));
 
   // OMSの作業サーバーの記録を読む。印刷・彫刻・製造が押されたことだけ覚えて、材料は減らさない。
