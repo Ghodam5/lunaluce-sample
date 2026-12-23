@@ -8,10 +8,17 @@ const source = 'methodic-ivory-capybara-47.hostingersite.com';
 const intakePath = '/welcart-intake/v1/orders';
 const maxBody = 256 * 1024;
 
-function checkedText(value, max, pattern) {
+class InvalidOrder extends Error {}
+
+// Failures are recorded with the order number and a reason only, never the order contents.
+function logFailure(status, orderId, reason) {
+  console.error(JSON.stringify({time: new Date().toISOString(), event: 'intake_failed', status, orderId, reason}));
+}
+
+function checkedText(value, max, pattern, field = '') {
   if (typeof value !== 'string' || Array.from(value).length > max ||
       !pattern.test(value) || Buffer.from(value).toString() !== value) {
-    throw new Error('Invalid field');
+    throw new InvalidOrder(field ? `Invalid field: ${field}` : 'Invalid field');
   }
   return value;
 }
@@ -19,12 +26,12 @@ function checkedText(value, max, pattern) {
 function normalizeDelivery(delivery) {
   if (delivery === undefined) return;
   if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) {
-    throw new Error('Invalid delivery preference');
+    throw new InvalidOrder('Invalid delivery preference');
   }
   const {date = null, time = null} = delivery;
   if (date !== null) {
     checkedText(date, 10, /^[1-9]\d{3}-\d{2}-\d{2}$/);
-    if (new Date(date).toISOString().slice(0, 10) !== date) throw new Error('Invalid delivery date');
+    if (new Date(date).toISOString().slice(0, 10) !== date) throw new InvalidOrder('Invalid delivery date');
   }
   if (time !== null) checkedText(time, 64, /^(?=.*[^\s])[^\p{Cc}]+$/u);
   if (date !== null || time !== null) return {date, time};
@@ -34,11 +41,25 @@ function normalizeShipment(shipment) {
   if (shipment == null) return;
   const field = /^[^\p{Cc}]+$/u;
   return {
-    postalCode: checkedText(shipment.postalCode, 8, /^\d{3}-?\d{4}$/),
-    name: checkedText(shipment.name, 150, field),
-    address: checkedText(shipment.address, 250, field),
-    building: checkedText(shipment.building ?? '', 150, /^[^\p{Cc}]*$/u),
-    phone: checkedText(shipment.phone, 40, field)
+    postalCode: checkedText(shipment.postalCode, 8, /^\d{3}-?\d{4}$/, 'postalCode'),
+    name: checkedText(shipment.name, 150, field, 'shipmentName'),
+    address: checkedText(shipment.address, 250, field, 'address'),
+    building: checkedText(shipment.building ?? '', 150, /^[^\p{Cc}]*$/u, 'building'),
+    phone: checkedText(shipment.phone, 40, field, 'phone')
+  };
+}
+
+function normalizeState(state) {
+  if (state == null) return;
+  const {paymentMethod, payment, cancelled, note, overseas} = state;
+  if (!['none', 'unpaid', 'pending', 'received'].includes(payment) || typeof cancelled !== 'boolean') {
+    throw new InvalidOrder('Invalid field: state');
+  }
+  return {
+    paymentMethod: checkedText(paymentMethod, 100, /^[^\p{Cc}]*$/u, 'paymentMethod'),
+    payment, cancelled,
+    note: checkedText(note, 4000, /^/u, 'note'),
+    overseas: overseas === null ? null : checkedText(overseas, 10, /^[^\p{Cc}]+$/u, 'overseas')
   };
 }
 
@@ -47,46 +68,50 @@ function normalize(input) {
   const positiveId = /^[1-9][0-9]*$/;
   const nonEmpty = /[^\s]/u;
   const money = /^[0-9]{1,12}\.[0-9]{2}$/;
-  if (input.version !== 1 || input.source !== source || input.currency !== 'JPY') {
-    throw new Error('Invalid source or version');
+  if (input.version !== 1 || input.source !== source) throw new InvalidOrder('Invalid source or version');
+  // An order deleted in Welcart can no longer be read, so only its number arrives.
+  if (input.deleted === true) {
+    return {source, orderId: checkedText(input.orderId, 20, positiveId, 'orderId'), deleted: true};
   }
+  if (input.currency !== 'JPY') throw new InvalidOrder('Invalid source or version');
   const placedAt = checkedText(input.placedAt, 24, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/);
   if (new Date(placedAt).toISOString() !== placedAt || placedAt < '2000-') {
-    throw new Error('Invalid date');
+    throw new InvalidOrder('Invalid date');
   }
   if (!Array.isArray(input.lines) || !input.lines.length || input.lines.length > 100) {
-    throw new Error('Invalid lines');
+    throw new InvalidOrder('Invalid lines');
   }
   const seen = new Set();
   const lines = input.lines.map(line => {
-    const id = checkedText(line.id, 20, positiveId);
+    const id = checkedText(line.id, 20, positiveId, 'lineId');
     if (seen.has(id) || !Number.isInteger(line.quantity) ||
         line.quantity < 1 || line.quantity > 1_000_000) {
-      throw new Error('Invalid line ID or quantity');
+      throw new InvalidOrder('Invalid line ID or quantity');
     }
     seen.add(id);
     if (!line.options || typeof line.options !== 'object' || Array.isArray(line.options)) {
-      throw new Error('Invalid options');
+      throw new InvalidOrder('Invalid options');
     }
     const options = Object.entries(line.options);
-    if (options.length > 100) throw new Error('Too many options');
+    if (options.length > 100) throw new InvalidOrder('Too many options');
     const exactOptions = Object.fromEntries(options.sort(([a], [b]) => (a > b) - (a < b)).map(
-      ([key, value]) => [checkedText(key, 255, nonEmpty), checkedText(value, 4096, /^/u)]
+      ([key, value]) => [checkedText(key, 255, nonEmpty, 'optionName'), checkedText(value, 4096, /^/u, 'optionValue')]
     ));
     return {
-      id, productId: checkedText(line.productId, 20, positiveId),
-      productCode: checkedText(line.productCode, 100, nonEmpty),
-      sku: checkedText(line.sku, 100, nonEmpty),
-      name: checkedText(line.name, 250, nonEmpty), quantity: line.quantity,
-      unitPrice: checkedText(line.unitPrice, 15, money), options: exactOptions
+      id, productId: checkedText(line.productId, 20, positiveId, 'productId'),
+      productCode: checkedText(line.productCode, 100, nonEmpty, 'productCode'),
+      sku: checkedText(line.sku, 100, nonEmpty, 'sku'),
+      name: checkedText(line.name, 250, nonEmpty, 'name'), quantity: line.quantity,
+      unitPrice: checkedText(line.unitPrice, 15, money, 'unitPrice'), options: exactOptions
     };
   });
   lines.sort((a, b) => (a.id > b.id) - (a.id < b.id));
   return {
-    source, orderId: checkedText(input.orderId, 20, positiveId),
-    displayNumber: checkedText(input.displayNumber, 64, digits),
-    placedAt, currency: 'JPY', amount: checkedText(input.amount, 15, money), lines,
-    delivery: normalizeDelivery(input.delivery), shipment: normalizeShipment(input.shipment)
+    source, orderId: checkedText(input.orderId, 20, positiveId, 'orderId'),
+    displayNumber: checkedText(input.displayNumber, 64, digits, 'displayNumber'),
+    placedAt, currency: 'JPY', amount: checkedText(input.amount, 15, money, 'amount'), lines,
+    delivery: normalizeDelivery(input.delivery), shipment: normalizeShipment(input.shipment),
+    state: normalizeState(input.state)
   };
 }
 
@@ -124,8 +149,34 @@ async function saveShipment(db, orderId, shipment) {
   }
 }
 
+async function saveState(db, orderId, state, changed) {
+  if (!state && !changed) return;
+  const value = state || {paymentMethod: '', payment: 'none', cancelled: false, note: '', overseas: null};
+  // Once an order has been flagged as changed it stays flagged.
+  const update = state
+    ? `payment_method = VALUES(payment_method), payment = VALUES(payment), cancelled = VALUES(cancelled),
+       note = VALUES(note), overseas = VALUES(overseas), changed = changed OR VALUES(changed)`
+    : 'changed = TRUE';
+  await db.execute(
+    `INSERT INTO welcart_order_state (order_id, payment_method, payment, cancelled, changed, note, overseas)
+     VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE ${update}`,
+    [orderId, value.paymentMethod, value.payment, value.cancelled, changed, value.note, value.overseas]
+  );
+}
+
+async function markDeleted(pool, order) {
+  await pool.execute(
+    `INSERT INTO welcart_order_state (order_id, cancelled, note)
+     SELECT id, TRUE, '' FROM orders WHERE channel = 'WELCART' AND source_site = ? AND channel_order_id = ?
+     ON DUPLICATE KEY UPDATE cancelled = TRUE`,
+    [order.source, order.orderId]
+  );
+  return 'duplicate';
+}
+
 async function save(pool, order) {
-  const {delivery, shipment, ...snapshot} = order;
+  if (order.deleted) return markDeleted(pool, order);
+  const {delivery, shipment, state, ...snapshot} = order;
   // Keep the snapshot hash for orders imported before delivery preferences were sent.
   const digest = createHash('sha256').update(JSON.stringify(snapshot)).digest();
   const key = [order.source, order.orderId];
@@ -144,11 +195,18 @@ async function save(pool, order) {
       const [rows] = await db.execute(
         "SELECT id, source_hash FROM orders WHERE channel = 'WELCART' AND source_site = ? AND channel_order_id = ?", key);
       if (rows.length !== 1) throw error;
-      if (!rows[0].source_hash.equals(digest) ||
+      const storedHash = rows[0].source_hash;
+      if (!(storedHash instanceof Uint8Array) || storedHash.length !== digest.length) {
+        throw new TypeError('Invalid stored order hash');
+      }
+      if (!digest.equals(storedHash) ||
           !await saveDelivery(db, rows[0].id, delivery) || !await saveShipment(db, rows[0].id, shipment)) {
         await db.rollback();
+        // The first snapshot is kept, but staff must see that Welcart now says something else.
+        await saveState(db, rows[0].id, state, true);
         return 'conflict';
       }
+      await saveState(db, rows[0].id, state, false);
       await db.commit();
       return 'duplicate';
     }
@@ -162,6 +220,7 @@ async function save(pool, order) {
     }
     await saveDelivery(db, inserted.insertId, delivery);
     await saveShipment(db, inserted.insertId, shipment);
+    await saveState(db, inserted.insertId, state, false);
     await db.commit();
     return 'created';
   } catch (error) {
@@ -172,17 +231,27 @@ async function save(pool, order) {
   }
 }
 
+function readState(row) {
+  return row.payment == null ? null : {
+    paymentMethod: row.payment_method, payment: row.payment, cancelled: Boolean(row.cancelled),
+    note: row.note, overseas: row.overseas, changed: Boolean(row.changed)
+  };
+}
+
+const stateColumns = 'w.payment_method, w.payment, w.cancelled, w.changed, w.note, w.overseas';
+
 async function listOrders(pool) {
   const [rows] = await pool.execute(`
     SELECT o.channel_order_id, o.display_number,
       DATE_FORMAT(o.placed_at_utc, '%Y-%m-%dT%H:%i:%s.000Z') AS placed_at,
       DATE_FORMAT(d.requested_date, '%Y-%m-%d') AS requested_date, d.requested_time,
-      i.source_line_id, i.source_sku, i.product_name, i.quantity, i.options
+      i.source_line_id, i.source_sku, i.product_name, i.quantity, i.options, ${stateColumns}
     FROM (SELECT id, channel_order_id, display_number, placed_at_utc FROM orders
           WHERE channel = 'WELCART' AND source_site = ?
           ORDER BY id DESC LIMIT 100) AS o
     JOIN order_items i ON i.order_id = o.id
     LEFT JOIN welcart_order_delivery d ON d.order_id = o.id
+    LEFT JOIN welcart_order_state w ON w.order_id = o.id
     ORDER BY o.id DESC, i.source_line_id`, [source]);
   const orders = new Map();
   for (const row of rows) {
@@ -191,6 +260,7 @@ async function listOrders(pool) {
         id: row.channel_order_id, number: row.display_number, placedAt: row.placed_at,
         delivery: row.requested_date || row.requested_time
           ? {date: row.requested_date, time: row.requested_time} : null,
+        state: readState(row),
         lines: []
       });
     }
@@ -205,11 +275,12 @@ async function listOrders(pool) {
 
 async function listShipments(pool, ids) {
   const [rows] = await pool.execute(`
-    SELECT o.channel_order_id, s.destination
+    SELECT o.channel_order_id, s.destination, ${stateColumns}
     FROM orders o JOIN welcart_order_shipment s ON s.order_id = o.id
+    LEFT JOIN welcart_order_state w ON w.order_id = o.id
     WHERE o.channel = 'WELCART' AND o.source_site = ?
       AND o.channel_order_id IN (${ids.map(() => '?').join(',')})`, [source, ...ids]);
-  return rows.map(row => ({id: row.channel_order_id, destination: row.destination}));
+  return rows.map(row => ({id: row.channel_order_id, destination: row.destination, state: readState(row)}));
 }
 
 async function canViewOrders(cookie) {
@@ -254,7 +325,7 @@ function makeServer(token, persist, viewOrders, authorize = canViewOrders, viewS
     if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
       return reply(415, 'unsupported_media_type');
     }
-    let order;
+    let order, input;
     try {
       const chunks = [];
       let size = 0;
@@ -264,8 +335,11 @@ function makeServer(token, persist, viewOrders, authorize = canViewOrders, viewS
         chunks.push(chunk);
       }
       const body = new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks));
-      order = normalize(JSON.parse(body));
-    } catch {
+      input = JSON.parse(body);
+      order = normalize(input);
+    } catch (error) {
+      const id = /^[1-9][0-9]{0,19}$/.test(input?.orderId) ? input.orderId : null;
+      logFailure(400, id, error instanceof InvalidOrder ? error.message : 'unreadable body');
       return reply(400, 'invalid_order');
     }
     if (BigInt(order.orderId) < 1001n) {
@@ -273,8 +347,10 @@ function makeServer(token, persist, viewOrders, authorize = canViewOrders, viewS
     }
     try {
       const result = await persist(order);
+      if (result === 'conflict') logFailure(409, order.orderId, 'conflict');
       return reply({created: 201, duplicate: 200, conflict: 409}[result], result);
-    } catch {
+    } catch (error) {
+      logFailure(503, order.orderId, error.code || 'unknown');
       return reply(503, 'retry_later');
     }
   });
@@ -293,4 +369,4 @@ if (require.main === module) {
     ids => listShipments(pool, ids)).listen(8080, '0.0.0.0');
 }
 
-module.exports = {makeServer, normalize, save, listOrders};
+module.exports = {makeServer, normalize, save, listOrders, listShipments};

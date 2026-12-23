@@ -37,4 +37,17 @@ WHERE o.channel = 'WELCART'
 
 OMSの通常受注一覧で対象のWelcart受注にチェックを入れ、「選択注文の加工・送り状CSVを生成」を開く。制作指示書には全明細のSKU・数量・入力原文を表示する。送り状CSVには選択した注文の配送先と希望日時を1注文1行で出力する。配送先が未取込の注文は再送後に作り直す。CSVは配送会社側で列を割り当てて使う共通形式。
 
-MySQL統合テストは空の `oms_intake_test_*` データベースに `001-orders.sql`、`002-order-delivery.sql`、`003-order-shipment.sql` を適用してから行う。
+MySQL統合テストは空の `oms_intake_test_*` データベースに `001-orders.sql`、`002-order-delivery.sql`、`003-order-shipment.sql`、`004-order-state.sql` を適用してから行う。
+
+## 入金・取消・訂正・備考・海外の更新
+
+順番を守る。GitHubへ画面を先に送ると、情報が未取込の注文はすべて送り状CSVが作れなくなる。
+
+1. OMS DBのバックアップを取り、戻せることを確認する。
+2. `oms` に `004-order-state.sql` を適用し、既存の `welcart_intake` アカウントに `oms.welcart_order_state` のSELECT、INSERT、UPDATEを付与する。
+3. 受信コンテナを更新する。
+4. 検証店の送信プラグインを0.6.0へ更新する。
+5. 取り込み済みの検証注文をWelcartから再送し、状態を補う。
+6. 画面(`oms/`)を反映する。
+
+送り状CSVは、取消、内容の訂正あり、入金未確認、海外宛て、情報が未取込の注文では作れない。訂正のあった注文はOMSの内容が古いままなので、Welcartを見て手で送り状を作る。担当者向けの面付け印刷の一覧には、この状態はまだ出ない。

@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {once} = require('node:events');
-const {makeServer, normalize, save, listOrders} = require('./intake.cjs');
+const {makeServer, normalize, save, listOrders, listShipments} = require('./intake.cjs');
 
 const token = 'a'.repeat(64);
 const delivery = {date: '2026-12-27', time: '16時〜18時'};
@@ -110,4 +110,101 @@ test('OMSの既存ログインで認可された利用者にだけ受注原文�
   assert.equal((await fetch(url + '?shipping=1002,bad', staff)).status, 400);
   assert.deepEqual(await (await fetch(shippingUrl, staff)).json(), {result: 'ok', shipments: [{id: '1002', destination: shipment}]});
   assert.equal(queries, 1);
+});
+
+test('取り込みの失敗は、注文番号と理由を記録し、受注の中身は記録しない', async t => {
+  const lines = [];
+  t.mock.method(console, 'error', line => lines.push(line));
+  const token = 'a'.repeat(64);
+  let mode = 'down';
+  const server = makeServer(token, async () => {
+    if (mode === 'conflict') return 'conflict';
+    throw Object.assign(new Error('secret detail'), {code: 'ECONNREFUSED'});
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const send = body => fetch(`http://127.0.0.1:${server.address().port}/welcart-intake/v1/orders`, {
+    method: 'POST', headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'}, body
+  });
+  const bad = {...order, lines: [{...order.lines[0], sku: ''}]};
+  assert.equal((await send(JSON.stringify(bad))).status, 400);
+  assert.equal((await send(JSON.stringify(order))).status, 503);
+  mode = 'conflict';
+  assert.equal((await send(JSON.stringify(order))).status, 409);
+  assert.equal((await send('{"name":"山田太郎"')).status, 400);
+  assert.deepEqual(lines.map(JSON.parse).map(({time, ...rest}) => rest), [
+    {event: 'intake_failed', status: 400, orderId: order.orderId, reason: 'Invalid field: sku'},
+    {event: 'intake_failed', status: 503, orderId: order.orderId, reason: 'ECONNREFUSED'},
+    {event: 'intake_failed', status: 409, orderId: order.orderId, reason: 'conflict'},
+    {event: 'intake_failed', status: 400, orderId: null, reason: 'unreadable body'}
+  ]);
+});
+
+const state = {paymentMethod: '銀行振込（前払い）', payment: 'unpaid', cancelled: false, note: '', overseas: null};
+
+test('MySQL: 入金・取消・備考・海外は更新でき、内容の訂正には印が付く', {skip: !process.env.OMS_TEST_MYSQL}, async t => {
+  const pool = require('mysql2/promise').createPool(process.env.OMS_TEST_MYSQL);
+  t.after(() => pool.end());
+  const one = async id => (await listOrders(pool)).find(item => item.id === id);
+  const base = {...order, orderId: '990001', displayNumber: '00990001', delivery, shipment};
+  const send = extra => save(pool, normalize({...base, ...extra}));
+  assert.equal(await send({}), 'created');
+  assert.equal((await one('990001')).state, null);
+  assert.equal(await send({state}), 'duplicate');
+  assert.deepEqual((await one('990001')).state, {...state, changed: false});
+  assert.equal(await send({state: {...state, payment: 'received', note: '午後に電話ください\n2行目', overseas: 'US'}}), 'duplicate');
+  assert.deepEqual((await one('990001')).state,
+    {...state, payment: 'received', note: '午後に電話ください\n2行目', overseas: 'US', changed: false});
+  assert.equal(await send({state: {...state, cancelled: true}}), 'duplicate');
+  assert.equal((await one('990001')).state.cancelled, true);
+  assert.equal(await send({amount: '541.00', state}), 'conflict');
+  assert.equal((await one('990001')).state.changed, true);
+  assert.equal(await send({state}), 'duplicate');
+  assert.equal((await one('990001')).state.changed, true);
+  assert.equal(await save(pool, normalize({...base, shipment: {...shipment, address: '変更'}, state})), 'conflict');
+  assert.equal((await listShipments(pool, ['990001']))[0].state.changed, true);
+});
+
+test('MySQL: Welcartで削除した注文は取消になり、未取込なら何も作らない', {skip: !process.env.OMS_TEST_MYSQL}, async t => {
+  const pool = require('mysql2/promise').createPool(process.env.OMS_TEST_MYSQL);
+  t.after(() => pool.end());
+  const gone = id => normalize({version: 1, source: order.source, orderId: id, deleted: true});
+  assert.equal(await save(pool, normalize({...order, orderId: '990002', displayNumber: '00990002'})), 'created');
+  assert.equal(await save(pool, gone('990002')), 'duplicate');
+  assert.equal((await listOrders(pool)).find(item => item.id === '990002').state.cancelled, true);
+  assert.equal(await save(pool, gone('990003')), 'duplicate');
+  assert.equal((await listOrders(pool)).some(item => item.id === '990003'), false);
+});
+
+test('入金などの情報は形を検査する', () => {
+  assert.equal(normalize(order).state, undefined);
+  for (const bad of [{payment: 'paid'}, {cancelled: 'no'}, {note: 'x'.repeat(4001)}, {overseas: 'x'.repeat(11)}]) {
+    assert.throws(() => normalize({...order, state: {...state, ...bad}}), /Invalid/);
+  }
+});
+
+test('保存済みハッシュが壊れている再送は、競合にせずエラーにする', async () => {
+  for (const source_hash of [null, Buffer.alloc(31)]) {
+    let rolledBack = false;
+    const db = {
+      beginTransaction: async () => {}, commit: async () => {}, release: () => {},
+      rollback: async () => { rolledBack = true; },
+      execute: async sql => {
+        if (sql.includes('INSERT INTO orders')) throw Object.assign(new Error('dup'), {code: 'ER_DUP_ENTRY'});
+        return [[{id: 1, source_hash}]];
+      }
+    };
+    await assert.rejects(save({getConnection: async () => db}, normalize(order)), /Invalid stored order hash/);
+    assert.equal(rolledBack, true);
+  }
+});
+
+test('受注一覧の明細は、稼働中の版と同じく商品の選択内容をそのまま返す', async () => {
+  const pool = {execute: async () => [[{
+    channel_order_id: '1002', display_number: '00001002', placed_at: '2026-12-16T00:00:00.000Z',
+    source_line_id: '1', source_sku: 'ASD5-C', product_name: '検証品', quantity: 1,
+    options: '{"注文欄の受付版":"test-version"}'
+  }]]};
+  const [result] = await listOrders(pool);
+  assert.deepEqual(result.lines[0].options, {'注文欄の受付版': 'test-version'});
 });

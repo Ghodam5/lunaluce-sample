@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Luna Luce 検証受注 → OMS v2
  * Description: Hostinger検証店で確定した注文をOMS v2に送信します。
- * Version: 0.4.1
+ * Version: 0.6.0
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -21,6 +21,7 @@ function luna_oms_intake_order( $id ) {
 	$row = $wpdb->get_row(
 		$wpdb->prepare(
 			"SELECT order_date, order_delivery_date, order_delivery_time, order_delivery,
+			 order_status, order_payment_name, order_note,
 			 CAST(order_item_total_price - order_usedpoint + order_discount +
 			 order_shipping_charge + order_cod_fee + order_tax AS DECIMAL(14,2)) AS total
 			 FROM {$wpdb->prefix}usces_order WHERE ID = %d",
@@ -51,7 +52,18 @@ function luna_oms_intake_order( $id ) {
 			'name'        => (string) $line['item_name'],
 			'quantity'    => (int) $quantity,
 			'unitPrice'   => $parts[1] . '.' . str_pad( $parts[2] ?? '', 2, '0' ),
-			'options'     => (object) $line['options'],
+			// Multiple-choice options arrive as arrays; OMS accepts text only.
+			'options'     => (object) array_map(
+				function ( $value ) {
+					// Welcart 1.9.21 returns multiple choices as the stored serialized string.
+					if ( is_string( $value ) && preg_match( '/\Aa:\d+:\{.*\}\z/s', $value ) ) {
+						$list  = @unserialize( $value, array( 'allowed_classes' => false ) );
+						$value = is_array( $list ) ? $list : $value;
+					}
+					return is_array( $value ) ? implode( '、', $value ) : (string) $value;
+				},
+				(array) $line['options']
+			),
 		);
 	}
 
@@ -59,7 +71,8 @@ function luna_oms_intake_order( $id ) {
 	$delivery_time = (string) $row['order_delivery_time'];
 	// Welcart stores this placeholder when the chosen delivery method has no schedule choices.
 	$no_preference = array( '', 'Non-request', __( 'Non-request', 'usces_dual' ), 'There is not a choice.',
-		'指定できません', __( 'There is not a choice.', 'usces' ) );
+		'指定できません', '指定しない', '指定なし', 'Not specified',
+		__( 'There is not a choice.', 'usces' ) );
 	$ship_to = function_exists( 'wel_safe_unserialize' ) ? wel_safe_unserialize( $row['order_delivery'] ) : null;
 	$shipment = null;
 	if ( is_array( $ship_to ) && in_array( $ship_to['country'] ?? 'JP', array( '', 'JP' ), true ) ) {
@@ -78,6 +91,28 @@ function luna_oms_intake_order( $id ) {
 		}
 	}
 
+	// Kept apart from the order contents: these change after the order is placed.
+	$status  = (string) ( $row['order_status'] ?? '' );
+	$payment = 'none';
+	foreach ( array( 'noreceipt' => 'unpaid', 'pending' => 'pending', 'receipted' => 'received' ) as $word => $value ) {
+		if ( false !== strpos( $status, $word ) ) {
+			$payment = $value;
+			break;
+		}
+	}
+	$note = (string) ( $row['order_note'] ?? '' );
+	if ( mb_strlen( $note ) > 3900 ) {
+		$note = mb_substr( $note, 0, 3900 ) . '（続きはWelcartで確認してください）';
+	}
+	$country = is_array( $ship_to ) ? (string) ( $ship_to['country'] ?? '' ) : '';
+	$state   = array(
+		'paymentMethod' => mb_substr( (string) ( $row['order_payment_name'] ?? '' ), 0, 100 ),
+		'payment'       => $payment,
+		'cancelled'     => false !== strpos( $status, 'cancel' ),
+		'note'          => $note,
+		'overseas'      => in_array( $country, array( '', 'JP' ), true ) ? null : mb_substr( $country, 0, 10 ),
+	);
+
 	return array(
 		'version'       => 1,
 		'source'        => wp_parse_url( home_url(), PHP_URL_HOST ),
@@ -92,6 +127,7 @@ function luna_oms_intake_order( $id ) {
 			'time' => in_array( $delivery_time, $no_preference, true ) ? null : $delivery_time,
 		),
 		'shipment'      => $shipment,
+		'state'         => $state,
 	);
 }
 
@@ -106,13 +142,23 @@ function luna_oms_intake_result( $id, &$outcome ) {
 	if ( ! is_string( $token ) || ! preg_match( '/\A[a-f0-9]{64}\z/', $token ) ) {
 		return '連携用のキーが設定されていません。';
 	}
-	if ( false === $wpdb->query( 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' ) ) {
-		return '受注と明細を同じ時点のデータとして読み出せません。';
-	}
-	try {
-		$order = luna_oms_intake_order( $id );
-	} finally {
-		$wpdb->query( 'ROLLBACK' );
+	if ( get_option( 'luna_oms_intake_deleted_' . $id ) ) {
+		$order = array(
+			'version'       => 1,
+			'source'        => wp_parse_url( home_url(), PHP_URL_HOST ),
+			'orderId'       => (string) $id,
+			'displayNumber' => (string) $id,
+			'deleted'       => true,
+		);
+	} else {
+		if ( false === $wpdb->query( 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' ) ) {
+			return '受注と明細を同じ時点のデータとして読み出せません。';
+		}
+		try {
+			$order = luna_oms_intake_order( $id );
+		} finally {
+			$wpdb->query( 'ROLLBACK' );
+		}
 	}
 	$body = wp_json_encode( $order, JSON_UNESCAPED_UNICODE );
 	if ( false === $body ) {
@@ -153,6 +199,56 @@ function luna_oms_intake_job( $id ) {
 	return 'luna_oms_intake_pending_' . $id;
 }
 
+// Keep why an order is still waiting (no order contents), so staff can see it in the admin screen.
+function luna_oms_intake_note( $id, $message ) {
+	$key  = 'luna_oms_intake_note_' . $id;
+	$note = get_option( $key );
+	update_option( $key, array( 'count' => ( is_array( $note ) ? $note['count'] : 0 ) + 1, 'message' => $message, 'at' => time() ), false );
+}
+
+function luna_oms_intake_done( $id ) {
+	delete_option( luna_oms_intake_job( $id ) );
+	delete_option( 'luna_oms_intake_note_' . $id );
+	delete_option( 'luna_oms_intake_deleted_' . $id );
+}
+
+// Send the order again after it was changed, paid or cancelled in Welcart.
+function luna_oms_intake_requeue( $id ) {
+	$id = absint( $id );
+	if ( luna_oms_intake_test_site() && $id > 1001 ) {
+		update_option( luna_oms_intake_job( $id ), time(), false );
+	}
+}
+
+function luna_oms_intake_removed( $id ) {
+	$id = absint( $id );
+	if ( luna_oms_intake_test_site() && $id > 1001 ) {
+		update_option( 'luna_oms_intake_deleted_' . $id, 1, false );
+		luna_oms_intake_requeue( $id );
+	}
+}
+
+function luna_oms_intake_waiting() {
+	global $wpdb;
+	$prefix = 'luna_oms_intake_pending_';
+	$rows   = $wpdb->get_results( $wpdb->prepare(
+		"SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_id",
+		$wpdb->esc_like( $prefix ) . '%'
+	) );
+	$waiting = array();
+	foreach ( $rows as $row ) {
+		$id   = absint( substr( $row->option_name, strlen( $prefix ) ) );
+		$note = get_option( 'luna_oms_intake_note_' . $id );
+		$waiting[] = array(
+			'id'      => $id,
+			'held'    => 'conflict' === $row->option_value,
+			'count'   => is_array( $note ) ? $note['count'] : 0,
+			'message' => is_array( $note ) ? $note['message'] : 'まだ送信していません。',
+		);
+	}
+	return $waiting;
+}
+
 add_action( 'usces_action_reg_orderdata', function ( $args ) {
 	if ( ! luna_oms_intake_test_site() ) {
 		return;
@@ -162,6 +258,18 @@ add_action( 'usces_action_reg_orderdata', function ( $args ) {
 		add_option( luna_oms_intake_job( $id ), time(), '', false );
 	}
 } );
+
+add_action( 'usces_action_update_orderdata', function ( $order ) {
+	luna_oms_intake_requeue( $order->ID ?? 0 );
+} );
+add_action( 'usces_action_collective_order_reciept_each', 'luna_oms_intake_requeue' );
+add_action( 'usces_action_collective_order_status_each', 'luna_oms_intake_requeue' );
+add_action( 'usces_action_collective_order_delete_each', 'luna_oms_intake_removed' );
+add_action( 'usces_action_del_orderdata', function ( $order, $args = array() ) {
+	if ( ! empty( $args['res'] ) ) {
+		luna_oms_intake_removed( $args['ID'] ?? 0 );
+	}
+}, 10, 2 );
 
 add_filter( 'cron_schedules', function ( $schedules ) {
 	$schedules['luna_oms_intake_minute'] = array( 'interval' => 60, 'display' => 'Luna Luce OMS受注連携' );
@@ -192,16 +300,27 @@ add_action( 'luna_oms_intake_drain', function () {
 		if ( $id <= 1001 || $job !== luna_oms_intake_job( $id ) ) {
 			continue;
 		}
-		update_option( $job, time() + 180, false );
+		$lease = time() + 180;
+		update_option( $job, $lease, false );
 		try {
-			luna_oms_intake_result( $id, $outcome );
+			$message = luna_oms_intake_result( $id, $outcome );
+			// Only finish the job if nothing changed the order while it was being sent.
+			$unchanged = array( 'option_name' => $job, 'option_value' => $lease );
 			if ( 'stored' === $outcome ) {
-				delete_option( $job );
-			} elseif ( 'conflict' === $outcome ) {
-				update_option( $job, 'conflict', false );
+				if ( $wpdb->delete( $wpdb->options, $unchanged ) ) {
+					wp_cache_delete( $job, 'options' );
+					luna_oms_intake_done( $id );
+				}
+			} else {
+				luna_oms_intake_note( $id, $message );
+				if ( 'conflict' === $outcome ) {
+					$wpdb->update( $wpdb->options, array( 'option_value' => 'conflict' ), $unchanged );
+					wp_cache_delete( $job, 'options' );
+				}
 			}
 		} catch ( Throwable $error ) {
-			// Keep the job for the next attempt without logging order contents.
+			// Keep the job for the next attempt. Only our own messages are safe to keep.
+			luna_oms_intake_note( $id, $error instanceof RuntimeException ? $error->getMessage() : '受注を読み出せませんでした。' );
 		}
 	}
 } );
@@ -230,7 +349,7 @@ add_action( 'admin_menu', function () {
 					$id = absint( $_POST['luna_oms_order_id'] ?? 0 );
 					$message = luna_oms_intake_result( $id, $outcome );
 					if ( 'stored' === $outcome ) {
-						delete_option( luna_oms_intake_job( $id ) );
+						luna_oms_intake_done( $id );
 					}
 				} catch ( RuntimeException $error ) {
 					$message = $error->getMessage();
@@ -239,6 +358,15 @@ add_action( 'admin_menu', function () {
 				}
 			}
 			echo '<p role="status">' . esc_html( $message ) . '</p>';
+		}
+		$waiting = luna_oms_intake_waiting();
+		echo '<h2>OMSに入っていない注文：' . count( $waiting ) . '件</h2>';
+		if ( $waiting ) {
+			echo '<table class="widefat"><thead><tr><th>注文ID</th><th>状態</th><th>試した回数</th><th>理由</th></tr></thead><tbody>';
+			foreach ( $waiting as $row ) {
+				echo '<tr><td>' . (int) $row['id'] . '</td><td>' . ( $row['held'] ? '保留（内容が違う）' : '自動で再送中' ) . '</td><td>' . (int) $row['count'] . '</td><td>' . esc_html( $row['message'] ) . '</td></tr>';
+			}
+			echo '</tbody></table>';
 		}
 		if ( ! defined( 'LUNA_OMS_INTAKE_TOKEN' ) ) {
 			echo '<form method="post"><label for="luna-oms-intake-key">受注連携キー</label> ';

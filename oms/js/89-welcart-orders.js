@@ -81,6 +81,25 @@ function visibleWelcartOrders() {
   });
 }
 
+// Why an order must not be shipped yet. The same list is checked when the shipping CSV is made.
+function welcartHolds(state) {
+  if (!state) return ['入金・取消の情報が未取込です。Welcartから再送してください'];
+  return [
+    state.cancelled && 'キャンセルされた注文です',
+    state.changed && '受付の後に内容が訂正されています。Welcartで確認してください',
+    ['unpaid', 'pending'].includes(state.payment) && '入金が確認できていません',
+    state.overseas && '海外宛てのため手動で対応してください'
+  ].filter(Boolean);
+}
+
+function welcartHoldNotice(order) {
+  const holds = welcartHolds(order.state);
+  const note = order.state?.note?.trim();
+  return (holds.length ? '<p class="hint" role="status"><strong>出荷できません：' +
+      escapeHtml(holds.join('／')) + '</strong></p>' : '') +
+    (note ? '<p><b>備考（要確認）</b><br><span style="white-space:pre-wrap">' + escapeHtml(note) + '</span></p>' : '');
+}
+
 function renderWelcartOrder(order) {
   if (order.printOnly) {
     const lines = order.lines.map(line => '<div class="field"><span>数量・印刷する文字</span><strong style="white-space:pre-wrap">' +
@@ -114,7 +133,7 @@ function renderWelcartOrder(order) {
     escapeHtml(order.number) + ' を選択" data-action="toggle-welcart" data-id="' + escapeHtml(order.id) + '"' +
     (welcartSelection.has(order.id) ? ' checked' : '') + '></label>' +
     '<button type="button" class="open" data-action="open-welcart" data-id="' + escapeHtml(order.id) + '">名入れ詳細</button></div>' +
-    '<div class="fields"><div class="field"><span>販路 / 注文番号</span><strong>' +
+    welcartHoldNotice(order) + '<div class="fields"><div class="field"><span>販路 / 注文番号</span><strong>' +
     '<span class="badge ch-WELCART">自社Welcart</span><br>' + escapeHtml(order.number) +
     '</strong></div>' + delivery + lines + '</div></article>';
 }
@@ -139,7 +158,7 @@ function welcartWorkOrder(order) {
   }).join('');
   return '<div class="wo-head"><div><p class="wo-title">制作指示書</p><p class="wo-id">自社Welcart　注文 ' +
     escapeHtml(order.number) + '　' + order.lines.length + '明細</p></div></div>' +
-    (date ? '<p>到着希望日時　' + escapeHtml(date) + '</p>' : '') + sections;
+    welcartHoldNotice(order) + (date ? '<p>到着希望日時　' + escapeHtml(date) + '</p>' : '') + sections;
 }
 
 function openWelcartDetails(id) {
@@ -270,6 +289,8 @@ function welcartShippingCsv(orders, shipments, b2 = false) {
     return '"' + safe.replace(/"/g, '""') + '"';
   };
   const byId = new Map(shipments.map(item => [item.id, item.destination]));
+  // The server's answer is newer than the list on screen.
+  const states = new Map(shipments.map(item => [item.id, item.state]));
   const header = ['注文番号', 'お届け先郵便番号', 'お届け先住所', '建物名', 'お届け先名称', 'お届け先電話番号',
     '品名', '到着希望日', '配送時間帯'];
   if (b2) {
@@ -279,6 +300,8 @@ function welcartShippingCsv(orders, shipments, b2 = false) {
     header[8] = '配達時間帯';
   }
   const rows = orders.map(order => {
+    const holds = welcartHolds(states.get(order.id));
+    if (holds.length) throw new Error('注文 ' + order.number + ' は出荷できません：' + holds.join('／'));
     const ship = byId.get(order.id);
     if (!ship) throw new Error('注文 ' + order.number + ' の配送先が未取込です。Welcartから再送してください。');
     if (b2 && (!/^\d{1,20}$/.test(order.number) || !ship.postalCode || !ship.address || !ship.name || !ship.phone)) {
