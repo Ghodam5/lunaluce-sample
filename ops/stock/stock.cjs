@@ -485,8 +485,8 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   // --- 打ち間違いの訂正：誰でも申請でき、確定はスーパーユーザー（OMSの管理者）だけ ---
   // 誰が何をできるかはログイン名で決める（permissions.cjs）。
   const permissions = createPermissions(db, { at, fail, tx });
-  // 発注した数を減らす訂正は「発注済み」を取り消すので、申請した本人では確定できない。
-  const needsAnother = (c) => c.kind === 'order' && JSON.parse(c.after).quantity < JSON.parse(c.before).quantity;
+  // 発注の数の訂正は、増やすのも減らすのも、申請した本人では確定できない（多い発注の承認を避けられないように）。
+  const needsAnother = (c) => c.kind === 'order';
   const original = (owner, run) => db.prepare("SELECT * FROM uses WHERE order_id = ? AND run = ? AND kind IN ('made','fail','order')").get(owner, run);
   // value は直した後の数。made は { 商品番号: 数 }、fail と order は数。0 は「なかった」。
   function requestCorrection({ owner, run, value, reason, by } = {}) {
@@ -568,7 +568,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       let note = '';
       const done = (status) => db.prepare('UPDATE corrections SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(status, by, at(), note, c.id);
       if (!approve) { done('rejected'); return true; } // 却下（取り下げ）は本人でもできる
-      if (needsAnother(c) && c.requested_by === by) fail('「発注済み」を取り消す訂正は、申請した本人では確定できません。別のスーパーユーザーが確定するまで保留です');
+      if (needsAnother(c) && c.requested_by === by) fail('発注の数の訂正は、申請した本人では確定できません。別のスーパーユーザーが確定するまで保留です');
       const record = original(c.owner, c.run);
       if (JSON.stringify(effective(record)) !== c.before) fail('申請の後に記録が変わっています。却下して、申請し直してください');
       const before = JSON.parse(c.before);

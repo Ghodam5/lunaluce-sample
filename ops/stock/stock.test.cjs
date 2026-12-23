@@ -423,6 +423,17 @@ test('基本の作業はアカウントごとに外せる', (t) => {
   assert.throws(() => s.store.submitCount({ [s.m('SEAL').id]: 1 }, { reason: 'x', by: 'hanako' }), /権限/);
 });
 
+test('発注の数を増やす訂正も本人では確定できない', (t) => {
+  const s = setup(t);
+  pressed(s);
+  const id = orderFix(s, 'super1', 900);
+  assert.equal(s.store.corrections()[0].needsAnother, true);
+  assert.throws(() => s.store.decideCorrection(id, boss), /本人では確定できません/);
+  assert.equal(s.m('SWEETS').onOrder, 10);
+  assert.equal(s.store.decideCorrection(id, { by: 'super2', role: 'admin', approve: true }), true);
+  assert.equal(s.m('SWEETS').onOrder, 900);
+});
+
 test('訂正：棚卸しで数えた後は棚を動かさない。却下は何も変えない', (t) => {
   const s = setup(t);
   s.order('A', 'r-clock-01', 2);
