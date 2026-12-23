@@ -501,3 +501,7 @@
  .td-hero-arch .td-lead{font-size:14px;line-height:1.8;letter-spacing:.04em;margin:0 0 14px}
  .td-hero-arch .td-btn{padding:13px 30px}
 }
+/* ブラウン版トップの大カテゴリ入口は、デスクトップでは既存ナビに任せる。 */
+@media (min-width: 1024px) {
+  .td-mobile-category-links { display: none; }
+}

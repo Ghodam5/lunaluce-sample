@@ -527,6 +527,7 @@
     "pageScripts": "<script src=\"seal-preview-data.js?v={{version}}\"></script><script src=\"name-preview.js?v={{version}}\"></script>"
   },
   "top-design.html": {
+    "mobileCategoryLinks": true,
     "campaign": true,
     "features": true,
     "headerOpen": "<header class=\"hd\">",

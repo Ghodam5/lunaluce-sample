@@ -18,6 +18,8 @@ test('公開用は見本の印・index.html・http:// が無く、検索に出�
   a.ok(!/sample-bar|data-td-tweaks|noindex/.test(top));
   a.match(top, /<title>名入れプチギフトが10個から｜結婚式・引き菓子の通販 ルナルーチェ<\/title>/);
   a.match(top, /<link rel="canonical" href="https:\/\/www\.luna-luce\.jp\/">/);
+  a.doesNotMatch(top, /luna_oms_hostinger_reviews/);
+  a.match(top, /td-mobile-category-links/);
   a.equal((top.match(/<h1[\s>]/g) || []).length, 1);
   a.ok(R.EXCLUDE_PAGES.has('index.html'));
   const cart = fs.readFileSync(path.join(root, 'sample-cart.html'), 'utf8');

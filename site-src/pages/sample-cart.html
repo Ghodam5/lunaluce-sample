@@ -57,8 +57,8 @@
   </div></div>
 </div>
 <div class="biko"><label for="wbiko">備考欄（ご要望・お問い合わせなど）</label><p>商品別の熨斗・包装のご指定も、こちらに記入できます。</p><textarea id="wbiko" rows="4" placeholder="試験用のご要望を入力"></textarea></div></div></div>
-<aside class="total" id="cart-summary" aria-live="polite"><div class="sum"><span>合計（税込）</span><span id="tot"></span></div><div id="nfee"></div><div class="calc"><div class="ship"><span id="tbar"></span></div><div class="ship-t" id="tship"></div><p>{{storeFreeBasis}}{{storeFree}}円以上で送料無料</p></div><!--sample-only--><button class="btn co" type="button" id="welcart-transfer" hidden disabled>Welcartで購入手続きへ</button><p id="welcart-transfer-status" class="note" role="status"></p><!--/sample-only--><button class="btn co" type="button" id="check-order">入力内容を確認する（試験）</button><div id="order-check" hidden></div><p class="note">送料の確定・注文送信は行いません。</p></aside></div>
-<div class="sample-trial-links"><a href="category.html?g=all">商品一覧へ戻る</a><a href="category.html?g=all&n=1">名入れできる商品を選ぶ</a><a href="item.html?id=58190">GOEN PBで名入れを試す</a></div></section><p style="margin:20px 0"><a class="btn co" style="max-width:100%;white-space:normal;text-align:center" href="checkout.html">お届け先・お支払いの確認へ（送信停止中）</a></p></main>{{> footer}}{{> bottom}}<script>
+<aside class="total" id="cart-summary" aria-live="polite"><div class="sum"><span>合計（税込）</span><span id="tot"></span></div><div id="nfee"></div><div class="calc"><div class="ship"><span id="tbar"></span></div><div class="ship-t" id="tship"></div><p>{{storeFreeBasis}}{{storeFree}}円以上で送料無料</p></div><!--sample-only--><button class="btn co" type="button" id="welcart-transfer" hidden disabled>Welcartで購入手続きへ</button><p id="welcart-transfer-status" class="note" role="status"></p><!--/sample-only--><button class="btn co" type="button" id="check-order">入力内容を確認する（試験）</button><div id="order-check" hidden></div><p class="note" data-sample-cart-notice>送料の確定・注文送信は行いません。</p></aside></div>
+<div class="sample-trial-links"><a href="category.html?g=all">商品一覧へ戻る</a><a href="category.html?g=all&n=1">名入れできる商品を選ぶ</a><a href="item.html?id=58190">GOEN PBで名入れを試す</a></div></section><p style="margin:20px 0" data-sample-cart-checkout><a class="btn co" style="max-width:100%;white-space:normal;text-align:center" href="checkout.html">お届け先・お支払いの確認へ（送信停止中）</a></p></main>{{> footer}}{{> bottom}}<script>
 document.querySelectorAll('[data-open-menu]').forEach(b=>b.addEventListener('click',()=>document.body.classList.add('menu-open')));
 document.querySelectorAll('[data-close-menu]').forEach(b=>b.addEventListener('click',()=>document.body.classList.remove('menu-open')));
 document.querySelectorAll('.acc>button').forEach(b=>b.addEventListener('click',()=>b.parentElement.classList.toggle('open')));
@@ -133,6 +133,12 @@ if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fit);})();
 </script><script src="data.js?v={{version}}"></script><script src="feature-data.js?v={{version}}"></script><script src="product-data.js?v={{version}}"></script><!--sample-only--><script>
  if (location.origin === 'https://methodic-ivory-capybara-47.hostingersite.com' &&
      location.pathname === '/renewal-options-qa/sample-cart.html') {
+   document.title = 'お買い物カート｜ルナルーチェ';
+   document.querySelector('.page-h h1').textContent = 'お買い物カート';
+   document.querySelector('.demo-notice strong').textContent = 'Welcart検証店';
+   document.querySelector('.demo-notice p').textContent = '架空の情報でテスト注文できます。送料・お支払い方法はWelcartで確認してください。';
+   document.querySelector('[data-sample-cart-notice]').hidden = true;
+   document.querySelector('[data-sample-cart-checkout]').hidden = true;
    document.write('<script src="/?luna_oms_hostinger_catalog=1"><\/script>');
  }
  </script><!--/sample-only--><script src="catalog.js?v={{version}}"></script><script src="catico.js?v={{version}}"></script><script src="hscroll.js?v={{version}}"></script><script src="campaign-data.js?v={{version}}"></script><script src="campaign-rules.js?v={{version}}"></script><script src="demo-cart.js?v={{version}}"></script><script src="product-options.js?v={{version}}"></script><script src="order-form.js?v={{version}}"></script><!--sample-only--><script src="welcart-cart-handoff-weightdoll20.js?v={{version}}"></script><!--/sample-only--><script src="cart-page.js?v={{version}}"></script><script src="header-scroll.js?v={{version}}"></script>{{> notes-script}}{{> share-script}}{{> services-script}}</body></html>

@@ -121,7 +121,17 @@ function fit(){const show=tb&&getComputedStyle(tb).display!=='none';
 fit();window.addEventListener('load',fit);window.addEventListener('resize',fit);
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fit);})();
 </script><script>
-</script><script src="swipe.js?v=109"></script><script src="catico.js?v=109"></script><script src="hscroll.js?v=109"></script><script src="data.js?v=109"></script><script src="feature-data.js?v=109"></script><script src="product-data.js?v=109"></script><script src="shop-connect.js?v=109"></script><script src="catalog.js?v=109"></script><script src="shop-connect-listing.js?v=109"></script><script src="campaign-data.js?v=109"></script><script src="campaign-rules.js?v=109"></script><script src="demo-cart.js?v=109"></script><script src="order-form.js?v=109"></script><script src="product-detail-data.js?v=109"></script><script src="photo-viewer.js?v=109"></script><script src="product-detail.js?v=109"></script><script src="notice-templates-data.js?v=109"></script><script src="product-layout-data.js?v=109"></script><script src="site-texts-data.js?v=109"></script><script src="product-options.js?v=109"></script><script src="item-page.js?v=109&amp;ship=3980incl-r1"></script><script src="product-gallery-follow.js?v=109"></script><script src="header-scroll.js?v=109"></script><script src="notes-resize.js?v=109"></script><script src="page-share.js?v=109"></script>
+</script><script src="swipe.js?v=109"></script><script src="catico.js?v=109"></script><script src="hscroll.js?v=109"></script><script src="data.js?v=109"></script><script src="feature-data.js?v=109"></script><script src="product-data.js?v=109"></script><script src="shop-connect.js?v=109"></script><script src="catalog.js?v=109"></script><script src="shop-connect-listing.js?v=109"></script><script src="campaign-data.js?v=109"></script><script src="campaign-rules.js?v=109"></script><script src="demo-cart.js?v=109"></script><script src="order-form.js?v=109"></script><script src="product-detail-data.js?v=109"></script><script src="photo-viewer.js?v=109"></script><script src="product-detail.js?v=109"></script><script src="notice-templates-data.js?v=109"></script><script src="product-layout-data.js?v=109"></script><script src="site-texts-data.js?v=109"></script><script src="product-options.js?v=109"></script><script src="item-page.js?v=109&amp;ship=3980incl-r1"></script><script>
+ const minimumQuantityProduct = new URLSearchParams(location.search).get('id');
+ if (['69406', '70670'].includes(minimumQuantityProduct)) {
+   const quantity = document.querySelector('#product-buy #qq');
+   const product = window.ShopCatalog?.get(minimumQuantityProduct);
+   if (quantity && product) {
+     quantity.min = product.minq;
+     document.querySelector('#use-minimum')?.click();
+   }
+ }
+ </script><script src="product-gallery-follow.js?v=109"></script><script src="header-scroll.js?v=109"></script><script src="notes-resize.js?v=109"></script><script src="page-share.js?v=109"></script>
 <script src="site-services-ui.js?v=109"></script>
 <script src="rail-controls.js?v=109"></script>
 
