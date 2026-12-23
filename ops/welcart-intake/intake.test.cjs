@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {once} = require('node:events');
-const {makeServer, normalize, save, listOrders, listShipments} = require('./intake.cjs');
+const {makeServer, normalize, save, listOrders, listShipments, listHolds} = require('./intake.cjs');
 
 const token = 'a'.repeat(64);
 const delivery = {date: '2026-12-27', time: '16時〜18時'};
@@ -207,4 +207,39 @@ test('受注一覧の明細は、稼働中の版と同じく商品の選択内�
   }]]};
   const [result] = await listOrders(pool);
   assert.deepEqual(result.lines[0].options, {'注文欄の受付版': 'test-version'});
+});
+
+test('作業員向けの確認は、止める理由の印だけを返し、個人情報を返さない', async t => {
+  const asked = [];
+  const server = makeServer('a'.repeat(64), async () => 'created', async () => ['all'], async () => false,
+    async () => [], async numbers => { asked.push(numbers); return [{number: numbers[0], known: true, cancelled: true, changed: false, unpaid: false}]; },
+    async cookie => cookie === 's=worker');
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/welcart-intake/v1/orders`;
+  const get = (query, cookie) => fetch(url + query, {headers: {cookie}});
+  const ok = await get('?holds=00001015', 's=worker');
+  assert.equal(ok.status, 200);
+  assert.deepEqual((await ok.json()).holds, [{number: '00001015', known: true, cancelled: true, changed: false, unpaid: false}]);
+  assert.equal((await get('?holds=00001015', 's=none')).status, 403);
+  assert.equal((await get('?holds=abc', 's=worker')).status, 400);
+  assert.equal((await get('', 's=worker')).status, 403);
+  assert.equal((await get('?shipping=1015', 's=worker')).status, 403);
+  assert.deepEqual(asked, [['00001015']]);
+});
+
+test('MySQL: 注文番号ごとの取消・訂正・未入金を返す', {skip: !process.env.OMS_TEST_MYSQL}, async t => {
+  const pool = require('mysql2/promise').createPool(process.env.OMS_TEST_MYSQL);
+  t.after(() => pool.end());
+  const put = (id, extra) => save(pool, normalize({...order, orderId: id, displayNumber: '00' + id, ...extra}));
+  await put('990011', {state: {...state, cancelled: true}});
+  await put('990012', {state: {...state, payment: 'received'}});
+  await put('990013', {});
+  const rows = await listHolds(pool, ['00990011', '00990012', '00990013', '00999999']);
+  assert.deepEqual(rows.sort((a, b) => a.number.localeCompare(b.number)), [
+    {number: '00990011', known: true, cancelled: true, changed: false, unpaid: true},
+    {number: '00990012', known: true, cancelled: false, changed: false, unpaid: false},
+    {number: '00990013', known: false, cancelled: false, changed: false, unpaid: false}
+  ]);
 });

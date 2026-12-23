@@ -332,6 +332,11 @@ function openLabelSheet(orders, initialKind = 'seal') {
     showToast('担当注文と通常注文を同時に印刷できません。選び直してください。');
     return;
   }
+  const stopped = orders.find(order => welcartMakingStops(order).length);
+  if (stopped) {
+    showToast('注文 ' + stopped.number + ' は作らないでください：' + welcartMakingStops(stopped).join('／'));
+    return;
+  }
   const dialog = document.createElement('dialog');
   dialog.className = 'sheet-dialog';
   dialog.setAttribute('aria-label', 'シール・サンクスカードの面付け印刷');
@@ -747,14 +752,24 @@ function openLabelSheet(orders, initialKind = 'seal') {
         setBusy(true);
         status.textContent = '担当注文の最新内容を確認しています。';
         const numbers = orders.map(order => order.number);
+        const stopIfHeld = list => {
+          const held = list.find(order => welcartMakingStops(order).length);
+          if (held) throw new Error('注文 ' + held.number + ' は作らないでください：' + welcartMakingStops(held).join('／'));
+        };
         const fetchLines = async () => {
-          if (!assigned) return printSheetLines(await freshWelcartOrders(orders));
+          if (!assigned) {
+            const fresh = await freshWelcartOrders(orders);
+            stopIfHeld(fresh.map(order => state.welcartOrders.find(item => item.number === order.number) || order));
+            return printSheetLines(fresh);
+          }
           const { orders: current } = await workApi('GET', '/print-assignments');
           const available = new Map(current.map(order => [order.number, order]));
           if (numbers.some(number => !available.has(number))) {
             throw new Error('担当注文が変わりました。受注一覧から選び直してください。');
           }
-          return printSheetLines(numbers.map(number => available.get(number)));
+          const latest = numbers.map(number => available.get(number));
+          stopIfHeld(await loadWelcartHolds(latest));
+          return printSheetLines(latest);
         };
         lines = await fetchLines();
         let signature = JSON.stringify(lines);

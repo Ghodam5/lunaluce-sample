@@ -283,28 +283,59 @@ async function listShipments(pool, ids) {
   return rows.map(row => ({id: row.channel_order_id, destination: row.destination, state: readState(row)}));
 }
 
-async function canViewOrders(cookie) {
-  if (!cookie) return false;
+// Only the flags that stop production: no names, addresses or notes, so workers may read them.
+async function listHolds(pool, numbers) {
+  const [rows] = await pool.execute(`
+    SELECT o.display_number, w.payment, w.cancelled, w.changed
+    FROM orders o LEFT JOIN welcart_order_state w ON w.order_id = o.id
+    WHERE o.channel = 'WELCART' AND o.source_site = ?
+      AND o.display_number IN (${numbers.map(() => '?').join(',')})`, [source, ...numbers]);
+  return rows.map(row => ({
+    number: row.display_number, known: row.payment != null, cancelled: Boolean(row.cancelled),
+    changed: Boolean(row.changed), unpaid: ['unpaid', 'pending'].includes(row.payment)
+  }));
+}
+
+async function loggedInRole(cookie) {
+  if (!cookie) return null;
   const response = await fetch('http://oms-v2-app-1:8080/auth/api/me', {
     headers: {cookie}, redirect: 'manual', signal: AbortSignal.timeout(4000)
   });
-  if (!response.ok) return false;
+  if (!response.ok) return null;
   const auth = await response.json();
-  return auth.ok === true && auth.me?.active === true && ['admin', 'staff'].includes(auth.me.role);
+  return auth.ok === true && auth.me?.active === true ? auth.me.role : null;
 }
 
-function makeServer(token, persist, viewOrders, authorize = canViewOrders, viewShipments) {
+async function canViewOrders(cookie) {
+  return ['admin', 'staff'].includes(await loggedInRole(cookie));
+}
+
+async function canViewHolds(cookie) {
+  return ['admin', 'staff', 'worker'].includes(await loggedInRole(cookie));
+}
+
+function makeServer(token, persist, viewOrders, authorize = canViewOrders, viewShipments,
+  viewHolds, authorizeHolds = canViewHolds) {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid intake token configuration');
   const secret = createHash('sha256').update('Bearer ' + token).digest();
   return createServer({requestTimeout: 15000, headersTimeout: 8000}, async (req, res) => {
-    function reply(status, result, orders, shipments) {
+    function reply(status, result, orders, shipments, holds) {
       res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
-      res.end(JSON.stringify({result, orders, shipments}));
+      res.end(JSON.stringify({result, orders, shipments, holds}));
     }
     const [path, query] = req.url.split('?');
     if (path !== intakePath || (query !== undefined && req.method !== 'GET')) return reply(404, 'not_found');
     if (req.method === 'GET' && viewOrders) {
       try {
+        const numbers = new URLSearchParams(query || '').get('holds')?.split(',');
+        if (numbers) {
+          if (!viewHolds) return reply(404, 'not_found');
+          if (!await authorizeHolds(req.headers.cookie)) return reply(403, 'forbidden');
+          if (numbers.length > 100 || numbers.some(number => !/^\d{1,20}$/.test(number))) {
+            return reply(400, 'invalid_order_ids');
+          }
+          return reply(200, 'ok', undefined, undefined, await viewHolds(numbers));
+        }
         if (!await authorize(req.headers.cookie)) return reply(403, 'forbidden');
         if (query !== undefined) {
           if (!viewShipments) return reply(404, 'not_found');
@@ -366,7 +397,7 @@ if (require.main === module) {
   });
   const token = readFileSync('/run/secrets/intake_token', 'utf8').trim();
   makeServer(token, order => save(pool, order), () => listOrders(pool), canViewOrders,
-    ids => listShipments(pool, ids)).listen(8080, '0.0.0.0');
+    ids => listShipments(pool, ids), numbers => listHolds(pool, numbers)).listen(8080, '0.0.0.0');
 }
 
-module.exports = {makeServer, normalize, save, listOrders, listShipments};
+module.exports = {makeServer, normalize, save, listOrders, listShipments, listHolds};

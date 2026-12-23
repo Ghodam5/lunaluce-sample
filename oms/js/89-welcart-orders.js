@@ -92,6 +92,42 @@ function welcartHolds(state) {
   ].filter(Boolean);
 }
 
+// What must not be made. Workers only get flags (no order details), so an unanswered check stops them.
+function welcartMakingStops(order) {
+  if (order.printOnly && !order.hold?.known) return ['キャンセルの確認ができません。管理者に確認してください'];
+  const flags = order.printOnly ? order.hold : order.state;
+  return [
+    flags?.cancelled && 'キャンセルされた注文です',
+    flags?.changed && '内容が訂正されています。管理者に確認してください'
+  ].filter(Boolean);
+}
+
+function withWelcartHolds(orders, holds) {
+  const byNumber = new Map(holds.map(hold => [hold.number, hold]));
+  return orders.map(order => ({ ...order, hold: byNumber.get(order.number) }));
+}
+
+async function loadWelcartHolds(orders) {
+  if (!orders.length) return orders;
+  try {
+    const response = await fetch('/welcart-intake/v1/orders?' +
+      new URLSearchParams({holds: orders.map(order => order.number).join(',')}), {
+      credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) throw new Error('Cannot check holds');
+    return withWelcartHolds(orders, (await response.json()).holds);
+  } catch {
+    return withWelcartHolds(orders, []);
+  }
+}
+
+function welcartMakingNotice(order) {
+  const stops = welcartMakingStops(order);
+  return (stops.length ? '<p class="hint" role="status"><strong>作らないでください：' +
+      escapeHtml(stops.join('／')) + '</strong></p>' : '') +
+    (!stops.length && order.hold?.unpaid ? '<p class="hint" role="status">入金が未確認の注文です</p>' : '');
+}
+
 function welcartHoldNotice(order) {
   const holds = welcartHolds(order.state);
   const note = order.state?.note?.trim();
@@ -108,7 +144,7 @@ function renderWelcartOrder(order) {
       '<div class="card-bar"><label class="check">選択<input type="checkbox" aria-label="注文 ' +
       escapeHtml(order.number) + ' を選択" data-action="toggle-welcart" data-id="' + escapeHtml(order.id) + '"' +
       (welcartSelection.has(order.id) ? ' checked' : '') + '></label></div>' +
-      '<div class="fields"><div class="field"><span>注文番号</span><strong><span class="badge ch-WELCART">自社Welcart・印刷用</span><br>' +
+      welcartMakingNotice(order) + '<div class="fields"><div class="field"><span>注文番号</span><strong><span class="badge ch-WELCART">自社Welcart・印刷用</span><br>' +
       escapeHtml(order.number) + '</strong></div>' + lines + '</div></article>';
   }
   const requested = [order.delivery?.date, order.delivery?.time].filter(Boolean).join(' ');
@@ -402,7 +438,7 @@ async function startWelcartOrders() {
           const result = await assigned.json();
           if (result.ok !== true || !Array.isArray(result.orders)) throw new Error('Invalid assignment response');
           state.assignedWelcart = true;
-          state.welcartOrders = result.orders;
+          state.welcartOrders = await loadWelcartHolds(result.orders);
           state.welcartNotice = '<p class="hint">担当のWelcart受注です。注文を選ぶと共通用紙で面付け印刷できます。</p>' +
             (result.blocked ? '<p class="hint" role="status">明細を照合できない担当注文があります。管理者に担当の再登録を依頼してください。</p>' : '');
         }
