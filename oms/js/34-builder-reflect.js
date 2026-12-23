@@ -88,7 +88,8 @@
       const d = new Date(iso);
       if (!Number.isFinite(d.getTime())) return '';
       const p = function (n) { return String(n).padStart(2, '0'); };
-      return d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+      const j = new Date(d.getTime() + 9 * 3600000); // 日本時間
+      return j.getUTCFullYear() + '/' + p(j.getUTCMonth() + 1) + '/' + p(j.getUTCDate()) + ' ' + p(j.getUTCHours()) + ':' + p(j.getUTCMinutes());
     }
     function reflectDestDiff(dest, snap) {
       const log = reflectLog();

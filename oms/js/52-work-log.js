@@ -189,7 +189,7 @@
     function workTime(iso) {
       if (!iso) return '';
       const d = new Date(iso);
-      return d.toLocaleString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+      return d.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
     }
     // 作業ログの表（受注明細と「9 作業ログ」タブで使う）
     function workLogTable(entries, withOrder) {

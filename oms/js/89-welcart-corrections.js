@@ -76,7 +76,8 @@ function welcartCorrectionHtml(detail) {
       const value = editable => ['destination', 'delivery', 'memo'].includes(item.field) && editable !== null ?
         welcartValueText(item.field, editable) : '';
       const route = welcartRoutes.find(([key]) => key === item.route)?.[1];
-      return '<li style="white-space:pre-wrap">' + escapeHtml(item.at.replace('T', ' ') + ' UTC　' + item.by + '　' +
+      return '<li style="white-space:pre-wrap">' + escapeHtml(new Date(item.at + 'Z').toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit',
+        day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false}) + '（日本時間）　' + item.by + '　' +
         (welcartFixLabels[item.field] || item.field) + (route ? '（' + route + '）' : '') + (item.note ? '　' + item.note : '') +
         (['destination', 'delivery', 'memo'].includes(item.field) ? '\n' + (value(item.before) || 'なし') + '\n→ ' +
           (value(item.after) || 'Welcartの内容に戻す') : '')) + '</li>';

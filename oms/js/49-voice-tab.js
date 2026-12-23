@@ -43,7 +43,7 @@
       const add = v.adding ? '<section class="vo-box vo-add"><h3>手で入れる</h3>' +
         '<div class="vo-grid"><label>受け口 <select data-f="src">' + voiceOpts(srcs, srcs[0] && srcs[0].id) + '</select></label>' +
         '<label>種類 <select data-f="kind">' + voiceOpts(VOICE_KINDS, 'question') + '</select></label>' +
-        '<label>日付 <input type="date" data-f="at" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
+        '<label>日付 <input type="date" data-f="at" value="' + new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) + '"></label>' +
         '<label>評価（口コミのとき） <select data-f="rating"><option value="">なし</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label>' +
         '<label>商品コード（任意） <input type="text" data-f="product" maxlength="40"></label>' +
         '<label>注文番号（任意） <input type="text" data-f="order" maxlength="40"></label>' +
