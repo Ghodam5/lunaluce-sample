@@ -86,7 +86,7 @@ function welcartHolds(state) {
   if (!state) return ['入金・取消の情報が未取込です。Welcartから再送してください'];
   return [
     state.cancelled && 'キャンセルされた注文です',
-    state.changed && '受付の後に内容が訂正されています。Welcartで確認してください',
+    state.changed && '受付の後に内容の訂正が届いています。「詳細・修正」で確認してください',
     ['unpaid', 'pending'].includes(state.payment) && '入金が確認できていません',
     state.overseas && '海外宛てのため手動で対応してください'
   ].filter(Boolean);
@@ -98,7 +98,8 @@ function welcartMakingStops(order) {
   const flags = order.printOnly ? order.hold : order.state;
   return [
     flags?.cancelled && 'キャンセルされた注文です',
-    flags?.changed && '内容が訂正されています。管理者に確認してください'
+    flags?.changed && '内容が訂正されています。管理者に確認してください',
+    order.printOnly && flags?.revised && '内容が訂正されました。指示書を登録し直すまで作らないでください'
   ].filter(Boolean);
 }
 
@@ -133,7 +134,8 @@ function welcartHoldNotice(order) {
   const note = order.state?.note?.trim();
   return (holds.length ? '<p class="hint" role="status"><strong>出荷できません：' +
       escapeHtml(holds.join('／')) + '</strong></p>' : '') +
-    (note ? '<p><b>備考（要確認）</b><br><span style="white-space:pre-wrap">' + escapeHtml(note) + '</span></p>' : '');
+    (note ? '<p><b>備考（要確認）</b><br><span style="white-space:pre-wrap">' + escapeHtml(note) + '</span></p>' : '') +
+    (order.memo ? '<p><b>対応メモ</b><br><span style="white-space:pre-wrap">' + escapeHtml(order.memo) + '</span></p>' : '');
 }
 
 function renderWelcartOrder(order) {
@@ -168,7 +170,7 @@ function renderWelcartOrder(order) {
     '<div class="card-bar"><label class="check">選択<input type="checkbox" aria-label="注文 ' +
     escapeHtml(order.number) + ' を選択" data-action="toggle-welcart" data-id="' + escapeHtml(order.id) + '"' +
     (welcartSelection.has(order.id) ? ' checked' : '') + '></label>' +
-    '<button type="button" class="open" data-action="open-welcart" data-id="' + escapeHtml(order.id) + '">名入れ詳細</button></div>' +
+    '<button type="button" class="open" data-action="open-welcart" data-id="' + escapeHtml(order.id) + '">詳細・修正</button></div>' +
     welcartHoldNotice(order) + '<div class="fields"><div class="field"><span>販路 / 注文番号</span><strong>' +
     '<span class="badge ch-WELCART">自社Welcart</span><br>' + escapeHtml(order.number) +
     '</strong></div>' + delivery + lines + '</div></article>';
@@ -203,13 +205,15 @@ function openWelcartDetails(id) {
   const dialog = document.createElement('dialog');
   dialog.className = 'panel';
   dialog.style.maxWidth = 'min(48rem, 94vw)';
-  dialog.setAttribute('aria-label', 'Welcart受注の名入れ詳細');
+  dialog.setAttribute('aria-label', 'Welcart受注の詳細・修正');
   const canEdit = ['admin', 'staff'].includes(state.me?.role) && !order.printOnly;
   dialog.innerHTML = '<form method="dialog" class="actions"><button>閉じる</button>' +
     '<button type="button" data-action="print-welcart" data-id="' + escapeHtml(id) +
     '">制作指示書を印刷・PDF保存</button><button type="button" data-action="save-welcart-work" data-id="' +
     escapeHtml(id) + '">制作指示書を保存（HTML）</button></form>' +
-    (canEdit ? '<details class="sheet-save-panel" data-welcart-edit><summary>名入れ・数量を修正</summary>' +
+    (canEdit ? '<details class="sheet-save-panel" data-welcart-fix' + (order.state?.changed ? ' open' : '') +
+    '><summary>訂正の確認・お届け先などの修正</summary><div data-fix-body><p>読み込んでいます。</p></div></details>' +
+    '<details class="sheet-save-panel" data-welcart-edit><summary>名入れ・数量を修正</summary>' +
       '<p>OMSの制作と印刷に使う内容です。Welcartで確定した注文や決済は保持します。</p>' +
       '<form><div data-edit-lines></div><div class="sheet-buttons">' +
       '<button type="submit" disabled>OMSに修正を保存</button>' +
@@ -217,7 +221,10 @@ function openWelcartDetails(id) {
       '<p role="status"></p></form></details>' : '') +
     '<div data-welcart-detail-body>' + welcartWorkOrder(order) + '</div>';
   document.body.appendChild(dialog);
-  if (canEdit) wireWelcartProductionEdit(dialog, order);
+  if (canEdit) {
+    wireWelcartCorrections(dialog, order);
+    wireWelcartProductionEdit(dialog, order);
+  }
   dialog.addEventListener('close', () => dialog.remove(), {once: true});
   dialog.showModal();
 }
@@ -420,7 +427,7 @@ function renderWelcartExports(host, orders) {
 
 async function startWelcartOrders() {
   if (location.hostname !== 'oms-v2.srv2050136.hstgr.cloud') return;
-  async function load() {
+  async function load(repeat = true) {
     try {
       const response = await fetch('/welcart-intake/v1/orders', {
         credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000)
@@ -457,7 +464,9 @@ async function startWelcartOrders() {
     const ids = new Set(state.welcartOrders.map(order => order.id));
     for (const id of welcartSelection) if (!ids.has(id)) welcartSelection.delete(id);
     emit('oms:list');
-    setTimeout(load, 30000);
+    if (repeat) setTimeout(load, 30000);
   }
+  // 修正の直後に一覧へ反映する。定期読み込みの予約は増やさない。
+  state.reloadWelcart = () => load(false);
   await load();
 }

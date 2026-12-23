@@ -67,6 +67,8 @@ mysql_admin oms < 004-order-state.sql
   printf "GRANT SELECT, INSERT ON oms.welcart_order_delivery TO 'welcart_intake'@'%s';\n" "$subnet"
   printf "GRANT SELECT, INSERT ON oms.welcart_order_shipment TO 'welcart_intake'@'%s';\n" "$subnet"
   printf "GRANT SELECT, INSERT, UPDATE ON oms.welcart_order_state TO 'welcart_intake'@'%s';\n" "$subnet"
+  printf "GRANT SELECT, INSERT, UPDATE ON oms.ord_revision TO 'welcart_intake'@'%s';\n" "$subnet"
+  printf "GRANT SELECT, INSERT ON oms.ord_changes TO 'welcart_intake'@'%s';\n" "$subnet"
 } | mysql_admin
 
 docker compose -p welcart-mysql-intake up -d

@@ -174,6 +174,194 @@ async function markDeleted(pool, order) {
   return 'duplicate';
 }
 
+// --- 訂正と手直し ---
+// 最初に受け付けた内容は書き換えない。表示と出荷に使うのは「受け付けた内容 → 確認して反映した訂正 → OMSの修正」の順に重ねたもの。
+const routes = ['mail', 'rakuten', 'yahoo', 'phone', 'other'];
+const editable = ['destination', 'delivery', 'memo'];
+
+const fromJson = value => typeof value === 'string' ? JSON.parse(value) : value;
+const toJson = value => value == null ? null : JSON.stringify(value);
+const sameValue = (a, b) => JSON.stringify(sortKeys(a ?? null)) === JSON.stringify(sortKeys(b ?? null));
+// MySQL の JSON はキーの順番を入れ替えるので、比べる前にそろえる。
+function sortKeys(value) {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.keys(value).sort().map(key => [key, sortKeys(value[key])]));
+}
+
+function contentOf({displayNumber, placedAt, amount, lines, delivery, shipment}) {
+  const content = {displayNumber, placedAt, amount, lines, delivery: delivery || null, destination: shipment || null};
+  return {content, digest: createHash('sha256').update(JSON.stringify(content)).digest()};
+}
+
+async function saveLatest(db, orderId, {content, digest}) {
+  await db.execute(
+    `INSERT INTO ord_revision (order_id, latest, latest_digest) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE latest = VALUES(latest), latest_digest = VALUES(latest_digest)`,
+    [orderId, JSON.stringify(content), digest]);
+}
+
+async function originalContent(db, orderId) {
+  const [[order]] = await db.execute(
+    `SELECT o.display_number, DATE_FORMAT(o.placed_at_utc, '%Y-%m-%dT%H:%i:%s.000Z') AS placed_at, o.amount,
+       DATE_FORMAT(d.requested_date, '%Y-%m-%d') AS requested_date, d.requested_time, s.destination
+     FROM orders o LEFT JOIN welcart_order_delivery d ON d.order_id = o.id
+     LEFT JOIN welcart_order_shipment s ON s.order_id = o.id WHERE o.id = ?`, [orderId]);
+  const [lines] = await db.execute(
+    `SELECT source_line_id, source_product_id, source_product_code, source_sku, product_name, quantity,
+       unit_price, options FROM order_items WHERE order_id = ? ORDER BY source_line_id`, [orderId]);
+  return {
+    displayNumber: order.display_number, placedAt: order.placed_at, amount: String(order.amount),
+    lines: lines.map(line => ({id: line.source_line_id, productId: line.source_product_id,
+      productCode: line.source_product_code, sku: line.source_sku, name: line.product_name,
+      quantity: line.quantity, unitPrice: String(line.unit_price), options: fromJson(line.options)})),
+    delivery: order.requested_date || order.requested_time
+      ? {date: order.requested_date, time: order.requested_time} : null,
+    destination: fromJson(order.destination) ?? null
+  };
+}
+
+// 項目ごとに最後の修正だけを使う。値が空（NULL）の行は「Welcartの内容に戻した」。
+function latestEdits(changes) {
+  const edits = {};
+  for (const change of changes) {
+    if (!editable.includes(change.field)) continue;
+    if (change.after_value == null) delete edits[change.field];
+    else edits[change.field] = JSON.parse(change.after_value);
+  }
+  return edits;
+}
+
+async function loadChanges(db, orderId) {
+  const [rows] = await db.execute(
+    `SELECT id, field, CAST(before_value AS CHAR) AS before_value, CAST(after_value AS CHAR) AS after_value,
+       route, note, changed_by,
+       DATE_FORMAT(changed_at, '%Y-%m-%dT%H:%i:%s') AS changed_at
+     FROM ord_changes WHERE order_id = ? ORDER BY id`, [orderId]);
+  return rows;
+}
+
+async function findOrderId(db, id) {
+  const [[row]] = await db.execute(
+    "SELECT id FROM orders WHERE channel = 'WELCART' AND source_site = ? AND channel_order_id = ?", [source, id]);
+  if (!row) throw new InvalidOrder('Invalid order');
+  return row.id;
+}
+
+async function readDetail(db, id, orderId) {
+  const [[revision]] = await db.execute(
+    'SELECT latest, latest_digest, accepted, lines_changed FROM ord_revision WHERE order_id = ?', [orderId]);
+  const [[state]] = await db.execute('SELECT changed FROM welcart_order_state WHERE order_id = ?', [orderId]);
+  const welcart = fromJson(revision?.accepted) ?? await originalContent(db, orderId);
+  const changes = await loadChanges(db, orderId);
+  const edits = latestEdits(changes);
+  const changed = Boolean(state?.changed);
+  return {
+    id, changed, welcart, edits,
+    current: {...welcart, memo: '', ...edits},
+    latest: changed ? fromJson(revision?.latest) ?? null : null,
+    digest: revision?.latest_digest ? revision.latest_digest.toString('hex') : '',
+    linesRevised: Boolean(revision?.lines_changed),
+    baseId: changes.length ? String(changes[changes.length - 1].id) : '0',
+    history: changes.map(change => ({field: change.field, before: JSON.parse(change.before_value),
+      after: JSON.parse(change.after_value), route: change.route, note: change.note,
+      by: change.changed_by, at: change.changed_at}))
+  };
+}
+
+async function orderDetail(pool, id) {
+  return readDetail(pool, id, await findOrderId(pool, id));
+}
+
+function checkedEdit(field, value) {
+  if (value === null) return null;
+  if (field === 'memo') return checkedText(value, 2000, /^/u, 'memo');
+  if (field === 'delivery') return normalizeDelivery(value) || {date: null, time: null};
+  return normalizeShipment(value);
+}
+
+async function applyCorrection(pool, input, user) {
+  const {action, id} = input || {};
+  if (!['edit', 'confirm', 'release'].includes(action) || typeof id !== 'string' || !/^[1-9]\d{0,19}$/.test(id)) {
+    throw new InvalidOrder('Invalid request');
+  }
+  // 取引の外で調べる。中で先に読むと、順番を待った後も古い内容が見えて二重に保存される。
+  const orderId = await findOrderId(pool, id);
+  const db = await pool.getConnection();
+  try {
+    await db.beginTransaction();
+    // 同じ注文の同時の操作と、Welcartからの再送を順番にする。
+    await db.execute('INSERT IGNORE INTO ord_revision (order_id) VALUES (?)', [orderId]);
+    await db.execute('SELECT order_id FROM ord_revision WHERE order_id = ? FOR UPDATE', [orderId]);
+    const detail = await readDetail(db, id, orderId);
+    const record = (field, before, after, route = '', note = '') => db.execute(
+      `INSERT INTO ord_changes (order_id, field, before_value, after_value, route, note, changed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [orderId, field, toJson(before), toJson(after), route, note, user.name]);
+    if (action === 'edit') {
+      const {field, route, note = '', baseId} = input;
+      if (!editable.includes(field) || !routes.includes(route)) throw new InvalidOrder('Invalid field or route');
+      if (String(baseId) !== detail.baseId) throw new InvalidOrder('A newer change exists');
+      await record(field, detail.current[field], checkedEdit(field, input.value), route,
+        checkedText(note, 500, /^/u, 'note'));
+    } else if (action === 'confirm') {
+      if (!detail.changed || input.digest !== detail.digest) throw new InvalidOrder('A newer content exists');
+      const useWelcart = input.useWelcart ?? [];
+      if (!Array.isArray(useWelcart) || useWelcart.some(field => !editable.includes(field))) {
+        throw new InvalidOrder('Invalid field');
+      }
+      for (const field of new Set(useWelcart)) {
+        if (Object.hasOwn(detail.edits, field)) await record(field, detail.edits[field], null, 'other', 'Welcartの内容を使う');
+      }
+      if (detail.latest) {
+        const linesChanged = !sameValue(detail.welcart.lines, detail.latest.lines);
+        await record('confirm', detail.welcart, detail.latest);
+        await db.execute(
+          `UPDATE ord_revision SET accepted = latest, accepted_digest = latest_digest,
+             lines_changed = lines_changed OR ? WHERE order_id = ?`, [linesChanged, orderId]);
+      } else {
+        await record('confirm', null, null, 'other', '届いた内容の保存がないため、今の内容のまま確認');
+      }
+      await db.execute('UPDATE welcart_order_state SET changed = FALSE WHERE order_id = ?', [orderId]);
+    } else {
+      if (!detail.linesRevised) throw new InvalidOrder('A newer change exists');
+      await record('release', null, null);
+      await db.execute('UPDATE ord_revision SET lines_changed = FALSE WHERE order_id = ?', [orderId]);
+    }
+    await db.commit();
+  } catch (error) {
+    await db.rollback();
+    throw error;
+  } finally {
+    db.release();
+  }
+}
+
+// 一覧に重ねる分をまとめて読む。
+async function loadOverlays(pool, ids) {
+  const overlays = new Map(ids.map(id => [id, {accepted: null, changes: [], linesRevised: false}]));
+  if (!ids.length) return overlays;
+  const marks = ids.map(() => '?').join(',');
+  const where = `o.channel = 'WELCART' AND o.source_site = ? AND o.channel_order_id IN (${marks})`;
+  const [revisions] = await pool.execute(
+    `SELECT o.channel_order_id, r.accepted, r.lines_changed FROM orders o JOIN ord_revision r ON r.order_id = o.id
+     WHERE ${where}`, [source, ...ids]);
+  for (const row of revisions) {
+    Object.assign(overlays.get(row.channel_order_id),
+      {accepted: fromJson(row.accepted), linesRevised: Boolean(row.lines_changed)});
+  }
+  const [changes] = await pool.execute(
+    `SELECT o.channel_order_id, c.field, CAST(c.after_value AS CHAR) AS after_value FROM orders o JOIN ord_changes c ON c.order_id = o.id
+     WHERE ${where} ORDER BY c.id`, [source, ...ids]);
+  for (const row of changes) overlays.get(row.channel_order_id).changes.push(row);
+  return overlays;
+}
+
+function listedLine(id, sku, name, quantity, options) {
+  return {id, sku, name, quantity, options,
+    personalization: Object.hasOwn(options, '名入れのお名前') ? options['名入れのお名前'] : ''};
+}
+
 async function save(pool, order) {
   if (order.deleted) return markDeleted(pool, order);
   const {delivery, shipment, state, ...snapshot} = order;
@@ -199,13 +387,20 @@ async function save(pool, order) {
       if (!(storedHash instanceof Uint8Array) || storedHash.length !== digest.length) {
         throw new TypeError('Invalid stored order hash');
       }
-      if (!digest.equals(storedHash) ||
-          !await saveDelivery(db, rows[0].id, delivery) || !await saveShipment(db, rows[0].id, shipment)) {
+      const [[revision]] = await db.execute(
+        'SELECT accepted_digest FROM ord_revision WHERE order_id = ? FOR UPDATE', [rows[0].id]);
+      const latest = contentOf(order);
+      const same = revision?.accepted_digest ? latest.digest.equals(revision.accepted_digest)
+        : digest.equals(storedHash) && await saveDelivery(db, rows[0].id, delivery) &&
+          await saveShipment(db, rows[0].id, shipment);
+      if (!same) {
         await db.rollback();
-        // The first snapshot is kept, but staff must see that Welcart now says something else.
+        // The first snapshot is kept, but staff must see what Welcart says now.
+        await saveLatest(db, rows[0].id, latest);
         await saveState(db, rows[0].id, state, true);
         return 'conflict';
       }
+      if (revision) await saveLatest(db, rows[0].id, latest);
       await saveState(db, rows[0].id, state, false);
       await db.commit();
       return 'duplicate';
@@ -254,6 +449,7 @@ async function listOrders(pool) {
     LEFT JOIN welcart_order_state w ON w.order_id = o.id
     ORDER BY o.id DESC, i.source_line_id`, [source]);
   const orders = new Map();
+  const overlays = await loadOverlays(pool, [...new Set(rows.map(row => row.channel_order_id))]);
   for (const row of rows) {
     if (!orders.has(row.channel_order_id)) {
       orders.set(row.channel_order_id, {
@@ -264,11 +460,18 @@ async function listOrders(pool) {
         lines: []
       });
     }
-    const options = typeof row.options === 'string' ? JSON.parse(row.options) : row.options;
-    orders.get(row.channel_order_id).lines.push({
-      id: row.source_line_id, sku: row.source_sku, name: row.product_name, quantity: row.quantity, options,
-      personalization: Object.hasOwn(options, '名入れのお名前') ? options['名入れのお名前'] : ''
-    });
+    orders.get(row.channel_order_id).lines.push(listedLine(
+      row.source_line_id, row.source_sku, row.product_name, row.quantity, fromJson(row.options)));
+  }
+  for (const order of orders.values()) {
+    const {accepted, changes} = overlays.get(order.id);
+    const edits = latestEdits(changes);
+    if (accepted) {
+      order.lines = accepted.lines.map(line => listedLine(line.id, line.sku, line.name, line.quantity, line.options));
+      order.delivery = accepted.delivery;
+    }
+    if (edits.delivery) order.delivery = edits.delivery.date || edits.delivery.time ? edits.delivery : null;
+    if (edits.memo) order.memo = edits.memo;
   }
   return Array.from(orders.values());
 }
@@ -276,34 +479,50 @@ async function listOrders(pool) {
 async function listShipments(pool, ids) {
   const [rows] = await pool.execute(`
     SELECT o.channel_order_id, s.destination, ${stateColumns}
-    FROM orders o JOIN welcart_order_shipment s ON s.order_id = o.id
+    FROM orders o LEFT JOIN welcart_order_shipment s ON s.order_id = o.id
     LEFT JOIN welcart_order_state w ON w.order_id = o.id
     WHERE o.channel = 'WELCART' AND o.source_site = ?
       AND o.channel_order_id IN (${ids.map(() => '?').join(',')})`, [source, ...ids]);
-  return rows.map(row => ({id: row.channel_order_id, destination: row.destination, state: readState(row)}));
+  const overlays = await loadOverlays(pool, rows.map(row => row.channel_order_id));
+  return rows.map(row => {
+    const {accepted, changes} = overlays.get(row.channel_order_id);
+    return {id: row.channel_order_id, state: readState(row),
+      destination: latestEdits(changes).destination ?? accepted?.destination ?? fromJson(row.destination)};
+  }).filter(shipment => shipment.destination);
 }
 
 // Only the flags that stop production: no names, addresses or notes, so workers may read them.
 async function listHolds(pool, numbers) {
   const [rows] = await pool.execute(`
-    SELECT o.display_number, w.payment, w.cancelled, w.changed
+    SELECT o.display_number, w.payment, w.cancelled, w.changed, r.lines_changed
     FROM orders o LEFT JOIN welcart_order_state w ON w.order_id = o.id
+    LEFT JOIN ord_revision r ON r.order_id = o.id
     WHERE o.channel = 'WELCART' AND o.source_site = ?
       AND o.display_number IN (${numbers.map(() => '?').join(',')})`, [source, ...numbers]);
   return rows.map(row => ({
     number: row.display_number, known: row.payment != null, cancelled: Boolean(row.cancelled),
-    changed: Boolean(row.changed), unpaid: ['unpaid', 'pending'].includes(row.payment)
+    changed: Boolean(row.changed), unpaid: ['unpaid', 'pending'].includes(row.payment),
+    revised: Boolean(row.lines_changed)
   }));
 }
 
-async function loggedInRole(cookie) {
+async function loggedInUser(cookie) {
   if (!cookie) return null;
   const response = await fetch('http://oms-v2-app-1:8080/auth/api/me', {
     headers: {cookie}, redirect: 'manual', signal: AbortSignal.timeout(4000)
   });
   if (!response.ok) return null;
   const auth = await response.json();
-  return auth.ok === true && auth.me?.active === true ? auth.me.role : null;
+  return auth.ok === true && auth.me?.active === true ? auth.me : null;
+}
+
+async function loggedInRole(cookie) {
+  return (await loggedInUser(cookie))?.role ?? null;
+}
+
+async function correctionUser(cookie) {
+  const me = await loggedInUser(cookie);
+  return ['admin', 'staff'].includes(me?.role) && me.name ? {name: me.name, role: me.role} : null;
 }
 
 async function canViewOrders(cookie) {
@@ -315,16 +534,53 @@ async function canViewHolds(cookie) {
 }
 
 function makeServer(token, persist, viewOrders, authorize = canViewOrders, viewShipments,
-  viewHolds, authorizeHolds = canViewHolds) {
+  viewHolds, authorizeHolds = canViewHolds, corrections) {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid intake token configuration');
   const secret = createHash('sha256').update('Bearer ' + token).digest();
+  async function readJson(req) {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > maxBody) return null;
+      chunks.push(chunk);
+    }
+    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks)));
+  }
+  const isJson = req => /^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '');
   return createServer({requestTimeout: 15000, headersTimeout: 8000}, async (req, res) => {
-    function reply(status, result, orders, shipments, holds) {
+    function reply(status, result, orders, shipments, holds, detail) {
       res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
-      res.end(JSON.stringify({result, orders, shipments, holds}));
+      res.end(JSON.stringify({result, orders, shipments, holds, detail}));
     }
     const [path, query] = req.url.split('?');
     if (path !== intakePath || (query !== undefined && req.method !== 'GET')) return reply(404, 'not_found');
+    // OMSの画面からの修正。ログイン中の管理者・スタッフだけ。JSONの PUT は他のサイトの画面からは送れない。
+    const detailId = new URLSearchParams(query || '').get('detail');
+    if (corrections && (req.method === 'PUT' || (req.method === 'GET' && detailId !== null))) {
+      let user;
+      try {
+        user = await corrections.user(req.headers.cookie);
+        if (!user) return reply(403, 'forbidden');
+        if (req.method === 'GET') {
+          if (!/^[1-9]\d{0,19}$/.test(detailId)) return reply(400, 'invalid_order_ids');
+          return reply(200, 'ok', undefined, undefined, undefined, await corrections.detail(detailId));
+        }
+        if (!isJson(req)) return reply(415, 'unsupported_media_type');
+        let body;
+        try { body = await readJson(req); } catch { return reply(400, 'invalid_request'); }
+        if (!body) return reply(413, 'too_large');
+        await corrections.apply(body, user);
+        return reply(200, 'ok');
+      } catch (error) {
+        if (error instanceof InvalidOrder) {
+          if (/newer/.test(error.message)) return reply(409, 'stale');
+          return reply(400, 'invalid_request');
+        }
+        logFailure(503, null, error.code || 'unknown');
+        return reply(503, 'retry_later');
+      }
+    }
     if (req.method === 'GET' && viewOrders) {
       try {
         const numbers = new URLSearchParams(query || '').get('holds')?.split(',');
@@ -353,20 +609,11 @@ function makeServer(token, persist, viewOrders, authorize = canViewOrders, viewS
     if (req.method !== 'POST') return reply(405, 'method_not_allowed');
     const supplied = createHash('sha256').update(req.headers.authorization || '').digest();
     if (!timingSafeEqual(secret, supplied)) return reply(401, 'unauthorized');
-    if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
-      return reply(415, 'unsupported_media_type');
-    }
+    if (!isJson(req)) return reply(415, 'unsupported_media_type');
     let order, input;
     try {
-      const chunks = [];
-      let size = 0;
-      for await (const chunk of req) {
-        size += chunk.length;
-        if (size > maxBody) return reply(413, 'too_large');
-        chunks.push(chunk);
-      }
-      const body = new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks));
-      input = JSON.parse(body);
+      input = await readJson(req);
+      if (input === null) return reply(413, 'too_large');
       order = normalize(input);
     } catch (error) {
       const id = /^[1-9][0-9]{0,19}$/.test(input?.orderId) ? input.orderId : null;
@@ -397,7 +644,9 @@ if (require.main === module) {
   });
   const token = readFileSync('/run/secrets/intake_token', 'utf8').trim();
   makeServer(token, order => save(pool, order), () => listOrders(pool), canViewOrders,
-    ids => listShipments(pool, ids), numbers => listHolds(pool, numbers)).listen(8080, '0.0.0.0');
+    ids => listShipments(pool, ids), numbers => listHolds(pool, numbers), canViewHolds, {
+      user: correctionUser, detail: id => orderDetail(pool, id), apply: (body, user) => applyCorrection(pool, body, user)
+    }).listen(8080, '0.0.0.0');
 }
 
-module.exports = {makeServer, normalize, save, listOrders, listShipments, listHolds};
+module.exports = {makeServer, normalize, save, listOrders, listShipments, listHolds, orderDetail, applyCorrection};

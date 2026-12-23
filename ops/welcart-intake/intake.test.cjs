@@ -3,7 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {once} = require('node:events');
-const {makeServer, normalize, save, listOrders, listShipments, listHolds} = require('./intake.cjs');
+const {makeServer, normalize, save, listOrders, listShipments, listHolds,
+  orderDetail, applyCorrection} = require('./intake.cjs');
 
 const token = 'a'.repeat(64);
 const delivery = {date: '2026-12-27', time: '16時〜18時'};
@@ -238,8 +239,116 @@ test('MySQL: 注文番号ごとの取消・訂正・未入金を返す', {skip: 
   await put('990013', {});
   const rows = await listHolds(pool, ['00990011', '00990012', '00990013', '00999999']);
   assert.deepEqual(rows.sort((a, b) => a.number.localeCompare(b.number)), [
-    {number: '00990011', known: true, cancelled: true, changed: false, unpaid: true},
-    {number: '00990012', known: true, cancelled: false, changed: false, unpaid: false},
-    {number: '00990013', known: false, cancelled: false, changed: false, unpaid: false}
+    {number: '00990011', known: true, cancelled: true, changed: false, unpaid: true, revised: false},
+    {number: '00990012', known: true, cancelled: false, changed: false, unpaid: false, revised: false},
+    {number: '00990013', known: false, cancelled: false, changed: false, unpaid: false, revised: false}
   ]);
+});
+
+const staff = {name: 'staff1', role: 'staff'};
+async function corrections(t) {
+  const pool = require('mysql2/promise').createPool(process.env.OMS_TEST_MYSQL);
+  t.after(() => pool.end());
+  return pool;
+}
+
+test('MySQL: 訂正で届いた内容は保存し、確認して反映するまで元の内容のまま止める', {skip: !process.env.OMS_TEST_MYSQL}, async t => {
+  const pool = await corrections(t);
+  const one = async () => (await listOrders(pool)).find(item => item.id === '990101');
+  const base = {...order, orderId: '990101', displayNumber: '00990101', delivery, shipment, state};
+  const send = extra => save(pool, normalize({...base, ...extra}));
+  const revisedLines = [{...order.lines[0], options: {'名入れのお名前': 'さくら子'}}, order.lines[1]];
+  const revised = {lines: revisedLines, shipment: {...shipment, address: '大阪府訂正町'}};
+  assert.equal(await send({}), 'created');
+  assert.equal(await send(revised), 'conflict');
+  assert.equal((await one()).state.changed, true);
+  assert.equal((await one()).lines[0].options['名入れのお名前'], order.lines[0].options['名入れのお名前']);
+  const detail = await orderDetail(pool, '990101');
+  assert.equal(detail.changed, true);
+  assert.equal(detail.current.destination.address, shipment.address);
+  assert.equal(detail.latest.destination.address, '大阪府訂正町');
+  assert.equal(detail.latest.lines[0].options['名入れのお名前'], 'さくら子');
+  await assert.rejects(applyCorrection(pool, {action: 'confirm', id: '990101', digest: '0'.repeat(64)}, staff), /newer/);
+  await applyCorrection(pool, {action: 'confirm', id: '990101', digest: detail.digest}, staff);
+  assert.equal((await one()).state.changed, false);
+  assert.equal((await one()).lines[0].options['名入れのお名前'], 'さくら子');
+  assert.equal((await listShipments(pool, ['990101']))[0].destination.address, '大阪府訂正町');
+  assert.equal((await listHolds(pool, ['00990101']))[0].revised, true);
+  assert.equal(await send(revised), 'duplicate');
+  assert.equal((await one()).state.changed, false);
+  assert.equal(await send({}), 'conflict');
+  assert.equal((await one()).state.changed, true);
+  const [[first]] = await pool.query(
+    "SELECT i.options FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.channel_order_id = '990101' ORDER BY i.source_line_id LIMIT 1");
+  assert.deepEqual(first.options, order.lines[0].options);
+});
+
+test('MySQL: 電話・メールの修正は履歴を残して重ね、Welcartの訂正と重なったら選べる', {skip: !process.env.OMS_TEST_MYSQL}, async t => {
+  const pool = await corrections(t);
+  const one = async () => (await listOrders(pool)).find(item => item.id === '990102');
+  const dest = async () => (await listShipments(pool, ['990102']))[0].destination;
+  const base = {...order, orderId: '990102', displayNumber: '00990102', delivery, shipment, state};
+  assert.equal(await save(pool, normalize(base)), 'created');
+  const edit = (field, value, baseId) => applyCorrection(pool,
+    {action: 'edit', id: '990102', field, value, route: 'phone', note: '電話で訂正', baseId}, staff);
+  await edit('destination', {...shipment, address: '京都府電話町'}, 0);
+  await assert.rejects(edit('memo', '古い画面', 0), /newer/);
+  let detail = await orderDetail(pool, '990102');
+  await edit('delivery', {date: '2027-01-10', time: '午前中'}, detail.baseId);
+  detail = await orderDetail(pool, '990102');
+  await edit('memo', '箱は別にしてほしい', detail.baseId);
+  assert.equal((await dest()).address, '京都府電話町');
+  assert.deepEqual((await one()).delivery, {date: '2027-01-10', time: '午前中'});
+  assert.equal((await one()).memo, '箱は別にしてほしい');
+  detail = await orderDetail(pool, '990102');
+  assert.equal(detail.history.length, 3);
+  assert.deepEqual([detail.history[0].field, detail.history[0].by, detail.history[0].route,
+    detail.history[0].before.address, detail.history[0].after.address],
+  ['destination', 'staff1', 'phone', shipment.address, '京都府電話町']);
+  await assert.rejects(edit('destination', {...shipment, postalCode: 'x'}, detail.baseId), /postalCode/);
+  await assert.rejects(edit('amount', '1', detail.baseId), /Invalid/);
+  assert.equal(await save(pool, normalize({...base, shipment: {...shipment, address: '奈良県訂正町'}})), 'conflict');
+  detail = await orderDetail(pool, '990102');
+  await applyCorrection(pool, {action: 'confirm', id: '990102', digest: detail.digest}, staff);
+  assert.equal((await dest()).address, '京都府電話町');
+  assert.equal(await save(pool, normalize({...base, shipment: {...shipment, address: '兵庫県訂正町'}})), 'conflict');
+  detail = await orderDetail(pool, '990102');
+  await applyCorrection(pool, {action: 'confirm', id: '990102', digest: detail.digest, useWelcart: ['destination']}, staff);
+  assert.equal((await dest()).address, '兵庫県訂正町');
+});
+
+test('修正の受け口は、OMSの管理者・スタッフのログインとJSONだけを受ける', async t => {
+  const seen = [];
+  const server = makeServer(token, async () => 'created', async () => [], async () => false, undefined,
+    undefined, undefined, {
+      user: async cookie => cookie === 'oms_s=staff' ? staff : null,
+      detail: async id => ({id}), apply: async (body, user) => { seen.push([body, user.name]); }
+    });
+  t.after(() => server.close());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + '/welcart-intake/v1/orders';
+  const put = (cookie, type = 'application/json', body = '{"action":"confirm","id":"1002"}') =>
+    fetch(url, {method: 'PUT', headers: {cookie, 'content-type': type}, body});
+  assert.equal((await put('oms_s=worker')).status, 403);
+  assert.equal((await put('oms_s=staff', 'text/plain')).status, 415);
+  assert.equal((await put('oms_s=staff', 'application/json', '{')).status, 400);
+  assert.equal(seen.length, 0);
+  assert.equal((await put('oms_s=staff')).status, 200);
+  assert.equal(seen[0][1], 'staff1');
+  assert.equal((await fetch(url + '?detail=1002')).status, 403);
+  const answer = await fetch(url + '?detail=1002', {headers: {cookie: 'oms_s=staff'}});
+  assert.deepEqual(await answer.json(), {result: 'ok', detail: {id: '1002'}});
+});
+
+test('MySQL: 同じ画面の状態から2人が同時に直したら、片方は保存せず知らせる', {skip: !process.env.OMS_TEST_MYSQL}, async t => {
+  const pool = await corrections(t);
+  for (let i = 0; i < 5; i++) {
+    const id = String(990201 + i);
+    await save(pool, normalize({...order, orderId: id, displayNumber: '00' + id, delivery, shipment, state}));
+    const edit = value => applyCorrection(pool, {action: 'edit', id, field: 'memo', value, route: 'phone', baseId: '0'}, staff);
+    const results = await Promise.allSettled([edit('一人目'), edit('二人目')]);
+    assert.deepEqual(results.map(result => result.status).sort(), ['fulfilled', 'rejected']);
+    assert.match(String(results.find(result => result.status === 'rejected').reason.message), /newer/);
+  }
 });

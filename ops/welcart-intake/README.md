@@ -37,7 +37,7 @@ WHERE o.channel = 'WELCART'
 
 OMSの通常受注一覧で対象のWelcart受注にチェックを入れ、「選択注文の加工・送り状CSVを生成」を開く。制作指示書には全明細のSKU・数量・入力原文を表示する。送り状CSVには選択した注文の配送先と希望日時を1注文1行で出力する。配送先が未取込の注文は再送後に作り直す。CSVは配送会社側で列を割り当てて使う共通形式。
 
-MySQL統合テストは空の `oms_intake_test_*` データベースに `001-orders.sql`、`002-order-delivery.sql`、`003-order-shipment.sql`、`004-order-state.sql` を適用してから行う。
+MySQL統合テストは空の `oms_intake_test_*` データベースに `001-orders.sql`、`002-order-delivery.sql`、`003-order-shipment.sql`、`004-order-state.sql`、`005-order-corrections.sql` を適用してから行う。
 
 ## 入金・取消・訂正・備考・海外の更新
 
@@ -50,4 +50,14 @@ MySQL統合テストは空の `oms_intake_test_*` データベースに `001-ord
 5. 取り込み済みの検証注文をWelcartから再送し、状態を補う。
 6. 画面(`oms/`)を反映する。
 
-送り状CSVは、取消、内容の訂正あり、入金未確認、海外宛て、情報が未取込の注文では作れない。訂正のあった注文はOMSの内容が古いままなので、Welcartを見て手で送り状を作る。担当者向けの面付け印刷の一覧には、この状態はまだ出ない。
+送り状CSVは、取消、内容の訂正あり、入金未確認、海外宛て、情報が未取込の注文では作れない。訂正のあった注文は、下の手順でOMS上で確認して反映する。担当者向けの面付け印刷の一覧には、この状態はまだ出ない。
+
+## 訂正の確認と、OMSでの修正
+
+最初に受け付けた内容は書き換えない。表示と出荷には「受け付けた内容 → 確認して反映した訂正 → OMSの修正」を重ねて使う。
+
+- Welcartから違う内容が届くと `ord_revision.latest` に保存し、OMSの「詳細・修正」で変更前と変更後を見て反映する。
+- 電話・メールなどの修正（お届け先、到着希望日時、対応メモ）は `ord_changes` に経路・担当・前後の内容を残す。名入れ・数量は従来どおり作業サーバーに保存する。
+- 受け口は `PUT /welcart-intake/v1/orders` と `GET ?detail=受注ID`。管理者・スタッフのログインだけ。
+- 反映する順番: DBのバックアップ → `005-order-corrections.sql` を適用し、`welcart_intake` に `ord_revision` のSELECT・INSERT・UPDATE、`ord_changes` のSELECT・INSERTを付与 → 受信コンテナを更新 → 画面(`oms/`)を反映。画面を先に反映すると「詳細・修正」が読み込めない。
+
