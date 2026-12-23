@@ -49,6 +49,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     CREATE TABLE IF NOT EXISTS stale (order_id TEXT PRIMARY KEY, reason TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS held (order_id TEXT PRIMARY KEY, items TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS unship_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT NOT NULL, boxes TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '') STRICT;
+    CREATE TABLE IF NOT EXISTS item_counts (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, recorded INTEGER NOT NULL, counted INTEGER NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '') STRICT;
     CREATE TABLE IF NOT EXISTS stock_log (at TEXT NOT NULL, item_id INTEGER NOT NULL, change INTEGER NOT NULL, stock INTEGER NOT NULL, reason TEXT NOT NULL) STRICT;`);
   const at = () => now().toISOString();
   const today = () => new Date(now().getTime() + 9 * 3600e3).toISOString().slice(0, 10);
@@ -65,7 +66,8 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     products: JSON.parse(r.products), minTotal: r.min_total, items: JSON.parse(r.items), active: Boolean(r.active),
   }));
 
-  function saveItem(input) {
+  // 新しい封入物の最初の数は承認待ちにする。opening は導入時の一括登録だけ（画面と入口からは渡さない）。
+  function saveItem(input, { by, opening } = {}) {
     const before = input.id ? item(Number(input.id)) : null;
     const name = text(input.name, 24, '名前');
     if (/\d{2,}-\d{2,}|@/.test(name)) fail('名前に電話番号やメールアドレスは使えません'); // 作業画面で消されるため
@@ -80,9 +82,52 @@ function createEnclosures({ file, config, now = () => new Date() }) {
       db.prepare('UPDATE items SET name=?, channels=?, shop_only=?, coupon=?, expires=?, terms=?, low=?, active=? WHERE id=?').run(...values, before.id);
       return before.id;
     }
-    return Number(db.prepare('INSERT INTO items(name, channels, shop_only, coupon, expires, terms, low, active, stock) VALUES (?,?,?,?,?,?,?,?,?)').run(...values, count(input.stock, '残りの数')).lastInsertRowid);
+    const first = count(input.stock, '残りの数');
+    const who = first && !opening ? text(by, 40, '担当者') : '';
+    return tx(() => {
+      const id = Number(db.prepare('INSERT INTO items(name, channels, shop_only, coupon, expires, terms, low, active, stock) VALUES (?,?,?,?,?,?,?,?,?)').run(...values, opening ? first : 0).lastInsertRowid);
+      if (who) db.prepare('INSERT INTO item_counts(item_id, recorded, counted, by, at) VALUES (?,0,?,?,?)').run(id, first, who, at());
+      return id;
+    });
   }
 
+  // 承認の決まり：OMSの管理者で、申請した本人でない人。取り下げは本人もできる。by と role は OMS のログインから渡す。
+  function approver(row, { by, role, approve }, what) {
+    if (!by) fail('ログインが必要です');
+    if (!(!approve && row.by === by) && role !== 'admin') fail(`${what}を承認できるのは、スーパーユーザー（OMSの管理者）だけです`);
+    if (row.status !== 'pending') return false;
+    if (approve && row.by === by) fail(`自分が申請した${what}は承認できません。別のスーパーユーザーの承認まで保留です`);
+    return true;
+  }
+  // 数え直し：出しただけでは残りは変わらない。
+  function submitItemCount(id, counted, { by } = {}) {
+    const who = text(by, 40, '担当者');
+    const value = count(counted, '数えた数');
+    return tx(() => {
+      const it = item(Number(id));
+      if (db.prepare("SELECT 1 FROM item_counts WHERE item_id = ? AND status = 'pending'").get(it.id)) fail(`「${it.name}」は、承認待ちの数があります`);
+      return Number(db.prepare('INSERT INTO item_counts(item_id, recorded, counted, by, at) VALUES (?,?,?,?,?)').run(it.id, it.stock, value, who, at()).lastInsertRowid);
+    });
+  }
+  // 承認では、数えた時の差だけを足し引きする（数えた後の発送は残る）。
+  function decideItemCount(requestId, how = {}) {
+    return tx(() => {
+      const r = db.prepare('SELECT * FROM item_counts WHERE id = ?').get(Number(requestId)) || fail('数え直しの申請がありません');
+      if (!approver(r, how, '数え直し')) return false;
+      if (how.approve && r.counted !== r.recorded) {
+        const it = item(r.item_id);
+        if (it.stock + r.counted - r.recorded < 0) fail(`「${it.name}」の残りがマイナスになります。却下して数え直してください`);
+        move(it.id, r.counted - r.recorded, `数え直し（数えた人 ${r.by}・承認 ${how.by}）`);
+      }
+      db.prepare('UPDATE item_counts SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(how.approve ? 'approved' : 'rejected', how.by, at(), r.id);
+      return true;
+    });
+  }
+  const itemCounts = () => db.prepare('SELECT c.*, i.name FROM item_counts c JOIN items i ON i.id = c.item_id ORDER BY c.id DESC').all().map((r) => ({
+    id: r.id, itemId: r.item_id, name: r.name, recorded: r.recorded, counted: r.counted, by: r.by, at: r.at, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at,
+  }));
+
+  // 導入時の一括登録と試験だけ。画面と入口は submitItemCount を使う。
   function setStock(id, stock, reason) {
     const value = count(stock, '残りの数');
     tx(() => {
@@ -325,10 +370,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
   function decideUnship(requestId, { by, role, approve } = {}) {
     return tx(() => {
       const r = db.prepare('SELECT * FROM unship_requests WHERE id = ?').get(Number(requestId)) || fail('取り消しの申請がありません');
-      if (!by) fail('ログインが必要です');
-      if (!(!approve && r.by === by) && role !== 'admin') fail('出荷の取り消しを承認できるのは、スーパーユーザー（OMSの管理者）だけです');
-      if (r.status !== 'pending') return false;
-      if (approve && r.by === by) fail('自分が申請した取り消しは承認できません。別のスーパーユーザーの承認まで保留です');
+      if (!approver(r, { by, role, approve }, '出荷の取り消し')) return false;
       const notes = [];
       if (approve) {
         const id = r.order_id;
@@ -337,7 +379,9 @@ function createEnclosures({ file, config, now = () => new Date() }) {
         if (list.some((b) => b.no === v.boxes[0].no)) {
           for (const it of v.items) {
             // 申請の後に数え直した物は、戻った分も数に入っているので足さない。
-            if (db.prepare("SELECT 1 FROM stock_log WHERE item_id = ? AND at >= ? AND reason = '数え直した'").get(it.id, r.at)) notes.push(`${it.name}は申請の後に数え直したので、残りは変えていません`);
+            const recount = db.prepare("SELECT status FROM item_counts WHERE item_id = ? AND at >= ? AND status <> 'rejected' ORDER BY status = 'pending' DESC").get(it.id, r.at);
+            if (recount?.status === 'pending') fail(`「${it.name}」は、承認待ちの数え直しがあります。先に承認か却下をしてください`);
+            if (recount) notes.push(`${it.name}は申請の後に数え直したので、残りは変えていません`);
             else move(it.id, 1, `発送の取り消し ${id}（申請 ${r.by}・承認 ${by}）`);
           }
         }
@@ -393,17 +437,18 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     const expiring = items().filter((i) => i.active && i.coupon && i.expires && i.expires <= new Date(now().getTime() + 14 * 86400e3).toISOString().slice(0, 10))
       .map((i) => `・クーポンの期限：${i.name} ${i.expires}`);
     const waiting = unshipRequests().filter((r) => r.status === 'pending').map((r) => `・出荷の取り消しが承認待ちです：${r.orderId}（申請：${r.by}）`);
-    return [...waiting, ...low, ...expiring, ...held().map((m) => `・出荷を止めています：${m.id}（まだ：${m.items.join('、')}）`)];
+    const counts = itemCounts().filter((r) => r.status === 'pending').map((r) => `・封入物の数が承認待ちです：${r.name}（申請：${r.by}）`);
+    return [...counts, ...waiting, ...low, ...expiring, ...held().map((m) => `・出荷を止めています：${m.id}（まだ：${m.items.join('、')}）`)];
   }
 
   function seed() {
     if (db.prepare('SELECT 1 FROM items').get()) return;
-    const ids = Object.fromEntries(config.seedItems.map((i) => [i.key, saveItem(i)]));
+    const ids = Object.fromEntries(config.seedItems.map((i) => [i.key, saveItem(i, { opening: true })]));
     for (const r of config.seedRules) saveRule({ ...r, items: r.items.map((k) => ids[k]) });
   }
   seed();
 
-  return { items: stockList, item, saveItem, setStock, rules, saveRule, toggleRule, assign, view, setManual, resetManual,
+  return { items: stockList, item, saveItem, setStock, submitItemCount, decideItemCount, itemCounts, rules, saveRule, toggleRule, assign, view, setManual, resetManual,
     cardSteps, addToSteps, check, ship, unship, decideUnship, unshipRequests, applyWorkState, held, digestLines, close: () => db.close() };
 }
 

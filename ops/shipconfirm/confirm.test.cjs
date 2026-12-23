@@ -26,7 +26,7 @@ function setup(t) {
   stock.saveProduct({ code: 'A', name: '見本の菓子', parts: [{ material: 'BOX', qty: 1 }] });
   stock.saveProduct({ code: 'B', name: '見本の板', parts: [{ material: 'BOX', qty: 2 }] });
   stock.order({ id: '9001', channel: 'shop', lines: order.lines });
-  const card = enclosures.saveItem({ name: '見本のお礼カード', channels: ['shop'], stock: 10, low: 0 });
+  const card = enclosures.saveItem({ name: '見本のお礼カード', channels: ['shop'], stock: 10, low: 0 }, { opening: true });
   enclosures.assign({ ...order, parcels: plan.parcels, recipient: order.buyer });
   enclosures.setManual('9001', [card], '試験');
   const file = path.join(dir, 'confirm.db');

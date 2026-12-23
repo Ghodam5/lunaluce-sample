@@ -45,7 +45,7 @@ test('本店への案内は、条件でも手でも楽天などに入れられ�
 
 test('リピーター用を「追加」で足せる。商品と金額でも絞れる', (t) => {
   const s = setup(t);
-  const id = s.store.saveItem({ name: 'リピーターカード', channels: ['shop', 'rakuten'], stock: 10, low: 2 });
+  const id = s.store.saveItem({ name: 'リピーターカード', channels: ['shop', 'rakuten'], stock: 10, low: 2 }, { opening: true });
   s.store.saveRule({ name: 'リピーター', priority: 1, extra: true, channels: ['shop', 'rakuten'], minCount: 2, items: [id] });
   s.store.assign(samples[1]);
   s.store.assign(samples[0]);
@@ -206,12 +206,12 @@ test('作業の記録で出荷が押されても発送にせず、足りない�
 
 test('画面と入口：合言葉、ほかのサイトからの操作、差し込まれた文字', async (t) => {
   const s = setup(t);
-  const tokens = { staffToken: 's'.repeat(32), apiToken: 'p'.repeat(32) };
+  const tokens = { apiToken: 'p'.repeat(32) };
   const server = makeServer({ store: s.store, ...tokens });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => new Promise((r) => server.close(r)));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const basic = { authorization: `Basic ${Buffer.from(`u:${tokens.staffToken}`).toString('base64')}` };
+  const basic = { 'x-oms-user': 'hanako', 'x-oms-role': 'staff' };
   const post = (p, body, origin = base) => fetch(base + p, { method: 'POST', redirect: 'manual', headers: { ...basic, origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
   assert.equal((await fetch(base)).status, 401);
   assert.equal((await post('/stock', { id: 3, stock: 5 }, 'https://evil.example')).status, 403);
@@ -221,7 +221,7 @@ test('画面と入口：合言葉、ほかのサイトからの操作、差し�
   assert.equal((await fetch(`${base}/order?id=${s.rakuten}`, { headers: basic })).status, 200);
   assert.equal((await post('/order', { order: s.rakuten, items: s.byName('LINEの案内').id, by: '佐藤' })).status, 400);
   const api = (p, token = tokens.apiToken) => fetch(base + p, { headers: { authorization: `Bearer ${token}` } });
-  assert.equal((await api(`/api/card-steps?id=${s.shop}`, tokens.staffToken)).status, 401);
+  assert.equal((await api(`/api/card-steps?id=${s.shop}`, 's'.repeat(32))).status, 401);
   assert.equal((await (await api(`/api/card-steps?id=${s.shop}`)).json()).steps.length, 3);
   const send = (p, checked) => fetch(base + p, { method: 'POST', headers: { authorization: `Bearer ${tokens.apiToken}` }, body: JSON.stringify({ id: s.shop, checked }) });
   assert.equal((await (await send('/api/ship-check', [])).json()).missing.length, 3);
@@ -237,11 +237,11 @@ test('画面と入口：合言葉、ほかのサイトからの操作、差し�
 test('納品書の金額：普段は載せる。直接届けるギフトと、分からないときは載せない', async (t) => {
   const s = setup(t);
   assert.deepEqual([s.store.view(s.shop).priced, s.store.view(s.shop).total, s.store.view(s.rakuten).priced], [true, 15580, false]);
-  const tokens = { staffToken: 's'.repeat(32), apiToken: 'p'.repeat(32) };
+  const tokens = { apiToken: 'p'.repeat(32) };
   const server = makeServer({ store: s.store, ...tokens });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => new Promise((r) => server.close(r)));
-  const slip = async (id) => (await fetch(`http://127.0.0.1:${server.address().port}/slips?id=${id}`, { headers: { authorization: `Basic ${Buffer.from(`u:${tokens.staffToken}`).toString('base64')}` } })).text();
+  const slip = async (id) => (await fetch(`http://127.0.0.1:${server.address().port}/slips?id=${id}`, { headers: { 'x-oms-user': 'hanako', 'x-oms-role': 'staff' } })).text();
   assert.match(await slip(s.shop), /15,580円/);
   assert.ok(!(await slip(s.rakuten)).includes('円'));
   s.store.assign({ ...samples[0], id: 'NO-TO', recipient: undefined });
@@ -311,4 +311,69 @@ test('受けられない詰め直しは成功にせず、直るまで出荷を�
   assert.equal(s.store.ship('RP-1', { box: 2, checked: two }), true);
   assert.doesNotThrow(() => s.store.assign(boxed([10, 30]))); // 全部出した後の再送は成功
   assert.throws(() => s.store.assign(boxed([10, 20, 10])), /出荷済みの箱/);
+});
+
+test('封入物の数え直しと最初の数は、別の管理者が承認するまで変わらない', (t) => {
+  const s = setup(t);
+  const boss = (by, approve = true) => ({ by, role: 'admin', approve });
+  const id = s.store.saveItem({ name: '新しい札', channels: ['shop'], stock: 30, low: 0 }, { by: 'yoshi' });
+  assert.equal(s.store.item(id).stock, 0);
+  const [first] = s.store.itemCounts();
+  assert.throws(() => s.store.decideItemCount(first.id, boss('yoshi')), /自分が申請/);
+  assert.throws(() => s.store.decideItemCount(first.id, { by: 'taro', role: 'staff', approve: true }), /スーパーユーザー/);
+  assert.throws(() => s.store.submitItemCount(id, 1, { by: 'taro' }), /承認待ち/);
+  s.store.decideItemCount(first.id, boss('senmu'));
+  assert.equal(s.store.item(id).stock, 30);
+  const card = s.byName('お礼カード').id;
+  s.store.setStock(card, 100);
+  const c = s.store.submitItemCount(card, 90, { by: 'hanako' });
+  s.store.ship(s.yahoo, { checked: s.all(s.yahoo) }); // 数えた後の発送は残る
+  assert.equal(s.store.item(card).stock, 99);
+  assert.match(s.store.digestLines().join(), /数が承認待ち/);
+  s.store.decideItemCount(c, boss('yoshi'));
+  assert.equal(s.store.item(card).stock, 89);
+});
+
+test('取り消しの申請の後に数え直した物は、二重に戻さない', (t) => {
+  const s = setup(t);
+  const boss = { by: 'yoshi', role: 'admin', approve: true };
+  const card = s.byName('お礼カード').id;
+  s.store.setStock(card, 100);
+  s.store.ship(s.yahoo, { checked: s.all(s.yahoo) });
+  s.store.unship(s.yahoo, { by: 'hanako' });
+  s.clock.at = new Date('2026-12-22T02:00:00Z');
+  const c = s.store.submitItemCount(card, 100, { by: 'taro' });
+  const [r] = s.store.unshipRequests();
+  assert.throws(() => s.store.decideUnship(r.id, boss), /先に承認か却下/);
+  s.store.decideItemCount(c, boss);
+  s.store.decideUnship(r.id, boss);
+  assert.equal(s.store.item(card).stock, 100);
+  assert.match(s.store.unshipRequests()[0].note, /数え直した/);
+});
+
+test('画面：取り消しの申請と承認。承認の欄は管理者の別の人にだけ出る', async (t) => {
+  const s = setup(t);
+  s.store.setStock(s.byName('お礼カード').id, 100);
+  s.store.ship(s.yahoo, { checked: s.all(s.yahoo) });
+  const server = makeServer({ store: s.store, apiToken: 'p'.repeat(32) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const as = (user, role = 'staff') => ({ 'x-oms-user': user, 'x-oms-role': role });
+  const post = async (p, body, user, role) => (await fetch(base + p, { method: 'POST', redirect: 'manual', headers: { ...as(user, role), origin: base }, body: new URLSearchParams(body) })).status;
+  const view = async (p, user, role) => (await fetch(base + p, { headers: as(user, role) })).text();
+  assert.match(await view(`/order?id=${s.yahoo}`, 'hanako'), /箱1の取り消しを申請/);
+  assert.equal(await post('/unship', { order: s.yahoo, box: '1' }, 'hanako'), 303);
+  assert.equal(await post('/stock', { id: s.byName('お礼カード').id, stock: '5' }, 'hanako'), 303);
+  assert.ok(!(await view('/', 'taro')).includes('承認して'));
+  const page = await view('/', 'yoshi', 'admin');
+  assert.ok(page.includes('承認して取り消す') && page.includes('承認して残りを変える'));
+  const [u] = s.store.unshipRequests();
+  const [c] = s.store.itemCounts();
+  assert.equal(await post('/unship/decide', { id: u.id, decision: 'approve' }, 'taro'), 400);
+  assert.equal(await post('/count/decide', { id: c.id, decision: 'approve' }, 'taro'), 400);
+  assert.equal(s.byName('お礼カード').stock, 99);
+  assert.equal(await post('/count/decide', { id: c.id, decision: 'reject' }, 'yoshi', 'admin'), 303);
+  assert.equal(await post('/unship/decide', { id: u.id, decision: 'approve' }, 'yoshi', 'admin'), 303);
+  assert.equal(s.byName('お礼カード').stock, 100);
 });

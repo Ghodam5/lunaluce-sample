@@ -1,5 +1,5 @@
 'use strict';
-// 社内の人の画面と、OMSから呼ぶ入口。画面は Basic 認証、入口は Bearer の合言葉。
+// 社内の人の画面と、OMSから呼ぶ入口。画面は OMS のログイン、入口は Bearer の合言葉。
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { UserError, Blocked, CHANNELS } = require('./enclosure.cjs');
@@ -20,7 +20,7 @@ function itemForm(it = {}) {
     <div>入れてよい販路：${Object.entries(CHANNELS).map(([k, v]) => check(v, 'channels', k, (it.channels || ['shop']).includes(k))).join('')}</div>
     ${it.shopOnly ? '<p class="note">本店への案内なので、本店の注文にしか入れられません。</p>' : check('本店への案内（LINE・本店クーポン・本店のURL）。本店の注文だけになり、あとで外せません', 'shopOnly', '1', false)}
     <div>${check('クーポン', 'coupon', '1', it.coupon)}</div>${field('期限', 'expires', it.expires, 'type="date"')}${field('条件', 'terms', it.terms, 'maxlength="500"')}
-    ${it.id ? '' : field('残りの数', 'stock', 0, 'type="number" min="0"')}${field('この数以下で知らせる', 'low', it.low ?? 50, 'type="number" min="0"')}
+    ${it.id ? '' : field('残りの数（別の管理者が承認すると反映）', 'stock', 0, 'type="number" min="0"')}${field('この数以下で知らせる', 'low', it.low ?? 50, 'type="number" min="0"')}
     <div>${check('使う', 'active', '1', it.active ?? true)}</div>`, '保存');
 }
 
@@ -33,13 +33,32 @@ function ruleForm(items, r = {}) {
     <div>入れるもの：${items.map((i) => check(i.name, 'items', i.id, (r.items || []).includes(i.id))).join('')}</div>`, '保存');
 }
 
-function mainPage(store, message) {
+const clock = (iso) => new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
+const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escape(value)}">`;
+// 承認待ちと記録。承認はOMSの管理者で、申請した本人でない人。
+function requestSection(title, list, what, action, approveLabel, me) {
+  if (!list.length) return '';
+  const decide = (r) => {
+    const withdraw = form(action, `${hidden('id', r.id)}${hidden('decision', 'reject')}`, '取り下げる');
+    if (r.by === me.user) return `<p class="note">自分の申請は承認できません。別のスーパーユーザーの承認まで保留です。</p>${withdraw}`;
+    if (me.role !== 'admin') return '<p>スーパーユーザーの承認を待っています。</p>';
+    return form(action, `${hidden('id', r.id)}<select name="decision"><option value="approve">${approveLabel}</option><option value="reject">却下する</option></select>`, '実行');
+  };
+  const line = (r) => `${what(r)}／申請：${escape(r.by)}（${clock(r.at)}）`;
+  const pending = list.filter((r) => r.status === 'pending');
+  const done = list.filter((r) => r.status !== 'pending');
+  return `<h2>${title}</h2>${pending.map((r) => `<section><p>${line(r)}</p>${decide(r)}</section>`).join('') || '<p>ありません。</p>'}
+    ${done.length ? `<details><summary>承認・却下の記録</summary>${done.map((r) => `<p>${r.status === 'approved' ? '承認' : '却下'} ${escape(r.decidedBy)}（${clock(r.decidedAt)}）／${line(r)}${r.note ? `<br>${escape(r.note)}` : ''}</p>`).join('')}</details>` : ''}`;
+}
+
+function mainPage(store, message, me) {
   const items = store.items();
   const names = (ids) => ids.map((id) => items.find((i) => i.id === id)?.name).join('、');
   const alerts = store.held().map((m) => `<div class="note">チェックがなく出荷を止めています：<a href="/order?id=${encodeURIComponent(m.id)}">${escape(m.id)}</a>（${escape(m.items.join('、'))}）。スマホの作業画面でチェックすると解けます。</div>`).join('');
-  const waiting = store.unshipRequests().filter((r) => r.status === 'pending').map((r) => `<div class="note">出荷の取り消しが承認待ちです：<a href="/order?id=${encodeURIComponent(r.orderId)}">${escape(r.orderId)}</a>（申請：${escape(r.by)}）。承認はOMSで別のスーパーユーザーがします。</div>`).join('');
-  return layout('封入物と条件', `${waiting}${alerts}<h2>封入物</h2><table><tr><th>名前</th><th>残り</th><th>発送前に使う分</th><th>入れてよい販路</th><th>期限・条件</th></tr>${items.map((i) =>
-    `<tr${i.lowNow ? ' class="low"' : ''}><td>${escape(i.name)}${i.active ? '' : '（使わない）'}</td><td>${i.stock}${form('/stock', `<input type="hidden" name="id" value="${i.id}"><input name="stock" type="number" min="0" value="${Math.max(i.stock, 0)}" aria-label="残りの数">`, '数え直した')}</td><td>${i.reserved}</td><td>${i.channels.map((c) => CHANNELS[c]).join('・')}</td><td>${escape(i.expires)} ${escape(i.terms)}</td></tr>`).join('')}</table>
+  const approvals = requestSection('出荷の取り消し（承認待ち）', store.unshipRequests(), (r) => `<a href="/order?id=${encodeURIComponent(r.orderId)}">${escape(r.orderId)}</a>（箱${r.boxes.join('・')}）`, '/unship/decide', '承認して取り消す', me)
+    + requestSection('封入物の数（承認待ち）', store.itemCounts(), (r) => `${escape(r.name)}：${r.recorded} → <strong>${r.counted}</strong>`, '/count/decide', '承認して残りを変える', me);
+  return layout('封入物と条件', `${alerts}${approvals}<h2>封入物</h2><table><tr><th>名前</th><th>残り</th><th>発送前に使う分</th><th>入れてよい販路</th><th>期限・条件</th></tr>${items.map((i) =>
+    `<tr${i.lowNow ? ' class="low"' : ''}><td>${escape(i.name)}${i.active ? '' : '（使わない）'}</td><td>${i.stock}${form('/stock', `<input type="hidden" name="id" value="${i.id}"><input name="stock" type="number" min="0" value="${Math.max(i.stock, 0)}" aria-label="数えた数">`, '承認に回す')}</td><td>${i.reserved}</td><td>${i.channels.map((c) => CHANNELS[c]).join('・')}</td><td>${escape(i.expires)} ${escape(i.terms)}</td></tr>`).join('')}</table>
     ${items.map((i) => `<details><summary>「${escape(i.name)}」を直す</summary>${itemForm(i)}</details>`).join('')}<details><summary>封入物を足す</summary>${itemForm()}</details>
     <h2>条件</h2><p>普通の条件は一番上の1つだけ使い、「追加」の条件は当てはまるものを全部足します。</p>
     ${store.rules().map((r) => `<details><summary>${r.priority}　${escape(r.name)}${r.extra ? '（追加）' : ''}${r.active ? '' : '（止めている）'}：${escape(names(r.items))}</summary>${ruleForm(items, r)}${form('/toggle', `<input type="hidden" name="id" value="${r.id}"><input type="hidden" name="on" value="${r.active ? 0 : 1}">`, r.active ? '止める' : 'また使う')}</details>`).join('')}
@@ -52,7 +71,8 @@ function orderPage(store, id, message) {
   return layout(`注文 ${id} に入れるもの`, `<p>販路：${escape(CHANNELS[v.channel] || '不明')}／${v.manual ? `手で変更（${escape(v.manual)}）` : `自動（${escape(v.rules.join('、') || '当てはまる条件なし')}）`}${v.shipped ? '／発送済み' : v.started ? '／一部の箱を発送' : ''}</p>
     ${v.warnings.map((w) => `<p class="note">${escape(w)}</p>`).join('')}<ul>${v.items.map((i) => `<li>${escape(i.name)}${i.coupon ? `（期限 ${escape(i.expires || '未定')}）` : ''}</li>`).join('') || '<li>なし</li>'}</ul>
     <h2>箱と納品書</h2><ul>${v.boxes.map((b) => `<li>箱${b.no}${b.shipped ? '（発送済み）' : ''}：${escape(b.lines.map((l) => `${l.name}×${l.quantity}`).join('、'))}</li>`).join('')}</ul><p><a href="/slips?id=${encodeURIComponent(id)}">箱ごとの納品書を開く（見本）</a></p>
-    ${v.started ? '' : `<h2>この注文だけ変える</h2>${form('/order', `<input type="hidden" name="order" value="${escape(id)}">${all.map((i) => check(i.name, 'items', i.id, v.items.some((x) => x.id === i.id))).join('')}${field('担当者の名前', 'by', '', 'required maxlength="40"')}`, '変える')}
+    ${v.started ? `<h2>出荷の取り消し</h2><p>申請すると、別の管理者が承認するまで発送済みのままです。</p>${v.boxes.filter((b) => b.shipped).map((b) => form('/unship', `${hidden('order', id)}${hidden('box', b.no)}`, `箱${b.no}の取り消しを申請`)).join('')}` : ''}
+    ${v.started ? '' : `<h2>この注文だけ変える</h2>${form('/order', `<input type="hidden" name="order" value="${escape(id)}">${all.map((i) => check(i.name, 'items', i.id, v.items.some((x) => x.id === i.id))).join('')}`, '変える')}
     ${v.manual ? form('/order-reset', `<input type="hidden" name="order" value="${escape(id)}">`, '自動に戻す') : ''}`}`, message);
 }
 
@@ -76,8 +96,16 @@ function slipsPage(store, id) {
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>納品書 ${escape(id)}</title><style>body{font-family:system-ui,sans-serif}section{page-break-after:always;max-width:600px;margin:24px auto}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:4px 8px;text-align:left}</style></head><body>${v.boxes.map((b, i) => sheet(b, i === 0)).join('')}</body></html>`;
 }
 
-function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
-  for (const t of [staffToken, apiToken]) if (!t || t.length < 32) throw new Error('32文字以上の合言葉が必要です');
+// 画面を使う人は、OMSのログイン（Caddy の forward_auth が付ける X-OMS-User / X-OMS-Role）で決める。
+// このヘッダーは Caddy の後ろでだけ信じられる。このサーバーを直接外に出さない。
+function omsLogin(req) {
+  const user = String(req.headers['x-oms-user'] || '').trim();
+  const role = String(req.headers['x-oms-role'] || '').trim();
+  return user && ['admin', 'staff', 'worker'].includes(role) ? { user, role } : null;
+}
+
+function makeServer({ store, apiToken, identify = omsLogin, onError = () => {} }) {
+  if (!apiToken || apiToken.length < 32) throw new Error('32文字以上の合言葉が必要です');
   const read = (req) => new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -117,11 +145,11 @@ function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
         if (req.method === 'GET' && url.pathname === '/api/unship/requests') return json(res, { requests: store.unshipRequests() });
         return reply(res, 404, 'not found', 'text/plain');
       }
-      const password = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString('utf8').split(':').slice(1).join(':');
-      if (!same(password, staffToken)) return reply(res, 401, 'パスワードが必要です', 'text/plain; charset=utf-8', { 'WWW-Authenticate': 'Basic realm="oms-enclosure", charset="UTF-8"' });
+      const me = identify(req);
+      if (!me) return reply(res, 401, 'OMSにログインしてください', 'text/plain; charset=utf-8', { 'WWW-Authenticate': 'Basic realm="oms-enclosure", charset="UTF-8"' });
       if (req.method === 'GET') {
         const message = url.searchParams.has('done') ? '保存しました' : '';
-        if (url.pathname === '/') return reply(res, 200, mainPage(store, message));
+        if (url.pathname === '/') return reply(res, 200, mainPage(store, message, me));
         if (url.pathname === '/slips') return reply(res, 200, slipsPage(store, url.searchParams.get('id') || ''));
         if (url.pathname === '/order') return reply(res, 200, orderPage(store, url.searchParams.get('id') || '', message));
         return reply(res, 404, layout('見つかりません', ''));
@@ -130,12 +158,18 @@ function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
       const f = new URLSearchParams(await read(req));
       const g = (name) => f.get(name) ?? '';
       let back = '/?done=1';
-      if (url.pathname === '/item') store.saveItem({ id: g('id'), name: g('name'), channels: f.getAll('channels'), shopOnly: f.has('shopOnly'), coupon: f.has('coupon'), expires: g('expires'), terms: g('terms'), stock: g('stock'), low: g('low'), active: f.has('active') });
-      else if (url.pathname === '/stock') store.setStock(Number(g('id')), g('stock'), '数え直した');
+      if (url.pathname === '/item') store.saveItem({ id: g('id'), name: g('name'), channels: f.getAll('channels'), shopOnly: f.has('shopOnly'), coupon: f.has('coupon'), expires: g('expires'), terms: g('terms'), stock: g('stock'), low: g('low'), active: f.has('active') }, { by: me.user });
+      else if (url.pathname === '/stock') store.submitItemCount(g('id'), g('stock'), { by: me.user });
+      else if (url.pathname === '/count/decide') store.decideItemCount(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
+      else if (url.pathname === '/unship/decide') store.decideUnship(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
+      else if (url.pathname === '/unship') {
+        store.unship(g('order'), { box: Number(g('box')), by: me.user });
+        back = `/order?id=${encodeURIComponent(g('order'))}&done=1`;
+      }
       else if (url.pathname === '/rule') store.saveRule({ id: g('id'), name: g('name'), priority: g('priority'), extra: f.has('extra'), channels: f.getAll('channels'), minCount: g('minCount'), maxCount: g('maxCount'), products: g('products').split(/[、,]/), minTotal: g('minTotal'), items: f.getAll('items'), active: g('id') ? store.rules().find((r) => r.id === Number(g('id')))?.active : true });
       else if (url.pathname === '/toggle') store.toggleRule(Number(g('id')), g('on') === '1');
       else if (url.pathname === '/order' || url.pathname === '/order-reset') {
-        if (url.pathname === '/order') store.setManual(g('order'), f.getAll('items'), g('by'));
+        if (url.pathname === '/order') store.setManual(g('order'), f.getAll('items'), me.user);
         else store.resetManual(g('order'));
         back = `/order?id=${encodeURIComponent(g('order'))}&done=1`;
       } else return reply(res, 404, layout('見つかりません', ''));
