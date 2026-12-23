@@ -177,7 +177,7 @@ test('作業画面の工程は出荷の前に入り、OMSの作業サーバー�
   assert.throws(() => s.store.saveItem({ name: '090-1234-5678', channels: ['shop'] }), /使えません/);
 });
 
-test('作業の記録で出荷が押されても、チェックが足りなければ止め、付いたら発送にする', (t) => {
+test('作業の記録で出荷が押されても発送にせず、足りないものを知らせる', (t) => {
   const s = setup(t);
   const done = { by: 'u', at: 'x' };
   const [card, slip] = s.all(s.rakuten);
@@ -186,8 +186,13 @@ test('作業の記録で出荷が押されても、チェックが足りなけ�
   assert.equal(s.store.view(s.rakuten).started, false);
   assert.match(s.store.digestLines().join(), /出荷を止めています/);
   state[s.rakuten].steps[slip] = done;
+  const stock = s.store.items().map((i) => i.stock);
+  assert.deepEqual(s.store.applyWorkState(state), [{ id: s.rakuten, items: ['半券の確認と出荷確定'] }]);
+  assert.equal(s.store.view(s.rakuten).started, false);
+  assert.deepEqual(s.store.items().map((i) => i.stock), stock);
+  s.store.ship(s.rakuten, { checked: [card, slip] }); // 出荷確定が呼ぶ
   assert.deepEqual(s.store.applyWorkState(state), []);
-  assert.ok(s.store.view(s.rakuten).shipped && !s.store.view(s.yahoo).shipped);
+  assert.ok(!s.store.view(s.yahoo).shipped);
 });
 
 test('画面と入口：合言葉、ほかのサイトからの操作、差し込まれた文字', async (t) => {
@@ -209,9 +214,13 @@ test('画面と入口：合言葉、ほかのサイトからの操作、差し�
   const api = (p, token = tokens.apiToken) => fetch(base + p, { headers: { authorization: `Bearer ${token}` } });
   assert.equal((await api(`/api/card-steps?id=${s.shop}`, tokens.staffToken)).status, 401);
   assert.equal((await (await api(`/api/card-steps?id=${s.shop}`)).json()).steps.length, 3);
-  const ship = await fetch(`${base}/api/ship`, { method: 'POST', headers: { authorization: `Bearer ${tokens.apiToken}` }, body: JSON.stringify({ id: s.shop, checked: [] }) });
-  assert.equal(ship.status, 409);
-  assert.equal((await ship.json()).missing.length, 3);
+  const send = (p, checked) => fetch(base + p, { method: 'POST', headers: { authorization: `Bearer ${tokens.apiToken}` }, body: JSON.stringify({ id: s.shop, checked }) });
+  assert.equal((await (await send('/api/ship-check', [])).json()).missing.length, 3);
+  // 全部チェックしていても、この入口からは発送にも残りの数にも響かない。
+  const stock = s.store.items().map((i) => i.stock);
+  assert.equal((await send('/api/ship', s.all(s.shop))).status, 410);
+  assert.equal(s.store.view(s.shop).started, false);
+  assert.deepEqual(s.store.items().map((i) => i.stock), stock);
   assert.equal((await fetch(`${base}/slips?id=${s.shop}`, { headers: basic })).status, 200);
   assert.equal((await api('/api/card-steps?id=NONE')).status, 400);
 });

@@ -108,7 +108,8 @@ function makeServer({ store, staffToken, apiToken, onError = () => {} }) {
         if (req.method === 'GET' && url.pathname === '/api/card-steps') return json(res, { steps: store.cardSteps(id), warnings: store.view(id).warnings });
         const how = { box: data.box, checked: Array.isArray(data.checked) ? data.checked : [] };
         if (req.method === 'POST' && url.pathname === '/api/ship-check') return json(res, store.check(String(data.id), how));
-        if (req.method === 'POST' && url.pathname === '/api/ship') return json(res, { shipped: store.ship(String(data.id), how) });
+        // 半券の確認なしで発送にする入口は閉じた。発送にするのは出荷確定（../shipconfirm）だけ。
+        if (req.method === 'POST' && url.pathname === '/api/ship') return reply(res, 410, JSON.stringify({ error: 'この入口は使えません。半券を確かめて出荷確定してください' }), 'application/json');
         if (req.method === 'POST' && url.pathname === '/api/unship') return json(res, { unshipped: store.unship(String(data.id), how) });
         return reply(res, 404, 'not found', 'text/plain');
       }

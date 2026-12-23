@@ -100,14 +100,18 @@ test('30個を10個ずつ送っても、制作時に30個分。発送では減�
   assert.equal(s.stock.materials()[0].stock, 70);
 });
 
-test('古い「出荷」ボタンの道：下書きは作られないが、封入物は半券の確認なしで減る（未完了の課題）', (t) => {
+test('古い「出荷」ボタンの道：押しても何も減らず、出荷確定してから減る', (t) => {
   const s = setup(t);
+  const before = s.counts();
   const steps = Object.fromEntries([...s.checked(1), 'ship-1'].map((id) => [id, {}]));
   s.enclosures.applyWorkState({ 9001: { steps } });
   assert.deepEqual([s.store.list(), s.draft()], [[], []]);
-  assert.deepEqual(s.counts(), [9, 100]); // ← ふさぐまでの今の動き
+  assert.deepEqual(s.counts(), before);
+  assert.match(s.enclosures.digestLines().join(), /9001.*半券の確認と出荷確定/);
   s.press(1);
   assert.deepEqual([s.draft(), s.counts()], [['shipped:9001:1'], [9, 100]]);
+  s.enclosures.applyWorkState({ 9001: { steps } }); // 確定した後に読み直しても増減しない
+  assert.deepEqual([s.counts(), s.enclosures.held()], [[9, 100], []]);
 });
 
 test('宛先と伝票番号：便ごとに合う。重なる番号は止め、下書きの後の変更は知らせる', (t) => {

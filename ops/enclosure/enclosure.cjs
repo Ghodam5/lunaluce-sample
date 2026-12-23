@@ -326,8 +326,9 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     db.prepare('INSERT INTO stock_log VALUES (?,?,?,?,?)').run(at(), itemId, change, item(itemId).stock, reason);
   }
 
-  // 作業サーバーの記録（state.json の中身）を読むだけ。「出荷」（分けた注文は ship-2 など）が押されていても、
-  // チェックが足りない分は発送にせず、止めている一覧に入れる。チェックが付けば次に読んだとき発送になる。
+  // 作業サーバーの記録（state.json の中身）を読むだけ。作業画面の「出荷」（分けた注文は ship-2 など）では
+  // 発送にしないし、残りも減らさない。発送にするのは、半券を確かめて押す出荷確定（../shipconfirm）だけ。
+  // 押されたのにまだ確定していない箱は、足りないものを付けて一覧に入れる。
   function applyWorkState(state) {
     for (const [id, entry] of Object.entries(state)) {
       if (!orderRow(id)) continue;
@@ -338,7 +339,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
       for (const box of v.boxes.filter((b) => !b.shipped && (done.includes('ship') || done.includes(`ship-${b.no}`)))) {
         const lack = missingFor(v, [box], done);
         if (lack.length) missing.push(...lack.map((s) => s.label.replace('同梱：', '')));
-        else ship(id, { box: box.no, checked: done });
+        else missing.push(`${v.boxes.length > 1 ? `箱${box.no} ` : ''}半券の確認と出荷確定`);
       }
       if (missing.length) db.prepare('INSERT INTO held VALUES (?, ?)').run(id, JSON.stringify(missing));
     }
@@ -361,7 +362,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     const low = stockList().filter((i) => i.lowNow).map((i) => `・封入物が少ない：${i.name} 残り${i.stock}（発送前の注文で使う分 ${i.reserved}）`);
     const expiring = items().filter((i) => i.active && i.coupon && i.expires && i.expires <= new Date(now().getTime() + 14 * 86400e3).toISOString().slice(0, 10))
       .map((i) => `・クーポンの期限：${i.name} ${i.expires}`);
-    return [...low, ...expiring, ...held().map((m) => `・チェックがなく出荷を止めています：${m.id}（${m.items.join('、')}）`)];
+    return [...low, ...expiring, ...held().map((m) => `・出荷を止めています：${m.id}（まだ：${m.items.join('、')}）`)];
   }
 
   function seed() {
