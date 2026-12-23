@@ -11,11 +11,10 @@ const PERMISSIONS = {
   'master.edit': '材料・商品・お店のコードの登録',
   'correction.request': '訂正の申請',
   'stock.count.approve': '棚卸しの承認',
-  'stock.receive.approve': '発注外の入荷の承認',
   'correction.approve.stock': '在庫の訂正の確定（制作数・失敗の数）',
   'correction.approve.order': '発注記録の訂正の確定',
 };
-const APPROVE = ['stock.count.approve', 'stock.receive.approve', 'correction.approve.stock', 'correction.approve.order'];
+const APPROVE = ['stock.count.approve', 'correction.approve.stock', 'correction.approve.order'];
 const STAFF = Object.keys(PERMISSIONS).filter((p) => !APPROVE.includes(p));
 // OMSのログイン名の決まりに合わせる。
 const NAME = /^[a-z0-9][a-z0-9._-]{2,31}$/;

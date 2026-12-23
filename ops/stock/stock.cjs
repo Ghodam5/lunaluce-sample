@@ -35,6 +35,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     CREATE TABLE IF NOT EXISTS stock_counts (id INTEGER PRIMARY KEY AUTOINCREMENT, counted_at TEXT NOT NULL, by TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '') STRICT;
     CREATE TABLE IF NOT EXISTS stock_count_lines (count_id INTEGER NOT NULL, material_id INTEGER NOT NULL, recorded INTEGER NOT NULL, counted INTEGER NOT NULL, PRIMARY KEY(count_id, material_id)) STRICT;
     CREATE TABLE IF NOT EXISTS receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL UNIQUE, material_id INTEGER NOT NULL, ordered INTEGER NOT NULL, extra INTEGER NOT NULL, reason TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL, decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '') STRICT;
+    CREATE TABLE IF NOT EXISTS order_extras (id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL UNIQUE, material_id INTEGER NOT NULL, within INTEGER NOT NULL, extra INTEGER NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '') STRICT;
     CREATE TABLE IF NOT EXISTS counted (material_id INTEGER NOT NULL, at TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS corrections (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, run TEXT NOT NULL, kind TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL, reason TEXT NOT NULL,
       requested_by TEXT NOT NULL, requested_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '') STRICT;
@@ -69,16 +70,46 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   // 「発注した」ボタン。食品の取り寄せ材料なら、待っている明細を注文の古い順に発注済みにする。
   // 数が足りない分は、どの明細を頼んだか分からないので「分からない」にして、取り消し時にスタッフが確かめる。
   // run はボタン1回の番号。同じ画面の押し直しは数えない。
-  const ordered = (id, qty, run = '', by = '') => tx(() => {
-    const n = int(qty, '発注した数', 1);
-    const m = material(id);
-    const runId = String(run || randomUUID());
-    const added = db.prepare("INSERT OR IGNORE INTO uses VALUES (?,?,'order',?,'',?,?)").run(`material:${m.id}`, runId, JSON.stringify({ material: m.code, quantity: n }), text(by, 40, '担当者', true), at());
+  // いつもの発注量（取り寄せは注文で足りない数も）までは、そのまま発注中にする。超える分はスーパーユーザーの承認まで数えない。
+  function bookOrder(m, n, runId, by) {
+    const added = db.prepare("INSERT OR IGNORE INTO uses VALUES (?,?,'order',?,'',?,?)").run(`material:${m.id}`, runId, JSON.stringify({ material: m.code, quantity: n }), by, at());
     if (!added.changes) return false;
     db.prepare('UPDATE materials SET on_order = on_order + ? WHERE id = ?').run(n, m.id);
     if (m.food && m.mode === 'order') markOrdered(m, n, runId);
     return true;
+  }
+  const ordered = (id, qty, run = '', by = '') => tx(() => {
+    const n = int(qty, '発注した数', 1);
+    const m = material(id);
+    const runId = String(run || randomUUID());
+    const who = text(by, 40, '担当者', true);
+    if (db.prepare('SELECT 1 FROM uses WHERE order_id = ? AND run = ?').get(`material:${m.id}`, runId) || db.prepare('SELECT 1 FROM order_extras WHERE run = ?').get(runId)) return false;
+    const short = m.mode === 'order' ? (reservedMap()[m.id] || 0) - m.stock - m.onOrder : 0;
+    const within = Math.min(n, Math.max(0, short, m.reorderQty - m.onOrder));
+    if (within) bookOrder(m, within, runId, who);
+    if (n > within) db.prepare('INSERT INTO order_extras(run, material_id, within, extra, by, at) VALUES (?,?,?,?,?,?)').run(runId, m.id, within, n - within, who, at());
+    return true;
   });
+  // スーパーユーザー＝OMSに「管理者」でログインした人。by と role は OMS のログインから渡す。
+  function superOnly(row, by, role, approve, what) {
+    if (!by) fail('ログインが必要です');
+    // 取り下げは本人もできる。
+    if (!(!approve && row.by === by) && role !== 'admin') fail(`${what}を承認できるのは、スーパーユーザー（OMSの管理者）だけです`);
+  }
+  function decideOrder(id, { by, role, approve } = {}) {
+    return tx(() => {
+      const r = db.prepare('SELECT * FROM order_extras WHERE id = ?').get(Number(id)) || fail('発注の申請がありません');
+      superOnly(r, by, role, approve, 'いつもより多い発注');
+      if (r.status !== 'pending') return false;
+      if (approve && r.by === by) fail('自分が入れた発注は承認できません。別のスーパーユーザーの承認まで保留です');
+      if (approve) bookOrder(material(r.material_id), r.extra, `extra-${r.id}`, r.by);
+      db.prepare('UPDATE order_extras SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(approve ? 'approved' : 'rejected', by, at(), r.id);
+      return true;
+    });
+  }
+  const orderExtras = () => db.prepare('SELECT r.*, m.code, m.name FROM order_extras r JOIN materials m ON m.id = r.material_id ORDER BY r.id DESC').all().map((r) => ({
+    id: r.id, code: r.code, name: r.name, within: r.within, extra: r.extra, by: r.by, at: r.at, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at,
+  }));
   const allocated = (orderId, code, materialId) => db.prepare('SELECT COALESCE(SUM(qty), 0) AS n FROM food_alloc WHERE order_id = ? AND code = ? AND material = ?').get(orderId, code, materialId).n;
   // その明細の発注で、この材料がまだ足りない数。
   function lacking(row, code, quantity, part) {
@@ -126,18 +157,20 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       return { added: within, waiting: extra };
     });
   }
-  function decideReceipt(id, { by, approve } = {}) {
+  function decideReceipt(id, { by, role, approve } = {}) {
     return tx(() => {
       const r = db.prepare('SELECT * FROM receipts WHERE id = ?').get(Number(id)) || fail('入荷の申請がありません');
-      // 取り下げは本人もできる。それ以外は承認の権限が要る。
-      if (!(!approve && r.by === by) && !permissions.can(by, 'stock.receive.approve')) fail('発注外の入荷を承認する権限がありません');
+      superOnly(r, by, role, approve, '発注外の入荷');
       if (r.status !== 'pending') return false;
-      if (approve && r.by === by) fail('自分が入れた入荷は承認できません。別の確定権限者の承認まで保留です');
+      if (approve && r.by === by) fail('自分が入れた入荷は承認できません。別のスーパーユーザーの承認まで保留です');
       let note = '';
       if (approve) {
         const m = material(r.material_id);
         // 入荷の後に数えた棚卸しには、届いた品も入っている。先にそちらを決めないと二重に足す。
         if (db.prepare("SELECT 1 FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE l.material_id = ? AND c.status = 'pending' AND c.counted_at >= ?").get(m.id, r.at)) fail(`${m.name}は、承認待ちの棚卸しがあります。先に棚卸しを承認か却下してください`);
+        if (db.prepare("SELECT 1 FROM order_extras WHERE material_id = ? AND status = 'pending' AND at <= ?").get(m.id, r.at)) fail(`${m.name}は、承認待ちの発注があります。先に発注を承認か却下してください`);
+        // この品の発注が届いた後に承認されていたら、その分は発注中から引く。
+        if (db.prepare("SELECT 1 FROM order_extras WHERE material_id = ? AND status = 'approved' AND at <= ? AND decided_at >= ?").get(m.id, r.at, r.at)) db.prepare('UPDATE materials SET on_order = MAX(0, on_order - ?) WHERE id = ?').run(r.extra, m.id);
         note = adjustShelf(m.id, r.extra, r.at, `入荷・発注外（入れた人 ${r.by}・承認 ${by}）`);
       }
       db.prepare('UPDATE receipts SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(approve ? 'approved' : 'rejected', by, at(), note, r.id);
@@ -671,14 +704,15 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     const waiting = db.prepare("SELECT COUNT(*) AS n FROM corrections WHERE status = 'pending'").get().n;
     const counting = db.prepare("SELECT COUNT(*) AS n FROM stock_counts WHERE status = 'pending'").get().n;
     const arriving = db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE status = 'pending'").get().n;
-    return [...(arriving ? [`発注外の入荷が${arriving}件、承認待ちです`] : []), ...(waiting ? [`訂正の申請が${waiting}件、確定待ちです`] : []), ...(counting ? [`棚卸しが${counting}件、承認待ちです`] : []), ...cancelNotices(), ...unrecorded(), ...unknown, ...failed, ...db.prepare('SELECT text FROM notes').all().map((r) => r.text)];
+    const extraOrders = db.prepare("SELECT COUNT(*) AS n FROM order_extras WHERE status = 'pending'").get().n;
+    return [...(extraOrders ? [`いつもより多い発注が${extraOrders}件、承認待ちです`] : []), ...(arriving ? [`発注外の入荷が${arriving}件、承認待ちです`] : []), ...(waiting ? [`訂正の申請が${waiting}件、確定待ちです`] : []), ...(counting ? [`棚卸しが${counting}件、承認待ちです`] : []), ...cancelNotices(), ...unrecorded(), ...unknown, ...failed, ...db.prepare('SELECT text FROM notes').all().map((r) => r.text)];
   }
   function digestLines() {
     const list = reorderList().map((m) => `・発注：${m.name} ${m.qty || '（数は未設定）'}（${m.supplier || '仕入れ先未設定'}、届くまで${m.leadDays}日、使える数${m.available}）`);
     return [...(list.length ? ['【発注するもの】', ...list] : []), ...soldOut().map((p) => `・売り切れ：${p.name}（${p.code}）`), ...problems().map((t) => `・${t}`)];
   }
 
-  return { can: permissions.can, changePermission: permissions.change, permissionHistory: permissions.history, permissionHolders: permissions.holders, submitCount, decideCount, countRequests, canApprove, requestCorrection, decideCorrection, correctable, corrections, approvers, purchase, foodLines, use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, decideReceipt, receipts, saveProduct, product, products, mapCode, codes, setRatios,
+  return { can: permissions.can, changePermission: permissions.change, permissionHistory: permissions.history, permissionHolders: permissions.holders, submitCount, decideCount, countRequests, canApprove, requestCorrection, decideCorrection, correctable, corrections, approvers, purchase, foodLines, use, shipped, spoil, productions, saveMaterial, materials, ordered, receive, decideReceipt, receipts, decideOrder, orderExtras, saveProduct, product, products, mapCode, codes, setRatios,
     order, cancel, applyWorkState, sellable, quantities, markImported, importFresh, sync, reorderList, soldOut, problems, digestLines, close: () => db.close() };
 }
 
