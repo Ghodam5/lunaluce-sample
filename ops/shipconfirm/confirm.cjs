@@ -6,10 +6,27 @@ const { DatabaseSync } = require('node:sqlite');
 function createShipConfirm({ file, enclosures, stock = null, now = () => new Date() }) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS confirmed (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, shipped_at TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY(order_id, parcel)) STRICT;'
+    + 'CREATE TABLE IF NOT EXISTS packed (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, steps TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(order_id, parcel)) STRICT;'
     + 'CREATE TABLE IF NOT EXISTS drafts (key TEXT PRIMARY KEY, tracking TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL) STRICT');
 
   const list = () => db.prepare('SELECT * FROM confirmed ORDER BY order_id, parcel').all()
     .map((r) => ({ orderId: r.order_id, no: r.parcel, shippedAt: r.shipped_at, by: r.by }));
+
+  // 箱チェック完了（発送準備完了）の記録。在庫も発送の状態も動かない。
+  function pack(orderId, { box, checked = [], by } = {}) {
+    if (!Number.isInteger(box)) throw new Error('どの箱かを指定してください');
+    if (!by) throw new Error('担当者の名前を入れてください');
+    const { ok, missing } = enclosures.check(orderId, { box, checked });
+    if (!ok) throw new Error(`箱チェックが終わっていません：${missing.map((m) => m.label).join('、')}`);
+    db.prepare('INSERT OR REPLACE INTO packed VALUES (?,?,?,?,?)').run(orderId, box, JSON.stringify(checked), by, now().toISOString());
+  }
+  // valid が false なら、チェックの後で中身が変わった。
+  function packed(orderId, box) {
+    const row = db.prepare('SELECT * FROM packed WHERE order_id = ? AND parcel = ?').get(orderId, box);
+    if (!row) return null;
+    const checked = JSON.parse(row.steps);
+    return { by: row.by, at: row.at, checked, valid: enclosures.check(orderId, { box, checked }).ok };
+  }
 
   // checked はチェック済みの工程 id。途中で止まっても、同じ操作をもう一度すれば続きからになる。
   function confirm(orderId, { box, checked = [], by, yamatoReceived } = {}) {
@@ -40,7 +57,7 @@ function createShipConfirm({ file, enclosures, stock = null, now = () => new Dat
   }
   const drafts = () => db.prepare('SELECT * FROM drafts ORDER BY key').all().map((r) => ({ ...r }));
 
-  return { confirm, list, saveDrafts, drafts, close: () => db.close() };
+  return { pack, packed, confirm, list, saveDrafts, drafts, close: () => db.close() };
 }
 
 module.exports = { createShipConfirm };
