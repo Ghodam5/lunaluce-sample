@@ -1765,16 +1765,20 @@ textarea[data-example-placeholder]::placeholder{color:#b52632;opacity:1}
 body.menu-open .td-tweaks{display:none}
 
 /* v110案 茶色のページのヘッダーを、どのページでも同じ形にする（林さん指示 2026-12-25）。
-   1) 幅1023px以下：トップの携帯と同じ「≡・ロゴ・ログイン」の1段。前の検索の枠とカテゴリのボタンは出さない（検索は「≡」の中） */
+   1) 幅1023px以下：「≡・ロゴ」の1段。前の検索の枠とカテゴリのボタンは出さない（検索は「≡」の中） */
 @media (max-width:1023px){
 .td-theme header.hd{display:flex!important;align-items:center;gap:6px;padding:2px 8px;min-height:0}
 .td-theme header.hd .hd-in,.td-theme header.hd .mobile-logo-slot{order:2;flex:1;display:flex;justify-content:center;padding:0;margin:0;height:auto;min-height:0;min-width:0}
-.td-theme header.hd .mobile-logo-slot .logo,.td-theme header.hd .hd-in .logo{max-height:44px;max-width:100%;overflow:hidden;display:flex;align-items:center}
+.td-theme header.hd .hd-in .logo{max-width:100%;max-height:none;overflow:visible;display:flex;align-items:center}
+/* ロゴは切り取らず、1段の高さに入る大きさに縮める */
+.td-theme header.hd .hd-in .logo .brand-gif-frame.brand-banner{width:130px;height:52px}
+.td-theme header.hd .hd-in .logo .brand-gif-frame.brand-banner .brand-gif{width:130px;height:130px;top:-39px}
 .td-theme header.hd .mobile-category-slot{display:none}
 .td-theme header.hd .hd-search{display:contents}
 .td-theme header.hd .hd-search .sbox{display:none}
 .td-theme header.hd .hd-search .icon-btn{order:1;height:44px}
-.td-theme header.hd .hd-search .mobile-login{order:3;height:44px}
+/* 下のバーに「マイページ」があるので、上のマイページは出さない（林さん指示）。ロゴが真ん中になるように場所だけ残す */
+.td-theme header.hd .hd-search .mobile-login{order:3;visibility:hidden;box-sizing:border-box;flex:0 0 44px;width:44px;min-width:44px;height:44px;margin:0;padding:0;border:0;box-shadow:none;overflow:hidden}
 .td-theme header.hd .cats{display:none!important}
 }
 /* 2) 幅1024px以上：丸いナビに置きかわる前の、前の検索の枠を見せない（読み込みの一瞬のちらつき防止）。

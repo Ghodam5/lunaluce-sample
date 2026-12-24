@@ -7,6 +7,7 @@ h.classList.add('td-theme');
    前は design-theme.js が全部読み終わってから差し替えていたので、その間、前の検索の枠が見えていた。作ったあとの動きは今まで通り design-theme.js。 */
 var mo=null;
 function head(){var b=d.body,pc=d.querySelector('header.hd .hd-pc');if(!b||!pc||!pc.nextElementSibling)return;if(mo){mo.disconnect();mo=null;}
+ myPage();
  if(d.querySelector('.td-pill'))return;var sbox=pc.querySelector('.sbox');if(!sbox)return;
  var t=b.classList.contains('td-page')?'':'top-design.html';
  var find=d.createElement('button');find.type='button';find.className='td-pill-find td-hd-find';find.setAttribute('data-open-menu','');find.innerHTML='<span aria-hidden="true">≡</span>さがす';
@@ -16,6 +17,10 @@ function head(){var b=d.body,pc=d.querySelector('header.hd .hd-pc');if(!b||!pc||
   +'<form class="td-pill-search" action="category-design.html" role="search"><input type="hidden" name="g" value="all"><input type="search" name="q" placeholder="さがす" aria-label="商品をさがす"></form>'
   +'<a class="td-pill-cart" href="sample-cart.html?td=1">Cart<b>0</b></a>';
  pc.prepend(find);sbox.replaceWith(pill);b.classList.add('td-hd-pill');}
+/* 上の「ログイン」は、下のバーと同じ「マイページ」にそろえる（林さん指示 2026-12-25） */
+function myPage(){d.querySelectorAll('header.hd a[href^="login.html"]').forEach(function(a){
+ a.setAttribute('href','mypage.html?td=1');var s=a.querySelector('span');
+ if(s){s.textContent='マイページ';a.setAttribute('aria-label','マイページ');}else if(a.lastChild&&a.lastChild.nodeType===3)a.lastChild.nodeValue='マイページ';});}
 if(window.MutationObserver){mo=new MutationObserver(head);mo.observe(h,{childList:true,subtree:true});d.addEventListener('DOMContentLoaded',head);}
 // design-theme.js が読み終わる前に押されたリンクも、茶色のまま進ませる（押した瞬間に行き先を直す）
 var MAP={'top.html':'top-design.html','category.html':'category-design.html','item.html':'item-design.html'};

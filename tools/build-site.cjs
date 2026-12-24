@@ -68,7 +68,7 @@ let stale=[];for(const [file,settings] of Object.entries(pages)){
  // 既に配信済みのv109の送料関連JSと旧キャッシュを区別する。
  if(version===109)out=out.replace(/((?:src)="(?:site-settings|store-info-data|cart-page|item-page)\.js\?v=109)"/g,'$1&amp;ship=3980incl-r1"');
  // v109のうちに直したヘッダーの部品も、ブラウザに残った前のファイルを使わせない。
- if(version===109)out=out.replace(/(src="design-theme(?:-boot)?\.js\?v=109)"/g,'$1&amp;hd=r1"');
+ if(version===109)out=out.replace(/(src="(?:design-theme(?:-boot)?|header-scroll)\.js\?v=109)"/g,'$1&amp;hd=r2"');
  out=bundleCss(out);
  pageContract.checkRendered(file,out,contract,root);
  const dest=path.join(root,file);
