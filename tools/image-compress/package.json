@@ -1,0 +1,7 @@
+{
+  "name": "luna-image-compress",
+  "private": true,
+  "description": "商品画像を表示用・拡大用・楽天用に圧縮する。元の画像は変えない。",
+  "scripts": { "test": "node test.cjs" },
+  "dependencies": { "sharp": "^0.34.0" }
+}

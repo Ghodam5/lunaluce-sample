@@ -1,0 +1,6 @@
+{
+  "note": "画像の大きさと画質の決まり。長い辺(px)・画質(0-100)・1枚の上限(バイト)。小さい画像は拡大しない。",
+  "display": { "maxEdge": 1200, "format": "webp", "quality": 82, "minQuality": 70, "maxBytes": 300000 },
+  "zoom":    { "maxEdge": 2000, "format": "webp", "quality": 82, "minQuality": 70, "maxBytes": 600000 },
+  "rakuten": { "maxEdge": 1600, "format": "jpeg", "quality": 82, "minQuality": 70, "maxBytes": 500000 }
+}
