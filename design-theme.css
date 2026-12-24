@@ -237,8 +237,8 @@
 .td-pill-logo small{font-family:var(--td-mincho);font-size:9px;letter-spacing:.3em;color:var(--td-sub);margin-left:8px}
 .td-pill-search{margin-left:auto}
 .td-pill-search input{width:clamp(120px,13vw,190px);border:1px solid var(--td-line);background:rgba(255,255,255,.55);border-radius:999px;padding:8px 16px;font-size:12px}
-.td-pill-cart{display:flex;align-items:center;gap:10px;background:var(--td-dark);color:#fff!important;border-radius:999px;padding:8px 10px 8px 18px;font-family:var(--td-latin);font-size:15px;letter-spacing:.04em}
-.td-pill-cart b{display:grid;place-content:center;width:22px;height:22px;border-radius:50%;background:#b0823e;font-size:11px;font-family:var(--td-latin)}
+.td-pill-cart{display:flex;align-items:center;gap:10px;background:var(--td-dark);color:#fff!important;border-radius:999px;padding:6px 7px 6px 18px;font-family:var(--td-latin);font-size:15px;letter-spacing:.04em}
+.td-pill-cart b{display:grid;place-content:center;box-sizing:border-box;min-width:30px;height:30px;padding:0 6px;border-radius:999px;background:#b0823e;font-size:17px;font-weight:700;line-height:1;font-family:"Noto Sans JP",system-ui,sans-serif}
 
 /* フッター：生成りより少し濃い紙の色に、金の細い線。ロゴの白地は茶色になじませる */
 .td-theme footer.ft{background:#ebe2d3;border-top:1px solid var(--td-gold);color:var(--td-sub)}
@@ -272,3 +272,24 @@
 .td-theme .drawer .feature-menu>a{border:0;border-bottom:1px solid #e6dccb;border-radius:0;background:none;box-shadow:none;margin:0;padding:12px 0}
 .td-theme .drawer .feature-menu>a .cico{margin-right:8px}
 body.menu-open .td-tweaks{display:none}
+
+/* v110案 茶色のページのヘッダーを、どのページでも同じ形にする（林さん指示 2026-12-25）。
+   1) 幅1023px以下：トップの携帯と同じ「≡・ロゴ・ログイン」の1段。前の検索の枠とカテゴリのボタンは出さない（検索は「≡」の中） */
+@media (max-width:1023px){
+.td-theme header.hd{display:flex!important;align-items:center;gap:6px;padding:2px 8px;min-height:0}
+.td-theme header.hd .hd-in,.td-theme header.hd .mobile-logo-slot{order:2;flex:1;display:flex;justify-content:center;padding:0;margin:0;height:auto;min-height:0;min-width:0}
+.td-theme header.hd .mobile-logo-slot .logo,.td-theme header.hd .hd-in .logo{max-height:44px;max-width:100%;overflow:hidden;display:flex;align-items:center}
+.td-theme header.hd .mobile-category-slot{display:none}
+.td-theme header.hd .hd-search{display:contents}
+.td-theme header.hd .hd-search .sbox{display:none}
+.td-theme header.hd .hd-search .icon-btn{order:1;height:44px}
+.td-theme header.hd .hd-search .mobile-login{order:3;height:44px}
+.td-theme header.hd .cats{display:none!important}
+}
+/* 2) 幅1024px以上：丸いナビに置きかわる前の、前の検索の枠を見せない（読み込みの一瞬のちらつき防止）。
+      動きの部品が読めなかったときは4秒後に出す */
+@media (min-width:1024px){
+body:not(.td-hd-pill).td-theme header.hd .hd-pc .sbox,body:not(.td-hd-pill).td-theme header.hd .hd-pc .icons,
+.td-theme body:not(.td-hd-pill) header.hd .hd-pc .sbox,.td-theme body:not(.td-hd-pill) header.hd .hd-pc .icons{visibility:hidden;animation:td-hd-late 0s 4s forwards}
+}
+@keyframes td-hd-late{to{visibility:visible}}

@@ -67,6 +67,8 @@ let stale=[];for(const [file,settings] of Object.entries(pages)){
  {const D=require('../product-display.js');out=out.replace(/(<a class="prod"(?:(?!<\/a>)[\s\S])*?<h3>)([^<]*)(<\/h3><div class="price">)([\d,]+)(円<small> 税込<\/small>)/g,(_,a,t,b,pr,c)=>a+D.name(t)+b+pr+c+D.perUnitHtml(t,Number(pr.replace(/,/g,''))));out=out.replace(/(<a class="prod"[^>]*><div class="ph"><img [^>]*?alt=")([^"]*)/g,(_,a,t)=>a+D.name(t));}
  // 既に配信済みのv109の送料関連JSと旧キャッシュを区別する。
  if(version===109)out=out.replace(/((?:src)="(?:site-settings|store-info-data|cart-page|item-page)\.js\?v=109)"/g,'$1&amp;ship=3980incl-r1"');
+ // v109のうちに直したヘッダーの部品も、ブラウザに残った前のファイルを使わせない。
+ if(version===109)out=out.replace(/(src="design-theme(?:-boot)?\.js\?v=109)"/g,'$1&amp;hd=r1"');
  out=bundleCss(out);
  pageContract.checkRendered(file,out,contract,root);
  const dest=path.join(root,file);
