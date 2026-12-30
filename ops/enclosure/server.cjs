@@ -36,17 +36,18 @@ function ruleForm(items, r = {}) {
 const clock = (iso) => new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
 const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escape(value)}">`;
 // 承認待ちと記録。承認はOMSの管理者で、申請した本人でない人。
-function requestSection(title, list, what, action, approveLabel, me) {
+function requestSection(title, list, what, action, approveLabel, me, extra = () => '') {
   if (!list.length) return '';
   const decide = (r) => {
     const withdraw = form(action, `${hidden('id', r.id)}${hidden('decision', 'reject')}`, '取り下げる');
     if (r.by === me.user) return `<p class="note">自分の申請は承認できません。別のスーパーユーザーの承認まで保留です。</p>${withdraw}`;
     if (me.role !== 'admin') return '<p>スーパーユーザーの承認を待っています。</p>';
-    return form(action, `${hidden('id', r.id)}<select name="decision"><option value="approve">${approveLabel}</option><option value="reject">却下する</option></select>`, '実行');
+    return form(action, `${hidden('id', r.id)}${extra(r)}<select name="decision"><option value="approve">${approveLabel}</option><option value="reject">却下する</option></select>`, '実行');
   };
   const line = (r) => `${what(r)}／申請：${escape(r.by)}（${clock(r.at)}）`;
-  const pending = list.filter((r) => r.status === 'pending');
-  const done = list.filter((r) => r.status !== 'pending');
+  const waiting = (r) => ['pending', 'correcting'].includes(r.status);
+  const pending = list.filter(waiting);
+  const done = list.filter((r) => !waiting(r));
   return `<h2>${title}</h2>${pending.map((r) => `<section><p>${line(r)}</p>${decide(r)}</section>`).join('') || '<p>ありません。</p>'}
     ${done.length ? `<details><summary>承認・却下の記録</summary>${done.map((r) => `<p>${r.status === 'approved' ? '承認' : '却下'} ${escape(r.decidedBy)}（${clock(r.decidedAt)}）／${line(r)}${r.note ? `<br>${escape(r.note)}` : ''}</p>`).join('')}</details>` : ''}`;
 }
@@ -55,7 +56,8 @@ function mainPage(store, message, me) {
   const items = store.items();
   const names = (ids) => ids.map((id) => items.find((i) => i.id === id)?.name).join('、');
   const alerts = store.held().map((m) => `<div class="note">チェックがなく出荷を止めています：<a href="/order?id=${encodeURIComponent(m.id)}">${escape(m.id)}</a>（${escape(m.items.join('、'))}）。スマホの作業画面でチェックすると解けます。</div>`).join('');
-  const approvals = requestSection('出荷の取り消し（承認待ち）', store.unshipRequests(), (r) => `<a href="/order?id=${encodeURIComponent(r.orderId)}">${escape(r.orderId)}</a>（箱${r.boxes.join('・')}）`, '/unship/decide', '承認して取り消す', me)
+  const approvals = requestSection('出荷の取り消し（承認待ち）', store.unshipRequests(), (r) => `<a href="/order?id=${encodeURIComponent(r.orderId)}">${escape(r.orderId)}</a>（箱${r.boxes.join('・')}）${r.reason ? `／理由：${escape(r.reason)}` : ''}${r.place ? `／箱の場所：${store.PLACES[r.place]}` : ''}${r.status === 'correcting' ? '／<strong>訂正の途中です。もう一度承認すると続きをします</strong>' : ''}`, '/unship/decide', '承認して取り消す', me,
+    (r) => (r.status === 'pending' ? check('箱の現物が店内にあるのを確かめた', 'inStore', '1', false) : ''))
     + requestSection('封入物の数（承認待ち）', store.itemCounts(), (r) => `${escape(r.name)}：${r.recorded} → <strong>${r.counted}</strong>`, '/count/decide', '承認して残りを変える', me);
   return layout('封入物と条件', `${alerts}${approvals}<h2>封入物</h2><table><tr><th>名前</th><th>残り</th><th>発送前に使う分</th><th>入れてよい販路</th><th>期限・条件</th></tr>${items.map((i) =>
     `<tr${i.lowNow ? ' class="low"' : ''}><td>${escape(i.name)}${i.active ? '' : '（使わない）'}</td><td>${i.stock}${form('/stock', `<input type="hidden" name="id" value="${i.id}"><input name="stock" type="number" min="0" value="${Math.max(i.stock, 0)}" aria-label="数えた数">`, '承認に回す')}</td><td>${i.reserved}</td><td>${i.channels.map((c) => CHANNELS[c]).join('・')}</td><td>${escape(i.expires)} ${escape(i.terms)}</td></tr>`).join('')}</table>
@@ -71,7 +73,7 @@ function orderPage(store, id, message) {
   return layout(`注文 ${id} に入れるもの`, `<p>販路：${escape(CHANNELS[v.channel] || '不明')}／${v.manual ? `手で変更（${escape(v.manual)}）` : `自動（${escape(v.rules.join('、') || '当てはまる条件なし')}）`}${v.shipped ? '／発送済み' : v.started ? '／一部の箱を発送' : ''}</p>
     ${v.warnings.map((w) => `<p class="note">${escape(w)}</p>`).join('')}<ul>${v.items.map((i) => `<li>${escape(i.name)}${i.coupon ? `（期限 ${escape(i.expires || '未定')}）` : ''}</li>`).join('') || '<li>なし</li>'}</ul>
     <h2>箱と納品書</h2><ul>${v.boxes.map((b) => `<li>箱${b.no}${b.shipped ? '（発送済み）' : ''}：${escape(b.lines.map((l) => `${l.name}×${l.quantity}`).join('、'))}</li>`).join('')}</ul><p><a href="/slips?id=${encodeURIComponent(id)}">箱ごとの納品書を開く（見本）</a></p>
-    ${v.started ? `<h2>出荷の取り消し</h2><p>申請すると、別の管理者が承認するまで発送済みのままです。</p>${v.boxes.filter((b) => b.shipped).map((b) => form('/unship', `${hidden('order', id)}${hidden('box', b.no)}`, `箱${b.no}の取り消しを申請`)).join('')}` : ''}
+    ${v.started ? `<h2>出荷の取り消し</h2><p>申請すると、別の管理者が承認するまで発送済みのままです。承認で戻るのは、集荷の前に間違えて確定し、箱が店内にある時だけです。ヤマトに引き渡した箱は保留になります。</p>${v.boxes.filter((b) => b.shipped).map((b) => form('/unship', `${hidden('order', id)}${hidden('box', b.no)}${hidden('seq', b.seq)}${field('理由', 'reason', '', 'maxlength="100"')}<label>箱は今どこに <select name="place"><option value="">選んでください</option>${Object.entries(store.PLACES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>`, `箱${b.no}の取り消しを申請`)).join('')}` : ''}
     ${v.started ? '' : `<h2>この注文だけ変える</h2>${form('/order', `<input type="hidden" name="order" value="${escape(id)}">${all.map((i) => check(i.name, 'items', i.id, v.items.some((x) => x.id === i.id))).join('')}`, '変える')}
     ${v.manual ? form('/order-reset', `<input type="hidden" name="order" value="${escape(id)}">`, '自動に戻す') : ''}`}`, message);
 }
@@ -140,8 +142,14 @@ function makeServer({ store, apiToken, identify = omsLogin, onError = () => {} }
         // 半券の確認なしで発送にする入口は閉じた。発送にするのは出荷確定（../shipconfirm）だけ。
         if (req.method === 'POST' && url.pathname === '/api/ship') return reply(res, 410, JSON.stringify({ error: 'この入口は使えません。半券を確かめて出荷確定してください' }), 'application/json');
         // 取り消しは申請と承認の2段。by と role は、呼ぶ側（OMS）がログインから入れる。
-        if (req.method === 'POST' && url.pathname === '/api/unship') return json(res, { requested: store.unship(String(data.id), { box: data.box, by: data.by }) });
-        if (req.method === 'POST' && url.pathname === '/api/unship/decide') return json(res, { decided: store.decideUnship(data.id, { by: data.by, role: data.role, approve: data.approve === true }) });
+        if (req.method === 'POST' && url.pathname === '/api/unship') {
+          const requested = store.unship(String(data.id), { box: data.box, by: data.by, reason: data.reason, place: data.place, seq: data.seq });
+          return json(res, { requested, request: store.unshipRequests().find((r) => r.orderId === String(data.id) && (data.box == null || r.boxes.includes(data.box))) ?? null });
+        }
+        if (req.method === 'POST' && url.pathname === '/api/unship/decide') {
+          const decided = store.decideUnship(data.id, { by: data.by, role: data.role, approve: data.approve === true, inStore: data.inStore === true });
+          return json(res, { decided, request: store.unshipRequests().find((r) => r.id === Number(data.id)) });
+        }
         if (req.method === 'GET' && url.pathname === '/api/unship/requests') return json(res, { requests: store.unshipRequests() });
         return reply(res, 404, 'not found', 'text/plain');
       }
@@ -161,9 +169,9 @@ function makeServer({ store, apiToken, identify = omsLogin, onError = () => {} }
       if (url.pathname === '/item') store.saveItem({ id: g('id'), name: g('name'), channels: f.getAll('channels'), shopOnly: f.has('shopOnly'), coupon: f.has('coupon'), expires: g('expires'), terms: g('terms'), stock: g('stock'), low: g('low'), active: f.has('active') }, { by: me.user });
       else if (url.pathname === '/stock') store.submitItemCount(g('id'), g('stock'), { by: me.user });
       else if (url.pathname === '/count/decide') store.decideItemCount(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
-      else if (url.pathname === '/unship/decide') store.decideUnship(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
+      else if (url.pathname === '/unship/decide') store.decideUnship(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve', inStore: f.has('inStore') });
       else if (url.pathname === '/unship') {
-        store.unship(g('order'), { box: Number(g('box')), by: me.user });
+        store.unship(g('order'), { box: Number(g('box')), by: me.user, reason: g('reason'), place: g('place'), seq: g('seq') ? Number(g('seq')) : undefined });
         back = `/order?id=${encodeURIComponent(g('order'))}&done=1`;
       }
       else if (url.pathname === '/rule') store.saveRule({ id: g('id'), name: g('name'), priority: g('priority'), extra: f.has('extra'), channels: f.getAll('channels'), minCount: g('minCount'), maxCount: g('maxCount'), products: g('products').split(/[、,]/), minTotal: g('minTotal'), items: f.getAll('items'), active: g('id') ? store.rules().find((r) => r.id === Number(g('id')))?.active : true });

@@ -2,45 +2,98 @@
 // 出荷確定（発送ボタン）。ヤマトが送り状を読み取り、半券を受け取ったのを確かめて押す。
 // 箱のチェックが終わっていない箱は確定できない。在庫が動くのも、発送メールの下書きも、ここから一度だけ。
 const { DatabaseSync } = require('node:sqlite');
+const { UserError } = require('../enclosure/enclosure.cjs');
+const { UserError: StockError } = require('../stock/stock.cjs');
 
 function createShipConfirm({ file, enclosures, stock = null, now = () => new Date() }) {
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS confirmed (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, shipped_at TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY(order_id, parcel)) STRICT;'
-    + 'CREATE TABLE IF NOT EXISTS drafts (key TEXT PRIMARY KEY, tracking TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL) STRICT');
+  // confirmations と undone は足すだけ。seq は同じ箱の何回目の出荷か（取り消して出し直すと増える）。
+  db.exec(`PRAGMA busy_timeout=3000;
+    CREATE TABLE IF NOT EXISTS confirmations (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, seq INTEGER NOT NULL, shipped_at TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY(order_id, parcel, seq)) STRICT;
+    CREATE TABLE IF NOT EXISTS undone (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, seq INTEGER NOT NULL, request INTEGER NOT NULL, reason TEXT NOT NULL, requested_by TEXT NOT NULL, requested_at TEXT NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT NOT NULL, PRIMARY KEY(order_id, parcel, seq)) STRICT;
+    CREATE TABLE IF NOT EXISTS drafts (key TEXT PRIMARY KEY, tracking TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS undone_drafts (key TEXT NOT NULL, tracking TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, request INTEGER NOT NULL) STRICT;`);
+  // 前の版の記録（1箱1件）は、1回目の出荷として写す。
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'confirmed'").get()) db.exec('INSERT OR IGNORE INTO confirmations SELECT order_id, parcel, 1, shipped_at, by FROM confirmed');
+  const tx = (work) => {
+    db.exec('BEGIN IMMEDIATE');
+    try { const r = work(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+  };
 
-  const list = () => db.prepare('SELECT * FROM confirmed ORDER BY order_id, parcel').all()
-    .map((r) => ({ orderId: r.order_id, no: r.parcel, shippedAt: r.shipped_at, by: r.by }));
+  // 取り消しも含めた全部の記録。undone が null の行が、有効な出荷確定。
+  const rows = () => db.prepare('SELECT c.*, u.request, u.reason, u.requested_by, u.requested_at, u.approved_by, u.approved_at FROM confirmations c LEFT JOIN undone u USING (order_id, parcel, seq) ORDER BY c.order_id, c.parcel, c.seq').all()
+    .map((r) => ({ orderId: r.order_id, no: r.parcel, seq: r.seq, shippedAt: r.shipped_at, by: r.by,
+      undone: r.request === null ? null : { request: r.request, reason: r.reason, requestedBy: r.requested_by, requestedAt: r.requested_at, approvedBy: r.approved_by, approvedAt: r.approved_at } }));
+  const history = (orderId) => rows().filter((r) => r.orderId === orderId);
+  const list = () => rows().filter((r) => !r.undone).map(({ undone, ...r }) => r);
+  const isUndone = (orderId, no, seq) => Boolean(db.prepare('SELECT 1 FROM undone WHERE order_id = ? AND parcel = ? AND seq = ?').get(orderId, no, seq));
+  // 在庫の側の記録の番号。出し直しは別の番号にして、もう一度減らす。
+  const runOf = (no, seq) => (seq > 1 ? `box-${no}-r${seq}` : `box-${no}`);
 
   // checked はチェック済みの工程 id。途中で止まっても、同じ操作をもう一度すれば続きからになる。
   function confirm(orderId, { box, checked = [], by, yamatoReceived } = {}) {
     if (!Number.isInteger(box)) throw new Error('どの箱かを指定してください');
     if (!by) throw new Error('担当者の名前を入れてください');
     if (yamatoReceived !== true) throw new Error('ヤマトの読み取りと半券の受け取りを確かめてから押してください');
-    enclosures.ship(orderId, { box, checked }); // チェック不足はここで止まる。出荷済みなら何もしない
-    const added = db.prepare('INSERT OR IGNORE INTO confirmed VALUES (?,?,?,?)').run(orderId, box, now().toISOString(), by).changes === 1;
+    const { seq } = enclosures.shipConfirmed(orderId, { box, checked }); // チェック不足と、取り消しの途中はここで止まる。出荷済みなら何もしない
+    const added = db.prepare('INSERT OR IGNORE INTO confirmations VALUES (?,?,?,?,?)').run(orderId, box, seq, now().toISOString(), by).changes === 1;
+    if (isUndone(orderId, box, seq)) throw new Error('この出荷確定は取り消されています。箱をチェックし直してください');
     // 制作しない完成品・梱包箱は、この箱で出した分だけ減らす。名入れ材料は減らさない（制作の記録で減らす）。
     const view = enclosures.view(orderId);
-    stock?.shipped(orderId, { run: `box-${box}`, channel: view.channel, lines: view.boxes.find((b) => b.no === box).skus });
+    stock?.shipped(orderId, { run: runOf(box, seq), channel: view.channel, lines: view.boxes.find((b) => b.no === box).skus });
     return { added };
   }
 
-  // 発送メールの下書き。同じ便は1通だけ残る。
+  // 出荷の取り消し。申請と承認は封入物の側（unship / decideUnship）にあり、承認された箱だけがここに来る。
+  // u = { request, orderId, boxes: [{ no, seq }], reason, by, at, approvedBy, approvedAt }。途中で止まったら、同じ u でもう一度呼ばれる。
+  const asUser = (work) => { try { return work(); } catch (e) { throw e instanceof StockError ? new UserError(e.message) : e; } };
+  const link = {
+    // 始める前の確認。戻せない理由があれば投げて、何も変えない。
+    check: (u) => asUser(() => {
+      if (!stock) throw new UserError('在庫の部品とつながっていないので、出荷の取り消しは承認できません');
+      for (const b of u.boxes) stock.checkUnshipped(u.orderId, { run: runOf(b.no, b.seq), since: u.at });
+    }),
+    undo: (u) => asUser(() => u.boxes.map((b) => {
+      tx(() => {
+        // 確定の記録が書かれる前に止まっていた箱にも残す。遅れて届いた確定を有効にしないため。
+        if (!db.prepare('INSERT OR IGNORE INTO undone VALUES (?,?,?,?,?,?,?,?,?)').run(u.orderId, b.no, b.seq, u.request, u.reason, u.by, u.at, u.approvedBy, u.approvedAt).changes) return;
+        for (const key of [`shipped:${u.orderId}:${b.no}`, `shipped:${u.orderId}:all`]) {
+          db.prepare('INSERT INTO undone_drafts SELECT key, tracking, recipient, subject, body, ? FROM drafts WHERE key = ?').run(u.request, key);
+          db.prepare('DELETE FROM drafts WHERE key = ?').run(key);
+        }
+      });
+      return stock.unshipped(u.orderId, { run: runOf(b.no, b.seq), since: u.at, by: u.by, approvedBy: u.approvedBy, reason: u.reason }).note;
+    }).filter(Boolean)),
+  };
+
+  // 有効な出荷確定がある便か。key は shipped:注文番号:箱の番号（まとめて1通なら all）。
+  function isConfirmed(key) {
+    const [, orderId, no] = /^shipped:(.+):(\d+|all)$/.exec(key) || [];
+    const active = new Set(list().filter((r) => r.orderId === orderId).map((r) => String(r.no)));
+    return no === 'all' ? enclosures.view(orderId).boxes.every((b) => active.has(String(b.no))) : active.has(no);
+  }
+  // 発送メールの下書き。同じ便は1通だけ残る。取り消した便の下書きは undone_drafts に移してあり、使わない。
   // 下書きの後で宛先か伝票番号が変わった便は、上書きせず changed に出して人が見る。
   function saveDrafts(ready) {
     const insert = db.prepare('INSERT OR IGNORE INTO drafts VALUES (?,?,?,?,?)');
     const find = db.prepare('SELECT tracking, recipient FROM drafts WHERE key = ?');
     const added = [];
     const changed = [];
+    const unconfirmed = []; // 作った後で出荷が取り消された便。下書きにしない
     for (const { key, tracking, mail } of ready) {
+      if (!isConfirmed(key)) { unconfirmed.push(key); continue; }
       if (insert.run(key, tracking, mail.to, mail.subject, mail.body).changes === 1) { added.push(key); continue; }
       const old = find.get(key);
       if (old.tracking !== tracking || old.recipient !== mail.to) changed.push(key);
     }
-    return { added, changed };
+    return { added, changed, ...(unconfirmed.length && { unconfirmed }) };
   }
   const drafts = () => db.prepare('SELECT * FROM drafts ORDER BY key').all().map((r) => ({ ...r }));
 
-  return { confirm, list, saveDrafts, drafts, close: () => db.close() };
+  const undoneDrafts = () => db.prepare('SELECT * FROM undone_drafts ORDER BY rowid').all().map((r) => ({ ...r }));
+
+  const disconnect = enclosures.connectShipping(link); // 途中で止まっていた取り消しがあれば、ここで続きをする
+  return { confirm, list, history, saveDrafts, drafts, undoneDrafts, close: () => { disconnect(); db.close(); } };
 }
 
 module.exports = { createShipConfirm };
