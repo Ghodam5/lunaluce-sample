@@ -105,7 +105,7 @@ function setCookie(res, value, maxAge) {
   res.setHeader('set-cookie', COOKIE + '=' + value + '; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=' + maxAge);
 }
 
-// ---- 失敗が続いたら止める ----
+// ---- 「パスワードを忘れた」の連絡が続いたら止める ----
 const fails = new Map();
 function locked(key) { const f = fails.get(key); return f && f.until > Date.now(); }
 function failed(key) {
@@ -113,6 +113,33 @@ function failed(key) {
   f.n += 1;
   if (f.n >= MAX_FAILS) { f.until = Date.now() + LOCK_MS; f.n = 0; }
   fails.set(key, f);
+}
+// ---- ログインの間違い: 回数では止めない ----
+// 同じ人・同じ場所からの間違いが続いたときだけ、次の返事を0.5秒から最長8秒まで遅らせる（機械で大量に試されるのを防ぐ）。
+// 正しく入れば、すぐ元に戻る。勤怠・日報のように1つの場所から全員分を確かめても、ほかの人は待たされない。
+const SLOW_FREE = 5, SLOW_STEP = 500, SLOW_MAX = 8000, SLOW_QUIET = 15 * 60e3, SLOW_QUEUE = 5, SLOW_KEYS = 5000;
+const slow = new Map();
+function slowEntry(key) {
+  let x = slow.get(key);
+  if (x && !x.waiting && x.last + SLOW_QUIET <= Date.now()) { slow.delete(key); x = null; }
+  if (!x) {
+    if (slow.size >= SLOW_KEYS) for (const [k, v] of slow) if (!v.waiting) { slow.delete(k); if (slow.size < SLOW_KEYS) break; }
+    x = { misses: 0, last: Date.now(), waiting: 0, tail: Promise.resolve() };
+    slow.set(key, x);
+  }
+  return x;
+}
+// 1件ずつ順番に通す（同時に大量に送っても待ち時間を飛ばせない）。混み合っていれば null。終わったら done(正しかったか) を呼ぶ
+async function takeTurn(key) {
+  const x = slowEntry(key);
+  if (x.waiting >= SLOW_QUEUE) return null;
+  x.waiting += 1;
+  const before = x.tail;
+  let next;
+  x.tail = new Promise(ok => { next = ok; });
+  await before;
+  if (x.misses >= SLOW_FREE) await new Promise(ok => setTimeout(ok, Math.min(SLOW_MAX, SLOW_STEP * 2 ** (x.misses - SLOW_FREE))));
+  return good => { x.misses = good ? 0 : Math.min(x.misses + 1, 50); x.last = Date.now(); x.waiting -= 1; next(); };
 }
 const ipOf = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 
@@ -211,18 +238,20 @@ async function handle(req, res) {
 
   if (p === '/auth/login') {
     const name = String(body.name || '').trim().toLowerCase();
-    if (locked('ip:' + ip) || locked('u:' + name)) return send(res, 429, { ok: false, error: '失敗が続いたので15分止めています。少し待ってからもう一度どうぞ' });
-    const u = user(name);
-    const good = u && u.active !== false && checkPass(body.password, u.hash);
+    const done = await takeTurn(name.slice(0, 64) + '|' + ip);
+    if (!done) return send(res, 429, { ok: false, error: '同時に送られたログインが多すぎます。数秒おいてからもう一度どうぞ' });
+    let u, good = false;
+    try {
+      u = user(name);
+      good = !!u && u.active !== false && checkPass(body.password, u.hash);
+    } finally { done(good); }
     if (!good) {
       // ない名前でも同じだけ時間をかけて、名前があるかどうかを分からないようにする
       if (!u) checkPass(body.password, hashPass('x'));
-      failed('ip:' + ip); failed('u:' + name);
       log('ログイン失敗', name.slice(0, 32), ip);
       save();
       return send(res, 401, { ok: false, error: 'ログイン名かパスワードが違います' });
     }
-    fails.delete('u:' + name);
     const t = token();
     db.sessions[sha(t)] = { user: u.name, created: Date.now(), seen: Date.now(), ua: String(req.headers['user-agent'] || '').slice(0, 120) };
     u.lastLogin = new Date().toISOString();

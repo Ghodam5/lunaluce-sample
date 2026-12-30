@@ -1,5 +1,5 @@
 'use strict';
-// oms-auth の確かめ: ログイン・ログアウト・招待で登録・忘れたときの再設定・権限・失敗が続いたら止める・パスワードを保存しない
+// oms-auth の確かめ: ログイン・ログアウト・招待で登録・忘れたときの再設定・権限・間違いの回数では止めない・パスワードを保存しない
 // 使い方: node --test ops/vps/oms-app/auth.test.js
 const test = require('node:test'), a = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), cp = require('node:child_process');
 
@@ -99,13 +99,13 @@ test('オーナーでログインし、招待した人が登録・ログイン�
   } finally { s.p.kill(); }
 });
 
-test('失敗が続いたら止める・環境欄のパスワードを変えるとオーナーが戻る', async () => {
+test('間違いの回数では止めない・環境欄のパスワードを変えるとオーナーが戻る', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-auth-'));
   let s = await start(dir);
   try {
     const c = client(s.url);
     for (let i = 0; i < 5; i++) a.equal((await c.post('/auth/login', { name: 'owner', password: 'bad' })).status, 401);
-    a.equal((await c.post('/auth/login', { name: 'owner', password: OWNER_PASS })).status, 429);
+    a.equal((await c.post('/auth/login', { name: 'owner', password: OWNER_PASS })).status, 200);
   } finally { s.p.kill(); }
   // 同じパスワードで起こし直しても、画面で変えたパスワードは消えない（ここでは確かめとして新しい値で起こす）
   s = await start(dir, { OMS_PASSWORD: 'changed-owner-pass-1' });
@@ -119,5 +119,25 @@ test('失敗が続いたら止める・環境欄のパスワードを変える�
   try {
     const c = client(s.url);
     a.equal((await c.post('/auth/login', { name: 'owner', password: 'set-on-screen-pass' })).status, 200, '環境欄が同じなら画面で変えたパスワードのまま');
+  } finally { s.p.kill(); }
+});
+
+test('同じ場所から別の人が何度間違えても、ほかの人はすぐ入れる。続けて間違えた人だけ返事が遅くなる', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oms-auth-'));
+  const s = await start(dir);
+  try {
+    const ip = { 'x-forwarded-for': '203.0.113.5' }, c = client(s.url);
+    const go = async (name, password, h = ip) => { const t = Date.now(), r = await c.post('/auth/login', { name, password }, h); return { status: r.status, ms: Date.now() - t }; };
+    for (let i = 0; i < 7; i++) a.equal((await go('someone', 'bad' + i)).status, 401);
+    const other = await go('owner', OWNER_PASS);
+    a.equal(other.status, 200); a.ok(other.ms < 450, 'ほかの人は待たない ' + other.ms);
+    for (let i = 0; i < 6; i++) a.equal((await go('owner', 'bad' + i)).status, 401);
+    const late = await go('owner', OWNER_PASS);
+    a.equal(late.status, 200); a.ok(late.ms >= 950, '続けて間違えた後は遅い ' + late.ms);
+    a.ok((await go('owner', OWNER_PASS)).ms < 450, '正しく入れば元に戻る');
+    // 別の場所の間違いは、本人の場所に影響しない。同時に大量に送っても1件ずつ
+    const many = await Promise.all(Array.from({ length: 30 }, (_, i) => go('owner', 'x' + i, { 'x-forwarded-for': '198.51.100.9' })));
+    a.ok(many.filter(x => x.status === 401).length <= 10 && many.some(x => x.status === 429));
+    a.ok((await go('owner', OWNER_PASS)).ms < 450);
   } finally { s.p.kill(); }
 });
