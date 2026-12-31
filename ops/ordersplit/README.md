@@ -4,7 +4,7 @@
 npm test      # 外部の部品は不要
 npm run demo  # 架空の注文
 ```
-- `createPlan` / `split` / `merge` / `suggestNameLater` / `extraShippingFee` / `check` / `markExported` / `importTracking` / `progress`（split.cjs）
+- `createPlan` / `split` / `merge` / `suggestNameLater` / `extraShippingFee` / `check` / `markExported` / `reissue`（発送を取り消した便の送り状を無効にして出し直す） / `importTracking` / `progress`（split.cjs）
 - どれも元の plan を書き換えず、新しい plan を返す。保存するときは `revision` で上書き事故を防ぐこと（保存は未実装）。
 - 1便目の管理番号は注文番号のまま、2便目から `注文番号-2`。
 

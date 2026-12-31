@@ -63,11 +63,12 @@ function createShipConfirm({ file, enclosures, stock = null, canShip = null, now
     return { by: row.by, at: row.at, seq: row.seq, checked, valid: enclosures.check(orderId, { box, checked }).ok };
   }
 
-  // checked はチェック済みの工程 id。途中で止まっても、同じ操作をもう一度すれば続きからになる。
-  function confirm(orderId, { box, checked = [], by, yamatoReceived } = {}) {
+  // checked はチェック済みの工程 id。seq を渡すと、今の箱の回数と違う時（取り消す前の画面から届いた時）は断る。途中で止まっても、同じ操作をもう一度すれば続きからになる。
+  function confirm(orderId, { box, seq: asked, checked = [], by, yamatoReceived } = {}) {
     if (!Number.isInteger(box)) throw new UserError('どの箱かを指定してください');
     if (!by) throw new UserError('担当者の名前を入れてください');
     if (yamatoReceived !== true) throw new UserError('ヤマトの読み取りと半券の受け取りを確かめてから押してください');
+    if (asked !== undefined && asked !== boxOf(orderId, box)?.seq) throw new UserError('前の出荷の画面です。開き直してください');
     // もう出した箱は判定し直さない（途中で止まった確定の続きを、残さず記録するため）。
     const stop = boxOf(orderId, box)?.shipped ? '' : stopReason(orderId, box);
     if (stop) throw new UserError(stop);

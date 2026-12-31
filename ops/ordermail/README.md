@@ -9,7 +9,7 @@ npm run preview  # 受注メールをまとめて確認する out/preview.html
 ```
 ## 中身
 - `template.cjs` 差し込み。空でもよい項目はその行ごと消し、足りなければ出さない
-- `shipments.cjs` 伝票番号 → 発送メールの元（便ごと）。合わないものは保留
+- `shipments.cjs` 伝票番号 → 発送メールの元（便ごと）。合わないものは保留。1つの便に番号が2つ以上ある時も、便の `voided`（取り消した時の番号）も保留
 - `outbox.cjs` `preview` → `send`（確認した内容のままのときだけ）、`runAuto`、`testSend`、`resolve`、`history`
 - `ledger.cjs` Codexの伝票台帳を読み取り専用で読み、保存された便ごとの番号で `sendSaved`。`worker.cjs` が数分おき（`pollMinutes`、今は5分）に読む
 - `eml.cjs` 見本を .eml にする

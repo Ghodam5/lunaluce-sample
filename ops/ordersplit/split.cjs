@@ -84,6 +84,7 @@ function merge(plan, { from, into = 1, by = 'staff', at = new Date().toISOString
     if (same) same.quantity += item.quantity;
     else target.lines.push(item);
   }
+  if (source.voided) target.voided = [...(target.voided ?? []), ...source.voided];
   next.parcels = next.parcels.filter((p) => p.no !== from);
   return changed(next, by, `${from}便目を${into}便目に戻した`, at);
 }
@@ -130,7 +131,22 @@ function markExported(plan, nos, { by = 'staff', at = new Date().toISOString() }
   return changed(next, by, `送り状を出した（${nos.join(',')}便目）`, at);
 }
 
-// 伝票番号の取り込み。rows: [{ ref, tracking }]。
+// 発送を取り消した便の送り状を無効にして、もう一度出せるようにする。取り消しが承認されたかは、呼ぶ側が確かめる。
+// 前の番号は voided に残し、遅れて取り込まれても使わない。まだ取り込んでいない時は、前の番号を tracking で渡す。
+function reissue(plan, no, { tracking = [], reason, by = 'staff', at = new Date().toISOString() } = {}) {
+  if (!reason) fail('送り状を出し直す理由がない');
+  const next = copy(plan);
+  const parcel = findParcel(next, no);
+  if (!locked(parcel)) fail('送り状をまだ出していない便');
+  const old = [...new Set([...parcel.tracking, ...tracking.map((n) => String(n).replace(/[-\s]/g, ''))])];
+  if (!old.length || old.some((n) => !/^\d{12}$/.test(n))) fail('前の伝票番号が分からない（番号が分からないと、遅れて届いた時に止められない）');
+  parcel.voided = [...(parcel.voided ?? []), ...old];
+  parcel.tracking = [];
+  parcel.exportedAt = '';
+  return changed(next, by, `${no}便目の送り状を無効にした（${reason}・前の番号 ${old.join('、')}）`, at);
+}
+
+// 伝票番号の取り込み。rows: [{ ref, tracking }]。無効にした番号は書き込まず voided に返す。
 // 番号の形が違う・別の便と同じ番号がある → 何も書き込まずエラー。知らない ref は unmatched に返す。
 function importTracking(plans, rows, { by = 'staff', at = new Date().toISOString() } = {}) {
   const next = copy(plans);
@@ -140,10 +156,11 @@ function importTracking(plans, rows, { by = 'staff', at = new Date().toISOString
     for (const parcel of plan.parcels) {
       if (byRef.has(parcel.ref)) fail(`お客様管理番号が重なっている: ${parcel.ref}`);
       byRef.set(parcel.ref, { plan, parcel });
-      for (const number of parcel.tracking) owners.set(number, parcel.ref);
+      for (const number of [...parcel.tracking, ...(parcel.voided ?? [])]) owners.set(number, parcel.ref);
     }
   }
   const unmatched = [];
+  const voided = [];
   const touched = new Set();
   for (const row of rows) {
     const ref = String(row.ref ?? '').normalize('NFKC').trim();
@@ -153,11 +170,12 @@ function importTracking(plans, rows, { by = 'staff', at = new Date().toISOString
     if (!/^\d{12}$/.test(number)) fail(`${ref} の伝票番号を確認してください`);
     if (owners.has(number) && owners.get(number) !== ref) fail(`別の便に同じ伝票番号がある: ${ref} と ${owners.get(number)}`);
     owners.set(number, ref);
+    if (hit.parcel.voided?.includes(number)) { voided.push(number); continue; }
     if (!hit.parcel.tracking.includes(number)) { hit.parcel.tracking.push(number); touched.add(hit.plan); }
   }
   for (const plan of touched) changed(plan, by, '伝票番号を取り込んだ', at);
   const missing = next.flatMap((plan) => plan.parcels.filter((p) => !p.tracking.length).map((p) => p.ref));
-  return { plans: next, unmatched, missing };
+  return { plans: next, unmatched, missing, voided };
 }
 
 // 注文全体の発送の進み具合。
@@ -166,4 +184,4 @@ function progress(plan) {
   return { sent, total: plan.parcels.length, state: !sent ? '未発送' : sent < plan.parcels.length ? '一部発送' : '全部発送' };
 }
 
-module.exports = { SplitError, createPlan, split, merge, suggestNameLater, extraShippingFee, check, markExported, importTracking, progress };
+module.exports = { SplitError, createPlan, split, merge, suggestNameLater, extraShippingFee, check, markExported, reissue, importTracking, progress };

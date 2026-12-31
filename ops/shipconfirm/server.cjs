@@ -41,7 +41,11 @@ function makeServer({ ship, enclosures, orders, plans = () => ({}), receipts, ou
   function makeDrafts() {
     const made = shippingJobs(orders(), plans(), receipts(), config, ship.list());
     const preview = outbox.preview(made.jobs);
-    return { ...ship.saveDrafts(preview.ready), blocked: preview.blocked };
+    // 伝票番号が合わずに下書きを作れない便も、理由を出す（画面にある注文だけ。同じ便は1行）。
+    const shown = new Set(orders().map((o) => o.id));
+    const skip = new Set(made.jobs.map((j) => j.key));
+    const held = new Map(made.held.filter(({ row }) => shown.has(row.orderId) && !skip.has(`shipped:${row.orderId}:${row.no}`)).map(({ row, reason }) => [`shipped:${row.orderId}:${row.no}`, reason]));
+    return { ...ship.saveDrafts(preview.ready), blocked: [...preview.blocked, ...[...held].map(([key, reason]) => ({ key, blocked: reason }))] };
   }
   // 下書きの失敗は、出荷の確定とは別に知らせる。
   function tryDrafts() {

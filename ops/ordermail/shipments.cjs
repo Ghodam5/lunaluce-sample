@@ -32,8 +32,15 @@ function shippingJobs(orders, plans, receipts, { partialShipment }, confirmed = 
     const unknown = rows.filter((r) => !plan.parcels.some((p) => p.no === r.no));
     held.push(...unknown.map((row) => ({ row, reason: 'ない便の番号' })));
     const parcels = plan.parcels.map((p) => {
-      const mine = rows.filter((r) => r.no === p.no);
+      const old = rows.filter((r) => r.no === p.no && p.voided?.includes(String(r.tracking)));
+      held.push(...old.map((row) => ({ row, reason: '発送を取り消した時の、前の伝票番号' })));
+      const mine = rows.filter((r) => r.no === p.no && !old.includes(r));
       const at = shippedAt(order.id, p.no);
+      // 1つの箱の伝票番号は1つ。出し直しで古い番号も渡された時、どちらが今の番号かをここでは決められない。
+      if (new Set(mine.map((r) => r.tracking)).size > 1) {
+        held.push(...mine.map((row) => ({ row, reason: '1つの箱に伝票番号が2つ以上ある（今の番号だけにする）' })));
+        return { no: p.no, lines: p.lines, tracking: [], recordedAt: at };
+      }
       if (mine.length && !at) unconfirmed.push({ orderId: order.id, no: p.no });
       // recordedAt は出荷を確定した時刻。自動送信の「開始時刻より後」はこれで見る。
       return { no: p.no, lines: p.lines, tracking: at ? [...new Set(mine.map((r) => r.tracking))].sort() : [], recordedAt: at };

@@ -85,6 +85,25 @@ test('tracking numbers go to each parcel; exported parcels cannot be changed', (
   assert.equal(plan.parcels[0].tracking.length, 0);
 });
 
+test('発送を取り消した便だけ、送り状を出し直せる。前の番号は記録に残り、遅れて届いても使わない', () => {
+  let plan = cut(start(), [{ lineId: '2', quantity: 1 }]);
+  throws(() => s.reissue(plan, 1, { reason: '取り消し' }), /まだ出していない/);
+  throws(() => s.reissue(s.markExported(plan, [1]), 1, { reason: '取り消し' }), /前の伝票番号が分からない/);
+  assert.deepEqual(s.reissue(s.markExported(plan, [1]), 1, { reason: '取り消し', tracking: ['1111-2222-3333'] }).parcels[0].voided, ['111122223333']);
+  plan = s.importTracking([s.markExported(plan, [1, 2])], [{ ref: '1001', tracking: '111122223333' }, { ref: '1001-2', tracking: '444455556666' }]).plans[0];
+  throws(() => s.reissue(plan, 1), /理由/);
+  const next = s.reissue(plan, 1, { reason: '取り消し', by: 'yoshi' });
+  assert.deepEqual(next.parcels.map((p) => [p.exportedAt === '', p.tracking]), [[true, []], [false, ['444455556666']]]);
+  assert.ok(next.revision === plan.revision + 1 && /前の番号 111122223333/.test(next.history.at(-1).what) && plan.parcels[0].tracking.length === 1);
+  const late = s.importTracking([next], [{ ref: '1001', tracking: '1111-2222-3333' }]);
+  assert.deepEqual([late.voided, late.plans[0].parcels[0].tracking, late.missing], [['111122223333'], [], ['1001']]);
+  throws(() => s.importTracking([next], [{ ref: '1001-2', tracking: '111122223333' }]), /同じ伝票番号/);
+  const joined = s.merge(s.reissue(next, 2, { reason: '取り消し' }), { from: 2 }); // まとめても、前の番号は残る
+  assert.deepEqual(joined.parcels[0].voided, ['111122223333', '444455556666']);
+  const fresh = s.importTracking([s.markExported(next, [1])], [{ ref: '1001', tracking: '777788889999' }]);
+  assert.deepEqual([fresh.plans[0].parcels[0].tracking, s.progress(fresh.plans[0]).state], [['777788889999'], '全部発送']);
+});
+
 test('a wrong or reused tracking number writes nothing', () => {
   const plan = cut(start(), [{ lineId: '2', quantity: 1 }]);
   throws(() => s.importTracking([plan], [{ ref: '1001', tracking: '123' }]), /伝票番号を確認/);

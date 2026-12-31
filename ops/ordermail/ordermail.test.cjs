@@ -83,6 +83,25 @@ test('合わない伝票番号は保留', () => {
   assert.equal(held.length, 4);
 });
 
+test('出し直しで、同じ箱に古い伝票番号と新しい伝票番号の両方が渡されたら、混ぜずに保留。ほかの箱は止めない', () => {
+  const o = order();
+  const plans = { 9001: twoParcels(o) };
+  const confirmed = [1, 2].map((no) => ({ orderId: '9001', no, shippedAt: '2027-01-12T00:00:00Z' }));
+  const run = (rows, partialShipment = 'each') => shippingJobs([o], plans, rows, { partialShipment }, confirmed);
+  const both = [receipt(1, '000000000001'), receipt(1, '000000000009'), receipt(2, '000000000002')];
+  const mixed = run(both);
+  assert.deepEqual(mixed.jobs.map((j) => [j.key, j.parcel.tracking]), [['shipped:9001:2', ['000000000002']]]);
+  assert.deepEqual(mixed.held.map((h) => [h.row.tracking, /2つ以上/.test(h.reason)]), [['000000000001', true], ['000000000009', true]]);
+  assert.equal(run(both, 'wait_all').jobs.length, 0);
+  assert.deepEqual(run(both.slice(1)).jobs.map((j) => j.parcel.tracking), [['000000000009'], ['000000000002']]);
+  assert.equal(run([both[0], both[0]]).held.length, 0); // 同じ行の重なりは1つの番号
+  // 便の側で無効にした番号は、それだけが渡されても使わない。新しい番号も渡されれば、そちらで作る。
+  plans[9001].parcels[0].voided = ['000000000001'];
+  const late = run([both[0]]);
+  assert.deepEqual([late.jobs.length, late.held.map((h) => h.reason)], [0, ['発送を取り消した時の、前の伝票番号']]);
+  assert.deepEqual(run(both).jobs.map((j) => j.parcel.tracking), [['000000000009'], ['000000000002']]);
+});
+
 test('自動：新しい番号だけ1回。再取込・再起動でも二重に送らず、番号が変わったら人に回す', async (t) => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ordermail-')), 'mail.db');
   t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));

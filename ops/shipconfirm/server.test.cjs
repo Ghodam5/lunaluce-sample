@@ -271,3 +271,20 @@ test('下書き作りだけ失敗した時は、出荷は確定済みと出る�
   await s.get('/mail');
   assert.deepEqual(s.state(), [170, 20, 9, 1, 1]);
 });
+
+test('取り消して新しい伝票で出し直した時、古い番号も渡されたら下書きを作らず理由を出す。今の番号だけになれば作る', async (t) => {
+  const s = await setup(t);
+  const [old] = s.receipts.filter((r) => r.orderId === '9002');
+  await s.pack('9002', 1); await s.press('9002', 1);
+  await s.askUndo('9002', 1); await s.approve();
+  s.receipts.push({ ...old, tracking: '000000000099' });
+  await s.pack('9002', 1);
+  assert.equal(await s.press('9002', 1), 303); // 出荷の確定は止めない
+  assert.deepEqual(s.app.ship.drafts(), []);
+  assert.match(await s.get('/mail'), /00009002：1つの箱に伝票番号が2つ以上ある/);
+  s.receipts.push({ ...old, orderId: '7777', tracking: '000000000077', control: 'W7777P1' });
+  assert.doesNotMatch(await s.get('/mail'), /7777/); // 画面にない注文の番号は並べない
+  s.receipts = s.receipts.filter((r) => r.tracking !== old.tracking);
+  await s.get('/mail');
+  assert.deepEqual(s.app.ship.drafts().map((d) => [d.key, d.tracking]), [['shipped:9002:1', '000000000099']]);
+});

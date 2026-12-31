@@ -186,6 +186,17 @@ test('再出荷：古いチェックは使えない。新しいチェックと�
   assert.deepEqual(s.confirm.history('T1').map((h) => [h.seq, Boolean(h.undone)]), [[1, true], [2, false]]);
 });
 
+test('回数（seq）を渡した確定は、取り消す前の画面から届いたら断る。続きの記録は同じ回数で通る', (t) => {
+  const s = setup(t);
+  s.press(1, { seq: 1 });
+  assert.deepEqual(s.press(1, { seq: 1 }), { added: false });
+  s.ask(); s.approve();
+  assert.throws(() => s.press(1, { seq: 1 }), (e) => e instanceof UserError && /前の出荷の画面/.test(e.message));
+  assert.deepEqual(s.state(), [19, 10, 0]);
+  s.press(1, { seq: 2 });
+  assert.deepEqual(s.state(), [15, 9, 1]);
+});
+
 test('再出荷の後に届いた古い取り消し（申請・承認の再送）は、新しい確定に影響しない', (t) => {
   const s = setup(t);
   s.press(1); s.ask(); s.approve();
