@@ -173,13 +173,13 @@ test('判定の側が答えられない時も画面は出る。その箱は止�
 
 test('注文と便の一覧は毎回今の物を読む。まだ取り込まれていない注文があっても一覧は出る', async (t) => {
   const s = await setup(t);
-  const late = { ...s.order('9004'), id: '9010', number: '00009010' };
+  const late = { ...s.order('9004'), id: '9099', number: '00009099' };
   s.orders = [...s.orders, late];
   const before = await s.get('/');
-  assert.ok(before.includes('00009010') && before.includes('まだ取り込まれていません') && before.includes('00009001'));
-  s.app.stock.order({ id: '9010', channel: 'shop', lines: late.lines });
+  assert.ok(before.includes('00009099') && before.includes('まだ取り込まれていません') && before.includes('00009001'));
+  s.app.stock.order({ id: '9099', channel: 'shop', lines: late.lines });
   s.app.enclosures.assign({ ...late, recipient: late.buyer });
-  assert.ok((await s.get('/order?id=9010')).includes('箱チェック完了</button>'));
+  assert.ok((await s.get('/order?id=9099')).includes('箱チェック完了</button>'));
 });
 
 // 封入物 → 確定の記録 → 在庫 → 終わった印、の順。どこで止まっても、続きから1回だけ記録する。
@@ -424,4 +424,51 @@ test('在庫が古い取り込みのままでも、箱に入れる今の品の�
   s.app.enclosures.assign({ ...order, lines: [...order.lines, { id: '2', sku: 'ZZZ', name: '後から足した品', quantity: 1, options: {} }], recipient: order.buyer });
   assert.match(s.app.ship.stopReason('9002', 1), /商品の対応が分からない明細があります（.*ZZZ/);
   assert.equal(await s.pack('9002', 1), 400);
+});
+
+test('名入れの注文は、制作が終わった記録がなければどの箱も止まり、記録が入ると進む。名入れのない注文は止まらない', async (t) => {
+  const s = await setup(t);
+  const o = s.order('9010');
+  const slip = { 1: '000000000010', 2: '000000000011' };
+  const direct = (box) => s.app.ship.confirm('9010', { box, tracking: slip[box], checked: s.steps('9010', box).map(([, x]) => x), by: '試験', yamatoReceived: true });
+  for (const answer of ['waiting', undefined, '']) { // 記録がない時も、分からない時も同じ
+    o.nameWork = answer;
+    for (const box of [1, 2]) {
+      assert.throws(() => direct(box), /名入れの制作が終わった記録がありません/); // 画面を通さない確定も断る
+      assert.equal(await s.pack('9010', box), 400);
+      assert.equal(await s.press('9010', box), 409);
+    }
+    const page = await s.get('/order?id=9010');
+    assert.ok(page.includes('名入れの制作が終わった記録がありません') && !page.includes('</button>'));
+  }
+  assert.deepEqual(s.state(), START);
+
+  // 名入れのない注文は、この理由では止まらない
+  assert.equal(await s.pack('9002', 1), 303);
+  assert.equal(await s.press('9002', 1), 303);
+
+  o.nameWork = 'done';
+  assert.equal(await s.pack('9010', 1), 303);
+  assert.equal(await s.pack('9010', 2), 303);
+  assert.equal(await s.press('9010', 1), 303);
+  o.nameWork = 'waiting'; // 箱のチェックの後で記録が取り消されたら、残りの箱は確定でも止まる
+  assert.ok(!(await s.get('/order?id=9010')).includes('発送ボタン</button>'));
+  assert.notEqual(await s.press('9010', 2), 303);
+  assert.throws(() => direct(2), /名入れの制作が終わった記録がありません/);
+  assert.deepEqual([s.box('9010', 1).shipped, s.box('9010', 2).shipped].map(Boolean), [true, false]);
+  o.nameWork = 'done';
+  assert.equal(await s.press('9010', 2), 303);
+});
+
+test('判定の側が答えなかったり、はっきり「出してよい」と返さなかったりしたら、確定も止まる', async (t) => {
+  const s = await setup(t);
+  const direct = () => s.app.ship.confirm('9002', { box: 1, tracking: '000000000003', checked: s.steps('9002', 1).map(([, x]) => x), by: '試験', yamatoReceived: true });
+  for (const answer of [undefined, null, '', 0, 1, 'true', {}, Promise.resolve(true)]) {
+    s.canShip = () => answer;
+    assert.throws(direct, /この注文は出荷できません/);
+  }
+  s.canShip = () => { throw new Error('制作の記録を読めません'); };
+  assert.throws(direct, /制作の記録を読めません/);
+  assert.equal(await s.press('9002', 1), 409);
+  assert.deepEqual(s.state(), START);
 });
