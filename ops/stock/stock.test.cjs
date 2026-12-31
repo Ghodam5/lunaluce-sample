@@ -365,6 +365,39 @@ test('画面と入口：OMSのログインと合言葉が要る。よそのペ�
   assert.deepEqual([s.m('NEW').stock, s.store.countRequests()[0].lines[0].counted], [0, 5]); // 最初の数は承認待ち
 });
 
+test('作った数を記録しないまま出荷したら知らせる。記録すると消える', (t) => {
+  const s = setup(t);
+  const lines = [{ sku: 'r-clock-01', quantity: 2 }];
+  const box = (id) => s.store.shipped(id, { run: 'box-1', channel: 'rakuten', lines });
+  s.order('A', 'r-clock-01', 2);
+  assert.doesNotMatch(s.store.problems().join(), /未記録/); // 出荷の前は知らせない
+  box('A');
+  assert.equal(s.m('BODY-CLOCK').stock, 12); // 出荷は止めない。棚は実際より2個多いまま
+  assert.match(s.store.problems().join(), /未記録のまま出荷しています：A（2個）/);
+  s.store.use('A', { run: 'later', lines: [{ code: 'DEMO-CLOCK', quantity: 2 }], by: 'hanako' });
+  assert.equal(s.m('BODY-CLOCK').stock, 10);
+  assert.doesNotMatch(s.store.problems().join(), /未記録/);
+  s.order('B', 'r-clock-01', 1);
+  s.store.use('B', { run: 'm', lines: [{ code: 'DEMO-CLOCK', quantity: 1 }], by: 'hanako' });
+  s.store.shipped('B', { run: 'box-1', channel: 'rakuten', lines: [{ sku: 'r-clock-01', quantity: 1 }] });
+  assert.doesNotMatch(s.store.problems().join(), /未記録/);
+});
+
+test('作った後で名入れの文字が変わった時：前の記録を0に訂正してから、作り直しを記録できる', (t) => {
+  const s = setup(t);
+  s.order('A', 'r-clock-01', 2);
+  s.store.use('A', { run: 'first', lines: [{ code: 'DEMO-CLOCK', quantity: 2 }], by: 'hanako' });
+  const again = (run) => s.store.use('A', { run, lines: [{ code: 'DEMO-CLOCK', quantity: 2 }], by: 'hanako' });
+  assert.throws(() => again('again'), /注文の数より多く/);
+  s.store.spoil('A', { run: 'f', material: 'BODY-CLOCK', quantity: 2, reason: '文字の変更', by: 'hanako' });
+  approveSpoils(s);
+  assert.throws(() => again('again'), /注文の数より多く/); // 失敗の記録だけでは足りない
+  const made = s.store.correctable().find((r) => r.kind === 'made');
+  const id = s.store.requestCorrection({ owner: made.owner, run: made.run, value: { 'DEMO-CLOCK': 0 }, reason: '文字の変更で作り直し', by: 'hanako' });
+  s.store.decideCorrection(id, { by: 'super1', role: 'admin', approve: true });
+  assert.equal(again('again'), true);
+  assert.equal(s.m('BODY-CLOCK').stock, 8); // 12 から、壊した2と作り直した2
+});
 
 const boss = { by: 'super1', role: 'admin', approve: true };
 const record = (s, kind) => s.store.correctable().find((r) => r.kind === kind);

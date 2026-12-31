@@ -602,6 +602,12 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   // 工程を押したのに、作った数の記録が足りない注文。
   const unrecorded = () => productions().filter((o) => o.pressed && o.lines.some((l) => l.made < l.quantity))
     .map((o) => `制作数が未記録です：${o.id}（残り${o.lines.reduce((sum, l) => sum + Math.max(0, l.quantity - l.made), 0)}個）`);
+  // 作った数を記録しないまま出荷した注文（名入れを選ばなかった商品など）。名入れ材料は制作の記録でしか減らないので、棚の数が実際より多いまま残る。
+  const shippedUnrecorded = () => productions().filter((o) => !o.pressed).flatMap((o) => {
+    const out = counts(o.id, 'ship');
+    const n = o.lines.reduce((sum, l) => sum + Math.max(0, (out[l.code] || 0) - l.made), 0);
+    return n ? [`作った数が未記録のまま出荷しています：${o.id}（${n}個）。材料の棚の数が、実際より多く出ています。「制作の記録」で保存してください`] : [];
+  });
 
   // 仕入れ先への発注の状態を明細ごとに記録する。発注済みからは戻せない。
   function purchase(id, code, status) {
@@ -871,7 +877,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     const arriving = db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE status = 'pending'").get().n;
     const extraOrders = db.prepare("SELECT COUNT(*) AS n FROM order_extras WHERE status = 'pending'").get().n;
     const failures = db.prepare("SELECT COUNT(*) AS n FROM spoils WHERE status = 'pending'").get().n;
-    return [...(failures ? [`失敗の記録が${failures}件、承認待ちです`] : []), ...(extraOrders ? [`いつもより多い発注が${extraOrders}件、承認待ちです`] : []), ...(arriving ? [`発注外の入荷が${arriving}件、承認待ちです`] : []), ...(waiting ? [`訂正の申請が${waiting}件、確定待ちです`] : []), ...(counting ? [`棚卸しが${counting}件、承認待ちです`] : []), ...cancelNotices(), ...unrecorded(), ...unknown, ...failed, ...db.prepare('SELECT text FROM notes').all().map((r) => r.text)];
+    return [...(failures ? [`失敗の記録が${failures}件、承認待ちです`] : []), ...(extraOrders ? [`いつもより多い発注が${extraOrders}件、承認待ちです`] : []), ...(arriving ? [`発注外の入荷が${arriving}件、承認待ちです`] : []), ...(waiting ? [`訂正の申請が${waiting}件、確定待ちです`] : []), ...(counting ? [`棚卸しが${counting}件、承認待ちです`] : []), ...cancelNotices(), ...unrecorded(), ...shippedUnrecorded(), ...unknown, ...failed, ...db.prepare('SELECT text FROM notes').all().map((r) => r.text)];
   }
   function digestLines() {
     const list = reorderList().map((m) => `・発注：${m.name} ${m.qty || '（数は未設定）'}（${m.supplier || '仕入れ先未設定'}、届くまで${m.leadDays}日、使える数${m.available}）`);
