@@ -37,9 +37,17 @@ function makeServer({ ship, enclosures, orders, plans = () => ({}), receipts, ou
     try { return ship.stopReason(id, no); } catch (e) { onError(e); return 'この注文は出荷できません：出荷してよいか確かめられません'; }
   }
 
+  // 伝票番号の一覧。数字で届いても、文字にそろえて比べる。
+  const numbers = () => receipts().map((r) => ({ ...r, tracking: String(r.tracking ?? '') }));
+
   // 出荷を確定した便で、伝票番号がある分だけ下書きを残す。何度呼んでも便ごとに1通。
   function makeDrafts() {
-    const made = shippingJobs(orders(), plans(), receipts(), config, ship.list());
+    const old = goneNumbers();
+    const rows = numbers();
+    const usable = rows.filter((r) => !old.has(r.tracking));
+    const made = shippingJobs(orders(), plans(), usable, config, ship.list());
+    const same = (a, b) => a.orderId === b.orderId && a.no === b.no;
+    for (const row of rows) if (old.has(row.tracking) && !usable.some((r) => same(r, row))) made.held.push({ row, reason: '旧伝票の番号です。新しい送り状の番号を入れてください' });
     const preview = outbox.preview(made.jobs);
     // 伝票番号が合わずに下書きを作れない便も、理由を出す（画面にある注文だけ。同じ便は1行）。
     const shown = new Set(orders().map((o) => o.id));
@@ -50,6 +58,29 @@ function makeServer({ ship, enclosures, orders, plans = () => ({}), receipts, ou
   // 下書きの失敗は、出荷の確定とは別に知らせる。
   function tryDrafts() {
     try { return { changed: [], ...makeDrafts() }; } catch (e) { onError(e); return { failed: true, changed: [], blocked: [] }; }
+  }
+
+  // 旧伝票（発送を取り消した時の送り状）の番号。履歴に残すが、どの注文のどの箱でも、もう使えない。
+  const voidedOf = (id, no) => plans()[id]?.parcels.find((p) => p.no === no)?.voided ?? [];
+  const goneNumbers = () => new Set([...ship.oldSlips().map((o) => o.tracking), ...Object.values(plans()).flatMap((p) => p.parcels.flatMap((x) => x.voided ?? []))]);
+  // その箱の、今の番号・旧伝票の番号・発送ボタンを出せない理由。
+  function slips(id, box) {
+    const gone = goneNumbers();
+    const mine = ship.oldSlips().filter((o) => o.orderId === id && o.no === box.no);
+    const voided = voidedOf(id, box.no);
+    const old = [...new Set([...mine.map((o) => o.tracking).filter(Boolean), ...voided])];
+    const all = numbers();
+    const given = [...new Set(all.filter((r) => r.orderId === id && r.no === box.no).map((r) => r.tracking))];
+    let current = given.filter((n) => !gone.has(n));
+    let stop = '';
+    if (box.shipped) {
+      if (!current.length) current = ship.slipsOf(id, box.no, box.seq);
+    } else if (box.seq - 1 - new Set(mine.filter((o) => o.tracking).map((o) => o.seq)).size > voided.filter((n) => !mine.some((o) => o.tracking === n)).length) stop = '旧伝票の番号の記録がありません。旧伝票の番号を登録するまで、発送ボタンは押せません';
+    else if (!current.length) stop = given.length || box.seq > 1 ? '旧伝票は使えません。新しい送り状の番号が入るまで、発送ボタンは押せません' : '伝票番号がまだ入っていません。入るまで、発送ボタンは押せません';
+    else if (current.length > 1) stop = '伝票番号が2つ以上あります。今の番号だけにするまで、発送ボタンは押せません';
+    else if (!/^\d{12}$/.test(current[0])) stop = '伝票番号の形が違います。12桁の数字に直すまで、発送ボタンは押せません';
+    else if (ship.usedBy(current[0], id, box.no) || all.some((r) => r.tracking === current[0] && !(r.orderId === id && r.no === box.no))) stop = '同じ伝票番号が、ほかの箱か注文にも付いています。正しい番号に直すまで、発送ボタンは押せません';
+    return { current, old, stop };
   }
 
   function boxStatus(order, box) {
@@ -76,27 +107,30 @@ function makeServer({ ship, enclosures, orders, plans = () => ({}), receipts, ou
   function orderPage(id, message) {
     const order = orderOf(id);
     const view = enclosures.view(id);
-    const tracking = receipts().filter((r) => r.orderId === id);
     const boxes = view.boxes.map((b) => {
       const status = boxStatus(order, b);
-      const numbers = tracking.filter((r) => r.no === b.no).map((r) => r.tracking);
+      const { current: numbers, old, stop: slipStop } = slips(id, b);
       let act = '';
       if (status.key === 'open') {
         const steps = enclosures.cardSteps(id).filter((s) => s.id.startsWith(`enc-b${b.no}-`));
         act = form('/pack', id, b, steps.map((s) => tick('step', s.id, s.label)).join(''), '箱チェック完了');
       } else if (status.key === 'packed') {
-        act = form('/ship', id, b, tick('yamato', '1', 'ヤマトが読み取り、半券を受け取った'), '発送ボタン');
+        act = slipStop ? `<p class="note">${slipStop}</p>` : form('/ship', id, b, tick('yamato', '1', 'ヤマトが読み取り、半券を受け取った'), '発送ボタン');
       } else if (status.key === 'partial') {
         act = form('/ship', id, b, tick('yamato', '1', 'ヤマトが読み取り、半券を受け取った'), '続きを記録する');
       }
       const last = ship.history(id).filter((h) => h.no === b.no && h.undone).at(-1)?.undone;
-      const undone = b.seq > 1 && !b.shipped ? `<p class="note">この箱は出荷を取り消しました${last ? `（理由：${escape(last.reason)}／承認 ${escape(last.approvedBy)}・${clock(last.approvedAt)}）` : ''}。記録は残り、前のメールの下書きは使いません。箱チェックからやり直してください。</p>` : '';
+      const undone = b.seq > 1 && !b.shipped ? `<p class="note">この箱は出荷を取り消しました${last ? `（理由：${escape(last.reason)}／承認 ${escape(last.approvedBy)}・${clock(last.approvedAt)}）` : ''}。記録は残り、旧伝票と、前のメールの下書きは使えません。箱チェックからやり直してください。</p>` : '';
       return `<section><h2>箱${b.no}</h2><p><strong>${escape(status.label)}</strong></p><ul>${b.lines.map((l) => `<li>${escape(l.name)} × ${l.quantity}</li>`).join('')}</ul>
-        <p>伝票番号：${numbers.length ? escape(numbers.join('、')) : 'まだ入っていません（入るまで発送メールは作りません）'}</p>${undone}${act}</section>`;
+        <p>伝票番号：${numbers.length ? escape(numbers.join('、')) : 'まだ入っていません'}</p>${old.length ? `<p>旧伝票（履歴。使えません）：${escape(old.join('、'))}</p>` : ''}${undone}${act}</section>`;
     });
-    const drafts = ship.drafts().filter((d) => d.key.startsWith(`shipped:${id}:`));
+    const mine = (d) => d.key.startsWith(`shipped:${id}:`);
+    const drafts = ship.drafts().filter(mine);
+    const undoneDrafts = ship.undoneDrafts().filter(mine);
+    const boxName = (d) => (d.key.endsWith(':all') ? '全部の箱' : `箱${d.key.split(':').pop()}`);
     return layout(`注文 ${order.number}`, `<p>${escape(order.buyer.name)} 様</p>${boxes.join('')}
-      <h2>発送メール（下書き。送っていません）</h2>${drafts.map((d) => show(d, d.key.split(':').pop() === 'all' ? '全部の箱' : `箱${d.key.split(':').pop()}`)).join('') || '<p>まだありません。</p>'}`, message);
+      <h2>発送メール（下書き。送っていません）</h2>${drafts.map((d) => show(d, boxName(d))).join('') || '<p>まだありません。</p>'}
+      ${undoneDrafts.length ? `<h2>退避した下書き（履歴。使えません）</h2>${undoneDrafts.map((d) => show(d, `${boxName(d)}・伝票番号 ${d.tracking}`)).join('')}` : ''}`, message);
   }
 
   function mailPage() {
@@ -155,7 +189,9 @@ function makeServer({ ship, enclosures, orders, plans = () => ({}), receipts, ou
         // チェックの内容は画面からは受け取らず、保存した記録を使う。もう出した箱は、途中で止まった記録の続きだけをする。
         const p = ship.packed(order.id, box);
         if (!now.shipped && !p?.valid) throw new Blocked([{ label: `箱${box}` }], '「箱チェック完了」がまだな');
-        ship.confirm(order.id, { box, checked: p?.checked, by: me.user, yamatoReceived: f.get('yamato') === '1' });
+        const { stop, current } = slips(order.id, now);
+        if (stop) throw new UserError(stop);
+        ship.confirm(order.id, { box, seq: now.seq, tracking: current[0], checked: p?.checked, by: me.user, yamatoReceived: f.get('yamato') === '1' });
         done = tryDrafts().failed ? 'nodraft' : 'ship';
       }
       res.writeHead(303, { Location: `/order?id=${encodeURIComponent(order.id)}&done=${done}` });

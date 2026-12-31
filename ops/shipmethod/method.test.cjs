@@ -11,9 +11,9 @@ const config = {
   sizes: ['60', '80', '100'], coolMaxSize: '80',
   nekopos: { enabled: true, maxBoxes: 1, allowMixedProducts: false, allowRequestedDate: false, allowCashOnDelivery: false },
   classes: {
-    petit: { capacity: { 60: 20, 80: 40, 100: 80 } },
-    board: { capacity: { 100: 1 } },
-    post: { capacity: { nekopos: 1, 60: 4 , 80: 8, 100: 16 } },
+    petit: { temp: 'normal', capacity: { 60: 20, 80: 40, 100: 80 } },
+    board: { temp: 'normal', capacity: { 100: 1 } },
+    post: { temp: 'normal', capacity: { nekopos: 1, 60: 4 , 80: 8, 100: 16 } },
     cold: { temp: 'cool', capacity: { 60: 10, 80: 20, 100: 40 } },
   },
   products: { p: 'petit', b: 'board', n: 'post', n2: 'post', c: 'cold' },
@@ -25,8 +25,10 @@ const order = (lines, extra = {}) => ({
 const run = (o, cfg = config) => m.choose(o, s.createPlan(o), cfg)[0];
 const summary = (r) => r.boxes.map((b) => `${b.method} ${b.size} ${b.lines.map((l) => l.quantity).join('+')}`);
 
+// 本物の設定は、お店が温度帯を決めるまで、どの分類も「要確認」になる。ほかの間違いはない。
 test('shipped config is consistent', () => {
-  assert.deepEqual(m.checkConfig(realConfig), []);
+  const left = m.checkConfig(realConfig);
+  assert.ok(left.every((p) => /温度帯/.test(p)), left.join());
   assert.deepEqual(m.checkConfig(config), []);
 });
 
@@ -48,6 +50,17 @@ test('box size changes exactly at the capacity borders', () => {
 test('mixed items share a box by how full it gets', () => {
   assert.deepEqual(summary(run(order([['p', 10], ['n', 2]]))), ['宅急便 60 2+10']); // 半分+半分
   assert.deepEqual(summary(run(order([['b', 1], ['p', 1]]))), ['宅急便 100 1', '宅急便 60 1']);
+});
+
+test('温度帯が書いていない商品は、常温と推測せず要確認で止める。同じ便に分かる品があっても決めない', () => {
+  const { temp, ...untold } = config.classes.petit;
+  const cfg = { ...config, classes: { ...config.classes, petit: untold } };
+  for (const lines of [[['p', 1]], [['p', 1], ['b', 1]]]) {
+    const r = run(order(lines), cfg);
+    assert.deepEqual([r.state, r.boxes.length, /p: 温度帯/.test(r.problems.join())], ['manual', 0, true]);
+  }
+  assert.match(m.checkConfig(cfg).join(), /petit: temp（温度帯）が書いていない/);
+  assert.equal(m.suggestBoxSplits(order([['p', 300]]), s.createPlan(order([['p', 300]])), cfg).length, 0);
 });
 
 test('nekopos only when every condition allows it', () => {
@@ -124,4 +137,11 @@ test('代引きは書き方が違ってもネコポスにしない。分から�
     assert.deepEqual([r.state, r.boxes.length], ['manual', 0]);
     assert.match(r.problems[0], /支払方法/);
   }
+});
+
+test('出荷を止める理由：送り状を出した後の便でも、送り方か温度帯が分からなければ理由を返す', () => {
+  const why = (sku, cfg = config) => { const o = order([[sku, 1]]); const [parcel] = s.createPlan(o).parcels; return m.stopReason(o, { ...parcel, exportedAt: '2027-04-01T00:00:00Z', tracking: ['111122223333'] }, cfg); };
+  assert.equal(why('p'), '');
+  assert.match(why('x'), /送り方が決まっていません（x: 入り数/);
+  assert.match(why('p', { ...config, classes: { ...config.classes, petit: { capacity: { 60: 20 } } } }), /p: 温度帯/);
 });

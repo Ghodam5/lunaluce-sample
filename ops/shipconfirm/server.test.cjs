@@ -11,16 +11,16 @@ const enclosureScreen = require('../enclosure/server.cjs');
 const { createOutbox } = require('../ordermail/outbox.cjs');
 const sample = require('./sample.cjs');
 
-async function setup(t) {
+async function setup(t, mail = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ship-screen-'));
   const s = { orders: sample.orders(), receipts: sample.receipts(), errors: [] };
   s.plans = sample.plansOf(s.orders);
   s.order = (id) => s.orders.find((o) => o.id === id);
-  s.canShip = (id) => sample.judge(s.order(id));
-  const build = () => assemble({ dir, canShip: (...a) => s.canShip(...a) });
+  s.canShip = (id, no) => sample.judge(s.order(id), s.plans, no);
+  const build = () => assemble({ dir, canShip: (...a) => s.canShip(...a), slipNumbers: (id, no) => s.receipts.filter((r) => r.orderId === id && r.no === no).map((r) => r.tracking) });
   s.app = build();
   const { card } = sample.register(s.app, s.orders, s.plans);
-  const config = { ...require('../ordermail/config.json'), mode: 'preview' };
+  const config = { ...require('../ordermail/config.json'), mode: 'preview', ...mail };
   s.outbox = createOutbox({ file: ':memory:', config, templates: require('../ordermail/templates.json'), transport: () => assert.fail('送ってはいけない') });
   const listen = async (server) => { await new Promise((r) => server.listen(0, '127.0.0.1', r)); return server; };
   let servers = [];
@@ -106,14 +106,17 @@ test('ログインなし、よそのページからの操作、送るための�
   assert.equal(await s.post('/ship', [['order', '9001'], ['box', 7], ['yamato', '1']]), 400);
 });
 
-test('伝票番号が後から入った便は、受注メールの画面を開くと下書きができる', async (t) => {
+test('伝票番号がまだない箱は、発送ボタンを出さない。番号が入れば発送でき、下書きもできる', async (t) => {
   const s = await setup(t);
   const [first] = s.receipts.splice(0, 1);
   await s.pack('9001', 1);
-  await s.press('9001', 1);
-  assert.deepEqual(s.app.ship.drafts(), []);
+  let page = await s.get('/order?id=9001');
+  assert.ok(page.includes('伝票番号がまだ入っていません') && !page.includes('発送ボタン</button>'));
+  assert.equal(await s.press('9001', 1), 400);
+  assert.deepEqual(s.state(), START);
   s.receipts.push(first);
-  const page = await s.get('/mail');
+  assert.equal(await s.press('9001', 1), 303);
+  page = await s.get('/mail');
   assert.equal(s.app.ship.drafts().length, 1);
   assert.ok(page.includes('受注メール（') && page.includes('sample9001@example.com') && !page.includes('<button'));
 });
@@ -218,15 +221,23 @@ test('確定 → 申請 → 別の管理者の承認 → 箱チェックから�
   assert.equal((await s.approve()).status, 303);
   assert.deepEqual(s.state(), START);
   page = await s.get('/order?id=9001');
-  assert.ok(page.includes('この箱は出荷を取り消しました（理由：集荷の前に押した／承認 yoshi') && page.includes('前のメールの下書きは使いません'));
+  assert.ok(page.includes('この箱は出荷を取り消しました（理由：集荷の前に押した／承認 yoshi') && page.includes('旧伝票と、前のメールの下書きは使えません'));
+  assert.ok(page.includes('旧伝票（履歴。使えません）：000000000001') && page.includes('退避した下書き（履歴。使えません）'));
   assert.ok(page.includes('出荷を取り消したので、箱チェックをやり直し') && !page.includes('中身が変わったので') && !page.includes('発送ボタン</button>'));
   assert.equal(await s.press('9001', 1), 409); // 前のチェックでは出せない
   assert.equal(await s.pack('9001', 1), 303);
   const old = await s.send('/ship', [['order', '9001'], ['box', 1], ['seq', 1], ['yamato', '1']]);
   assert.ok(old.status === 400 && old.text.includes('前の出荷の画面')); // 取り消す前に開いた画面
   assert.deepEqual(s.state(), START);
+  page = await s.get('/order?id=9001');
+  assert.ok(page.includes('新しい送り状の番号が入るまで') && !page.includes('発送ボタン</button>'));
+  assert.equal(await s.press('9001', 1), 400); // 前の伝票番号のままでは出せない
+  assert.deepEqual(s.state(), START);
+  s.receipts.push({ ...s.receipts.find((r) => r.orderId === '9001' && r.no === 1), tracking: '000000000091' });
+  s.receipts = s.receipts.filter((r) => r.tracking !== '000000000001');
   assert.equal(await s.press('9001', 1), 303);
   assert.deepEqual(s.state(), [170, 20, 9, 1, 1]);
+  assert.deepEqual([s.app.ship.undoneDrafts(), s.app.ship.drafts()].map((list) => list.map((d) => d.tracking)), [['000000000001'], ['000000000091']]);
   page = await s.get('/order?id=9001');
   assert.ok(page.includes('発送済み') && !page.includes('この箱は出荷を取り消しました'));
   assert.deepEqual(s.app.ship.history('9001').map((h) => [h.no, h.seq, Boolean(h.undone)]), [[1, 1, true], [1, 2, false]]);
@@ -272,19 +283,145 @@ test('下書き作りだけ失敗した時は、出荷は確定済みと出る�
   assert.deepEqual(s.state(), [170, 20, 9, 1, 1]);
 });
 
-test('取り消して新しい伝票で出し直した時、古い番号も渡されたら下書きを作らず理由を出す。今の番号だけになれば作る', async (t) => {
+test('取り消した後、旧伝票の番号も一緒に渡されても、新しい番号だけを使う', async (t) => {
   const s = await setup(t);
   const [old] = s.receipts.filter((r) => r.orderId === '9002');
   await s.pack('9002', 1); await s.press('9002', 1);
   await s.askUndo('9002', 1); await s.approve();
   s.receipts.push({ ...old, tracking: '000000000099' });
   await s.pack('9002', 1);
-  assert.equal(await s.press('9002', 1), 303); // 出荷の確定は止めない
-  assert.deepEqual(s.app.ship.drafts(), []);
-  assert.match(await s.get('/mail'), /00009002：1つの箱に伝票番号が2つ以上ある/);
+  const page = await s.get('/order?id=9002');
+  assert.ok(page.includes('伝票番号：000000000099<') && page.includes(`旧伝票（履歴。使えません）：${old.tracking}`));
+  assert.equal(await s.press('9002', 1), 303);
+  assert.deepEqual(s.app.ship.drafts().map((d) => [d.key, d.tracking]), [['shipped:9002:1', '000000000099']]);
   s.receipts.push({ ...old, orderId: '7777', tracking: '000000000077', control: 'W7777P1' });
   assert.doesNotMatch(await s.get('/mail'), /7777/); // 画面にない注文の番号は並べない
-  s.receipts = s.receipts.filter((r) => r.tracking !== old.tracking);
-  await s.get('/mail');
-  assert.deepEqual(s.app.ship.drafts().map((d) => [d.key, d.tracking]), [['shipped:9002:1', '000000000099']]);
+});
+
+test('今の番号が2つある箱は、どちらか決まるまで発送ボタンを出さない', async (t) => {
+  const s = await setup(t);
+  await s.pack('9002', 1);
+  s.receipts.push({ ...s.receipts.find((r) => r.orderId === '9002'), tracking: '000000000099' });
+  assert.ok((await s.get('/order?id=9002')).includes('伝票番号が2つ以上あります'));
+  assert.equal(await s.press('9002', 1), 400);
+  assert.deepEqual(s.state(), START);
+});
+
+for (const [what, before] of [
+  ['途中で止まった箱', async (s) => { const real = s.app.stock.shipped; s.app.stock.shipped = () => { throw new Error('停電'); }; await s.press('9002', 1); s.app.stock.shipped = real; }],
+  ['メールアドレスがない注文', async (s) => { s.order('9002').buyer.email = ''; await s.press('9002', 1); }],
+]) {
+  test(`旧伝票：下書きがない${what}を取り消しても、番号は履歴に残り、もう発送に使えない`, async (t) => {
+    const s = await setup(t);
+    await s.pack('9002', 1);
+    await before(s);
+    assert.deepEqual(s.app.ship.drafts(), []);
+    await s.askUndo('9002', 1); await s.approve();
+    assert.deepEqual(s.state(), START);
+    await s.pack('9002', 1);
+    const page = await s.get('/order?id=9002');
+    assert.ok(page.includes('旧伝票（履歴。使えません）：000000000003') && !page.includes('発送ボタン</button>'));
+    assert.equal(await s.press('9002', 1), 400);
+    assert.deepEqual(s.state(), START);
+  });
+}
+
+test('旧伝票：2箱で発送メールを1通にまとめる設定でも、取り消した箱の番号は使えない', async (t) => {
+  const s = await setup(t, { partialShipment: 'wait_all' });
+  for (const no of [1, 2]) { await s.pack('9001', no); assert.equal(await s.press('9001', no), 303); }
+  assert.deepEqual(s.app.ship.drafts().map((d) => d.key), ['shipped:9001:all']);
+  await s.askUndo('9001', 1); await s.approve();
+  await s.pack('9001', 1);
+  assert.equal(await s.press('9001', 1), 400);
+  s.receipts.push({ ...s.receipts.find((r) => r.orderId === '9001' && r.no === 1), tracking: '000000000091' });
+  assert.equal(await s.press('9001', 1), 303);
+  assert.deepEqual([s.app.ship.undoneDrafts(), s.app.ship.drafts()].map((l) => l.map((d) => d.tracking)), [['000000000001,000000000002'], ['000000000002,000000000091']]);
+});
+
+test('旧伝票：番号は別の箱にも、別の注文にも使えない。画面を通さない確定も断る', async (t) => {
+  const s = await setup(t);
+  await s.pack('9002', 1); await s.press('9002', 1);
+  await s.askUndo('9002', 1); await s.approve();
+  for (const [id, no] of [['9001', 1], ['9001', 2], ['9004', 1]]) {
+    s.receipts = s.receipts.filter((r) => !(r.orderId === id && r.no === no));
+    s.receipts.push({ orderId: id, no, control: `W${id}P${no}`, tracking: '000000000003', recordedAt: '2027-04-01T00:00:00Z' });
+    await s.pack(id, no);
+    assert.ok(!(await s.get(`/order?id=${id}`)).includes('発送ボタン</button>'), id);
+    assert.equal(await s.press(id, no), 400);
+  }
+  assert.throws(() => s.app.ship.confirm('9004', { box: 1, tracking: '000000000003', checked: s.steps('9004', 1).map(([, x]) => x), by: '試験', yamatoReceived: true }), /旧伝票/);
+  assert.deepEqual(s.state(), START);
+});
+
+test('番号を渡さない確定は断る。封入物だけ出荷済みで止まった箱は、続きの時に番号を残し、取り消せば旧伝票になる', async (t) => {
+  const s = await setup(t);
+  const checked = s.steps('9002', 1).map(([, x]) => x);
+  assert.throws(() => s.app.ship.confirm('9002', { box: 1, checked, by: '試験', yamatoReceived: true }), /伝票番号がまだ/);
+  assert.deepEqual(s.state(), START);
+  await s.pack('9002', 1);
+  s.app.enclosures.shipConfirmed('9002', { box: 1, checked });
+  assert.equal(await s.press('9002', 1), 303);
+  assert.deepEqual(s.app.ship.slipsOf('9002', 1, 1), ['000000000003']);
+  await s.askUndo('9002', 1); await s.approve();
+  assert.deepEqual(s.app.ship.oldSlips().map((o) => o.tracking), ['000000000003']);
+});
+
+test('旧伝票：発送の後で番号が直された箱は、取り消すと両方の番号が使えなくなる。番号が数字で届いても同じ', async (t) => {
+  const s = await setup(t);
+  await s.pack('9002', 1); await s.press('9002', 1);
+  const row = s.receipts.find((r) => r.orderId === '9002');
+  row.tracking = 100000000093;
+  await s.askUndo('9002', 1); await s.approve();
+  assert.deepEqual(s.app.ship.oldSlips().map((o) => o.tracking).sort(), ['000000000003', '100000000093']);
+  await s.pack('9002', 1);
+  for (const n of [100000000093, '100000000093', '000000000003']) { row.tracking = n; assert.equal(await s.press('9002', 1), 400); }
+  assert.match(await s.get('/mail'), /00009002：旧伝票の番号です/);
+  row.tracking = '000000000094';
+  assert.equal(await s.press('9002', 1), 303);
+});
+
+test('旧伝票：古い「出荷」の入口で出した箱は、番号の記録がないので、取り消した後は発送ボタンを出さない', async (t) => {
+  const s = await setup(t);
+  s.app.enclosures.ship('9002', { box: 1, checked: s.steps('9002', 1).map(([, x]) => x) });
+  await s.askUndo('9002', 1); await s.approve();
+  await s.pack('9002', 1);
+  assert.ok((await s.get('/order?id=9002')).includes('旧伝票の番号の記録がありません'));
+  assert.equal(await s.press('9002', 1), 400);
+});
+
+test('同じ伝票番号がほかの注文に付いている箱と、番号の形が違う箱には、発送ボタンを出さない', async (t) => {
+  const s = await setup(t);
+  await s.pack('9002', 1); await s.press('9002', 1);
+  await s.pack('9004', 1);
+  const row = s.receipts.find((r) => r.orderId === '9004');
+  for (const [n, reason] of [['000000000003', '同じ伝票番号が'], ['0000-0000-0004', '伝票番号の形が違います']]) {
+    row.tracking = n;
+    const page = await s.get('/order?id=9004');
+    assert.ok(page.includes(reason) && !page.includes('発送ボタン</button>'), n);
+    assert.equal(await s.press('9004', 1), 400);
+  }
+  assert.throws(() => s.app.ship.confirm('9004', { box: 1, tracking: '000000000003', checked: s.steps('9004', 1).map(([, x]) => x), by: '試験', yamatoReceived: true }), /ほかの箱でもう使っています/);
+  assert.ok((await s.get('/order?id=9002')).includes('伝票番号：000000000003'));
+});
+
+test('送り方・温度帯・商品の対応が分からない注文は、理由が出てボタンがなく、直接送っても何も動かない', async (t) => {
+  const s = await setup(t);
+  for (const [id, reason] of [['9007', 'SAMPLE-M: 入り数が登録されていない'], ['9008', 'SAMPLE-N: 温度帯（常温・冷蔵・冷凍）が登録されていない'], ['9009', '商品の対応が分からない明細があります']]) {
+    const page = await s.get(`/order?id=${id}`);
+    assert.ok(page.includes(reason) && !page.includes('</button>'), id);
+    assert.equal(await s.pack(id, 1), 400);
+    assert.equal(await s.press(id, 1), 409);
+  }
+  const plan = s.plans['9001']; // 2箱の片方だけ分からない時も、両方止める
+  s.order('9001').lines.find((l) => l.id === plan.parcels[1].lines[0].lineId).sku = 'SAMPLE-N';
+  for (const no of [1, 2]) assert.match(s.app.ship.stopReason('9001', no), /温度帯/);
+  assert.deepEqual(s.state(), START);
+});
+
+test('在庫が古い取り込みのままでも、箱に入れる今の品の対応が分からなければ止まる', async (t) => {
+  const s = await setup(t);
+  const order = s.order('9002');
+  s.app.enclosures.assign({ ...order, lines: [...order.lines, { id: '2', sku: 'ZZZ', name: '後から足した品', quantity: 1, options: {} }], recipient: order.buyer });
+  assert.match(s.app.ship.stopReason('9002', 1), /商品の対応が分からない明細があります（.*ZZZ/);
+  assert.equal(await s.pack('9002', 1), 400);
 });

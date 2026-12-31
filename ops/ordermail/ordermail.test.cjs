@@ -98,7 +98,7 @@ test('出し直しで、同じ箱に古い伝票番号と新しい伝票番号�
   // 便の側で無効にした番号は、それだけが渡されても使わない。新しい番号も渡されれば、そちらで作る。
   plans[9001].parcels[0].voided = ['000000000001'];
   const late = run([both[0]]);
-  assert.deepEqual([late.jobs.length, late.held.map((h) => h.reason)], [0, ['発送を取り消した時の、前の伝票番号']]);
+  assert.deepEqual([late.jobs.length, late.held.map((h) => h.reason)], [0, ['旧伝票の番号（発送を取り消した時の番号）']]);
   assert.deepEqual(run(both).jobs.map((j) => j.parcel.tracking), [['000000000009'], ['000000000002']]);
 });
 

@@ -33,7 +33,7 @@ function shippingJobs(orders, plans, receipts, { partialShipment }, confirmed = 
     held.push(...unknown.map((row) => ({ row, reason: 'ない便の番号' })));
     const parcels = plan.parcels.map((p) => {
       const old = rows.filter((r) => r.no === p.no && p.voided?.includes(String(r.tracking)));
-      held.push(...old.map((row) => ({ row, reason: '発送を取り消した時の、前の伝票番号' })));
+      held.push(...old.map((row) => ({ row, reason: '旧伝票の番号（発送を取り消した時の番号）' })));
       const mine = rows.filter((r) => r.no === p.no && !old.includes(r));
       const at = shippedAt(order.id, p.no);
       // 1つの箱の伝票番号は1つ。出し直しで古い番号も渡された時、どちらが今の番号かをここでは決められない。

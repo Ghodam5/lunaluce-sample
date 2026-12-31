@@ -131,7 +131,7 @@ function markExported(plan, nos, { by = 'staff', at = new Date().toISOString() }
   return changed(next, by, `送り状を出した（${nos.join(',')}便目）`, at);
 }
 
-// 発送を取り消した便の送り状を無効にして、もう一度出せるようにする。取り消しが承認されたかは、呼ぶ側が確かめる。
+// 発送を取り消した便の送り状を旧伝票にして（履歴に残し、もう使わない）、もう一度出せるようにする。取り消しが承認されたかは、呼ぶ側が確かめる。
 // 前の番号は voided に残し、遅れて取り込まれても使わない。まだ取り込んでいない時は、前の番号を tracking で渡す。
 function reissue(plan, no, { tracking = [], reason, by = 'staff', at = new Date().toISOString() } = {}) {
   if (!reason) fail('送り状を出し直す理由がない');
@@ -143,7 +143,7 @@ function reissue(plan, no, { tracking = [], reason, by = 'staff', at = new Date(
   parcel.voided = [...(parcel.voided ?? []), ...old];
   parcel.tracking = [];
   parcel.exportedAt = '';
-  return changed(next, by, `${no}便目の送り状を無効にした（${reason}・前の番号 ${old.join('、')}）`, at);
+  return changed(next, by, `${no}便目の送り状を旧伝票にした（${reason}・番号 ${old.join('、')}。もう使えない）`, at);
 }
 
 // 伝票番号の取り込み。rows: [{ ref, tracking }]。無効にした番号は書き込まず voided に返す。

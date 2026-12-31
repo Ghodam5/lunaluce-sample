@@ -94,7 +94,7 @@ test('発送を取り消した便だけ、送り状を出し直せる。前の�
   throws(() => s.reissue(plan, 1), /理由/);
   const next = s.reissue(plan, 1, { reason: '取り消し', by: 'yoshi' });
   assert.deepEqual(next.parcels.map((p) => [p.exportedAt === '', p.tracking]), [[true, []], [false, ['444455556666']]]);
-  assert.ok(next.revision === plan.revision + 1 && /前の番号 111122223333/.test(next.history.at(-1).what) && plan.parcels[0].tracking.length === 1);
+  assert.ok(next.revision === plan.revision + 1 && /旧伝票にした（.*111122223333/.test(next.history.at(-1).what) && plan.parcels[0].tracking.length === 1);
   const late = s.importTracking([next], [{ ref: '1001', tracking: '1111-2222-3333' }]);
   assert.deepEqual([late.voided, late.plans[0].parcels[0].tracking, late.missing], [['111122223333'], [], ['1001']]);
   throws(() => s.importTracking([next], [{ ref: '1001-2', tracking: '111122223333' }]), /同じ伝票番号/);

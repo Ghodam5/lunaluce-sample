@@ -340,6 +340,15 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   const codeChanges = () => db.prepare('SELECT * FROM code_changes ORDER BY id DESC').all().map((c) => ({
     id: c.id, channel: c.channel, sku: c.sku, before: c.before, after: c.after, reason: c.reason, by: c.by, at: c.at, status: c.status, decidedBy: c.decided_by, decidedAt: c.decided_at,
   }));
+  // 今この注文を出荷すると、在庫を正しく減らせない理由。なければ空。channel と lines は、これから出す箱の今の中身。
+  function shipStop(id, { channel, lines = [] } = {}) {
+    const row = orderRow(String(id));
+    if (!row) return '在庫に取り込まれていない注文です。取り込んでから確定してください';
+    const left = lines.filter((l) => !product(codeOf(channel, l.sku) ?? '')?.parts.length).map((l) => `${CHANNELS[channel] ?? channel}の「${l.sku}」`);
+    const unknown = [...new Set([...JSON.parse(row.unknown), ...left])];
+    if (unknown.length) return `商品の対応が分からない明細があります（${unknown.join('、')}）。対応を登録し、注文を取り込み直してから確定してください`;
+    return needsReimport(id) ? 'お店のコードを変えた後、まだ取り込み直していない注文です。取り込み直してから確定してください' : '';
+  }
   const needsReimport = (id) => Boolean(db.prepare('SELECT 1 FROM notes WHERE key = ?').get(`recode:${id}`));
   const codes = () => db.prepare('SELECT channel, sku, product FROM codes ORDER BY product, channel, sku').all();
   // 全部空欄なら分けない（全店が同じ数）。入れるときは合計100%まで。
@@ -869,7 +878,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     return [...(list.length ? ['【発注するもの】', ...list] : []), ...soldOut().map((p) => `・売り切れ：${p.name}（${p.code}）`), ...problems().map((t) => `・${t}`)];
   }
 
-  return { requestCodeChange, decideCodeChange, codeChanges, needsReimport, connectUndos, can: permissions.can, changePermission: permissions.change, permissionHistory: permissions.history, submitCount, decideCount, countRequests, requestCorrection, decideCorrection, correctable, corrections, purchase, foodLines, use, shipped, checkUnshipped, unshipped, spoil, productions, saveMaterial, materials, ordered, receive, decideReceipt, receipts, decideOrder, orderExtras, decideSpoil, spoils, saveProduct, product, products, mapCode, codes, setRatios,
+  return { requestCodeChange, decideCodeChange, codeChanges, needsReimport, shipStop, connectUndos, can: permissions.can, changePermission: permissions.change, permissionHistory: permissions.history, submitCount, decideCount, countRequests, requestCorrection, decideCorrection, correctable, corrections, purchase, foodLines, use, shipped, checkUnshipped, unshipped, spoil, productions, saveMaterial, materials, ordered, receive, decideReceipt, receipts, decideOrder, orderExtras, decideSpoil, spoils, saveProduct, product, products, mapCode, codes, setRatios,
     order, cancel, applyWorkState, sellable, quantities, markImported, importFresh, sync, reorderList, soldOut, problems, digestLines, close: () => db.close() };
 }
 

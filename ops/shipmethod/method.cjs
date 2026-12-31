@@ -14,7 +14,7 @@ function checkConfig(config) {
   if (!config.sizes?.includes(config.coolMaxSize)) problems.push('coolMaxSize が sizes にない');
   if (!Number.isInteger(config.nekopos?.maxBoxes) || config.nekopos.maxBoxes < 1) problems.push('nekopos.maxBoxes が正しくない');
   for (const [name, c] of Object.entries(config.classes || {})) {
-    if (c.temp && !TEMPS.includes(c.temp)) problems.push(`${name}: temp が正しくない`);
+    if (!TEMPS.includes(c.temp)) problems.push(`${name}: ${c.temp ? 'temp が正しくない' : 'temp（温度帯）が書いていない'}`);
     let before = 0;
     for (const size of ['nekopos', ...config.sizes]) {
       const n = c.capacity?.[size];
@@ -74,7 +74,8 @@ function chooseParcel(order, parcel, config) {
     const sku = String(line?.sku ?? '').trim();
     const c = config.classes[config.products[sku]];
     if (!c) unknown.push(`${sku || `明細${lineId}`}: 入り数が登録されていない`);
-    else items.push({ lineId, quantity, sku, capacity: c.capacity, temp: c.temp || 'normal' });
+    else if (!TEMPS.includes(c.temp)) unknown.push(`${sku}: 温度帯（常温・冷蔵・冷凍）が登録されていない`); // 常温と推測しない
+    else items.push({ lineId, quantity, sku, capacity: c.capacity, temp: c.temp });
   }
   if (unknown.length) return manual(...unknown);
   const payment = paymentKind(order.paymentMethod);
@@ -117,6 +118,12 @@ function chooseParcel(order, parcel, config) {
   return result;
 }
 
+// 送り方か温度帯が決まらず、出荷を止める理由。決まっていれば空。送り状を出した後の便も、もう一度見る。
+function stopReason(order, parcel, config) {
+  const { state, problems } = chooseParcel(order, { ...parcel, exportedAt: '', tracking: [] }, config);
+  return state === 'manual' ? `送り方が決まっていません（${problems.join('、')}）` : '';
+}
+
 const choose = (order, plan, config) => plan.parcels.map((parcel) => chooseParcel(order, parcel, config));
 
 // 1便に箱が2つ以上いるときの分け方。そのまま ordersplit の split() に渡せる。
@@ -134,4 +141,4 @@ function applyBoxSplits(order, plan, config, splitConfig, { by = 'staff', at } =
   return suggestBoxSplits(order, plan, config).reduce((p, s) => split(order, p, { ...s, by, at }, splitConfig), plan);
 }
 
-module.exports = { BOX_REASON, checkConfig, chooseParcel, choose, suggestBoxSplits, applyBoxSplits };
+module.exports = { BOX_REASON, checkConfig, chooseParcel, stopReason, choose, suggestBoxSplits, applyBoxSplits };

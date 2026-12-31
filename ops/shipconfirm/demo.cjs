@@ -15,7 +15,7 @@ const token = process.env.DEMO_STAFF_TOKEN;
 if (!token || token.length < 32) throw new Error('DEMO_STAFF_TOKEN は32文字以上にしてください');
 const orders = sample.orders();
 const plans = sample.plansOf(orders);
-const app = assemble({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ship-demo-')), canShip: (id) => sample.judge(orders.find((o) => o.id === id)) });
+const app = assemble({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ship-demo-')), canShip: (id, no) => sample.judge(orders.find((o) => o.id === id), plans, no), slipNumbers: (id, no) => sample.receipts().filter((r) => r.orderId === id && r.no === no).map((r) => r.tracking) });
 sample.register(app, orders, plans);
 const config = { ...require('../ordermail/config.json'), mode: 'preview' };
 const outbox = createOutbox({ file: ':memory:', config, templates: require('../ordermail/templates.json'), transport: null });

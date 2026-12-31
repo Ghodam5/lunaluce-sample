@@ -37,7 +37,7 @@ function setup(t) {
   const draft = () => store.saveDrafts(outbox.preview(jobs().jobs).ready).added;
   const counts = () => [enclosures.items().find((i) => i.id === card).stock, stock.materials()[0].stock];
   const checked = (box) => enclosures.cardSteps('9001').filter((s) => s.id.startsWith(`enc-b${box}-`)).map((s) => s.id);
-  const press = (box, extra = {}) => store.confirm('9001', { box, checked: checked(box), by: '試験', yamatoReceived: true, ...extra });
+  const press = (box, extra = {}) => store.confirm('9001', { box, tracking: `00000000000${box}`, checked: checked(box), by: '試験', yamatoReceived: true, ...extra });
   t.after(() => { store.close(); outbox.close(); enclosures.close(); stock.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   return { press, draft, jobs, outbox, enclosures, stock, counts, checked, reopen: () => { store.close(); store = open(); }, get store() { return store; } };
 }
@@ -96,7 +96,7 @@ test('30個を10個ずつ送っても、制作時に30個分。発送では減�
   const lines = [{ id: '1', sku: 'A', name: '見本の菓子', quantity: 30 }];
   const parcels = [1, 2, 3].map((no) => ({ no, lines: [{ lineId: '1', quantity: 10 }] }));
   s.enclosures.assign({ id: 'P1', channel: 'shop', lines, parcels });
-  for (const box of [1, 2, 3]) s.store.confirm('P1', { box, checked: s.enclosures.cardSteps('P1').map((x) => x.id), by: '試験', yamatoReceived: true });
+  for (const box of [1, 2, 3]) s.store.confirm('P1', { box, tracking: `00000000010${box}`, checked: s.enclosures.cardSteps('P1').map((x) => x.id), by: '試験', yamatoReceived: true });
   assert.equal(stockNow, 70);
   assert.equal(s.stock.materials()[0].stock, 70);
 });
@@ -152,7 +152,7 @@ test('出荷確定で完成品と梱包箱は出した分だけ。押し直し�
   s.stock.order({ id: 'F1', channel: 'shop', lines: [{ sku: 'CUPS', quantity: 10 }] });
   const lines = [{ id: '1', sku: 'CUPS', name: '完成品のカップ', quantity: 10 }];
   s.enclosures.assign({ id: 'F1', channel: 'shop', lines, parcels: [{ no: 1, lines: [{ lineId: '1', quantity: 4 }] }, { no: 2, lines: [{ lineId: '1', quantity: 6 }] }] });
-  const press = () => s.store.confirm('F1', { box: 1, checked: s.enclosures.cardSteps('F1').map((x) => x.id), by: '試験', yamatoReceived: true });
+  const press = () => s.store.confirm('F1', { box: 1, tracking: '000000000201', checked: s.enclosures.cardSteps('F1').map((x) => x.id), by: '試験', yamatoReceived: true });
   const state = () => ['CUP', 'CARTON'].map((c) => s.stock.materials().find((m) => m.code === c)).flatMap((m) => [m.stock, m.reserved]);
   assert.deepEqual(state(), [20, 10, 30, 10]);
   press(); press(); s.reopen(); press();

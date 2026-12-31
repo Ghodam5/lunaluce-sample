@@ -18,7 +18,7 @@ function setup(t) {
   const s = { dir, clock };
   s.openEnclosures = () => createEnclosures({ file: path.join(dir, 'e.db'), config: require('../enclosure/config.json'), now });
   s.openStock = () => createStock({ file: path.join(dir, 's.db'), config: require('../stock/config.json'), now });
-  s.openConfirm = (enclosures = s.enclosures, stock = s.stock) => createShipConfirm({ file: path.join(dir, 'c.db'), enclosures, stock, now, canShip: (id, box) => s.canShip(id, box) });
+  s.openConfirm = (enclosures = s.enclosures, stock = s.stock) => createShipConfirm({ file: path.join(dir, 'c.db'), enclosures, stock, now, canShip: (id, box) => s.canShip(id, box), slipNumbers: () => [] });
   s.canShip = () => true; // 受注側の判定の代わり
   s.enclosures = s.openEnclosures();
   s.stock = s.openStock();
@@ -39,7 +39,9 @@ function setup(t) {
     parcels: [{ no: 1, lines: [{ lineId: '1', quantity: 4 }] }, { no: 2, lines: [{ lineId: '1', quantity: 6 }] }] });
   s.enclosures.setManual('T1', [s.card], 'hanako');
   s.checked = (box) => s.enclosures.cardSteps('T1').filter((x) => x.id.startsWith(`enc-b${box}-`)).map((x) => x.id);
-  s.press = (box, extra = {}) => s.confirm.confirm('T1', { box, checked: s.checked(box), by: 'hanako', yamatoReceived: true, ...extra });
+  // 出すたびに新しい伝票番号（12桁）
+  const slip = (box) => String((s.enclosures.view('T1').boxes.find((b) => b.no === box)?.seq ?? 1) * 100 + (Number(box) || 0)).padStart(12, '0');
+  s.press = (box, extra = {}) => s.confirm.confirm('T1', { box, tracking: slip(box), checked: s.checked(box), by: 'hanako', yamatoReceived: true, ...extra });
   s.ask = (extra = {}) => s.enclosures.unship('T1', { box: 1, by: 'hanako', reason: '集荷の前に押した', place: 'store', ...extra });
   s.boss = { by: 'yoshi', role: 'admin', approve: true, inStore: true };
   s.request = () => s.enclosures.unshipRequests()[0];
@@ -302,7 +304,9 @@ test('発送メールの下書き：取り消した便は使わず記録に残�
   assert.deepEqual([s.confirm.drafts(), s.confirm.undoneDrafts().map((d) => d.tracking)], [[], ['000000000001']]);
   assert.deepEqual(s.confirm.saveDrafts(ready('000000000001')), { added: [], changed: [], unconfirmed: ['shipped:T1:1'] }); // 取り消しの前に作った物が遅れて届いた
   s.press(1);
+  assert.deepEqual(s.confirm.saveDrafts(ready('000000000001')), { added: [], changed: [], retired: ['shipped:T1:1'] }); // 出し直した後も、前の伝票番号では作らない
   assert.deepEqual(s.confirm.saveDrafts(ready('000000000002')).added, ['shipped:T1:1']);
+  assert.deepEqual(s.confirm.undoneDrafts().map((d) => d.tracking), ['000000000001']); // 前の下書きは消えない
   assert.deepEqual(s.confirm.drafts().map((d) => d.tracking), ['000000000002']);
 });
 
@@ -440,7 +444,7 @@ test('出荷してよいかの判定：true の時だけ確定する。だめな
   assert.throws(() => s.press(2), /受注が取り消されています/);
   assert.deepEqual(s.state(), [15, 9, 1]);
   const bare = createShipConfirm({ file: ':memory:', enclosures: s.enclosures, stock: s.stock });
-  assert.throws(() => bare.confirm('T1', { box: 2, checked: s.checked(2), by: 'hanako', yamatoReceived: true }), /判定.*つながっていない/);
+  assert.throws(() => bare.confirm('T1', { box: 2, tracking: '000000000002', checked: s.checked(2), by: 'hanako', yamatoReceived: true }), /判定.*つながっていない/);
   bare.close();
 });
 
@@ -461,6 +465,16 @@ test('確定できない理由は、全部、画面に出せる形で返る', (t
     assert.throws(() => s.press(1, how), (e) => e instanceof UserError && message.test(e.message));
   }
   assert.deepEqual(s.state(), [19, 10, 0]);
+});
+
+test('商品の対応が分からない注文と、在庫に取り込んでいない注文は、確定できない。何も動かない', (t) => {
+  const s = setup(t);
+  const before = s.state();
+  s.stock.order({ id: 'T1', channel: 'shop', lines: [{ sku: 'NO-SUCH-SKU', quantity: 1 }] });
+  assert.match(s.confirm.stopReason('T1', 1), /商品の対応が分からない明細があります（.*NO-SUCH-SKU/);
+  assert.throws(() => s.press(1), (e) => e instanceof UserError && /商品の対応が分からない/.test(e.message));
+  assert.match(s.stock.shipStop('まだない注文'), /取り込まれていない/);
+  assert.deepEqual(s.state(), before);
 });
 
 test('お店のコードを変えた注文は、取り込み直すまで確定できない', (t) => {

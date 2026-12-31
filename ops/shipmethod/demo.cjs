@@ -12,7 +12,9 @@ const samples = {
   'プチギフト300個（架空コード）': [['demo-petit', 300]],
   '登録していない商品': [['demo-unknown', 1]],
 };
-const cfg = { ...config, products: { ...config.products, 'demo-petit': 'プチギフト' } };
+// 温度帯は見本のために常温にする（本物の設定では、お店が決めるまで要確認になる）。
+const classes = Object.fromEntries(Object.entries(config.classes).map(([name, c]) => [name, { temp: 'normal', ...c }]));
+const cfg = { ...config, classes, products: { ...config.products, 'demo-petit': 'プチギフト' } };
 for (const [name, lines] of Object.entries(samples)) {
   const order = { number: '1001', paymentMethod: 'クレジットカード', delivery: {}, lines: lines.map(([sku, quantity], i) => ({ id: String(i + 1), sku, quantity, options: {} })) };
   let plan = s.createPlan(order);
