@@ -4,6 +4,8 @@
 // parcel: { no, ref, lines: [{ lineId, quantity }], reason, requestedDate, requestedTime, destination, exportedAt, tracking: [] }
 //   ref は送り状の「お客様管理番号」。1便目は注文番号のまま、2便目から 注文番号-2, -3 …（一度使った番号は使い回さない）。
 
+const { paymentKind } = require('./payment.cjs');
+
 class SplitError extends Error {}
 const fail = (message) => { throw new SplitError(message); };
 const copy = (value) => structuredClone(value);
@@ -39,7 +41,11 @@ function createPlan(order) {
 
 // from 便から items を取り出して新しい便にする。
 function split(order, plan, { from = 1, items, reason, requestedDate = '', requestedTime = '', destination = null, by = 'staff', at = new Date().toISOString() }, config) {
-  if (!config.allowCashOnDelivery && order.paymentMethod === '代金引換') fail('代金引換の注文は分けられない（金額の扱いが決まっていない）');
+  if (!config.allowCashOnDelivery) {
+    const payment = paymentKind(order.paymentMethod);
+    if (payment === 'cod') fail('代金引換の注文は分けられない（金額の扱いが決まっていない）');
+    if (payment === 'unknown') fail(`支払方法「${order.paymentMethod || 'なし'}」が代引きかどうか分からないので分けられない（スタッフが確認）`);
+  }
   if (plan.parcels.length >= config.maxParcels) fail(`分けられるのは${config.maxParcels}便まで`);
   if (!reason) fail('分ける理由がない');
   if (!items?.length) fail('分ける品がない');

@@ -5,7 +5,9 @@ const { DatabaseSync } = require('node:sqlite');
 const { UserError } = require('../enclosure/enclosure.cjs');
 const { UserError: StockError } = require('../stock/stock.cjs');
 
-function createShipConfirm({ file, enclosures, stock = null, now = () => new Date() }) {
+// canShip(注文番号, 箱) は、今その箱を出してよいかの判定（受注の取り消し・保留・決済など。OMSの受注側が渡す）。
+// 出してよい時だけ true を返す。だめな時は理由の文字を返す。true 以外は全部止める。渡していなければ、どの箱も確定できない。
+function createShipConfirm({ file, enclosures, stock = null, canShip = null, now = () => new Date() }) {
   const db = new DatabaseSync(file);
   // confirmations と undone は足すだけ。seq は同じ箱の何回目の出荷か（取り消して出し直すと増える）。
   db.exec(`PRAGMA busy_timeout=3000;
@@ -30,28 +32,37 @@ function createShipConfirm({ file, enclosures, stock = null, now = () => new Dat
   // 在庫の側の記録の番号。出し直しは別の番号にして、もう一度減らす。
   const runOf = (no, seq) => (seq > 1 ? `box-${no}-r${seq}` : `box-${no}`);
 
+  const asUser = (work) => { try { return work(); } catch (e) { throw e instanceof StockError ? new UserError(e.message, { need: e.need }) : e; } };
+  function allow(orderId, box) {
+    if (!canShip) throw new UserError('出荷してよいかの判定（受注の取り消し・決済）とつながっていないので、出荷を確定できません');
+    const answer = canShip(orderId, box);
+    if (answer !== true) throw new UserError(`この注文は出荷できません：${typeof answer === 'string' && answer ? answer : '出荷してよいか確かめられません'}`);
+    if (stock?.needsReimport(orderId)) throw new UserError('お店のコードを変えた後、まだ取り込み直していない注文です。取り込み直してから確定してください');
+  }
+
   // checked はチェック済みの工程 id。途中で止まっても、同じ操作をもう一度すれば続きからになる。
   function confirm(orderId, { box, checked = [], by, yamatoReceived } = {}) {
-    if (!Number.isInteger(box)) throw new Error('どの箱かを指定してください');
-    if (!by) throw new Error('担当者の名前を入れてください');
-    if (yamatoReceived !== true) throw new Error('ヤマトの読み取りと半券の受け取りを確かめてから押してください');
+    if (!Number.isInteger(box)) throw new UserError('どの箱かを指定してください');
+    if (!by) throw new UserError('担当者の名前を入れてください');
+    if (yamatoReceived !== true) throw new UserError('ヤマトの読み取りと半券の受け取りを確かめてから押してください');
+    // もう出した箱は判定し直さない（途中で止まった確定の続きを、残さず記録するため）。
+    if (!enclosures.view(orderId).boxes.find((b) => b.no === box)?.shipped) allow(orderId, box);
     const { seq } = enclosures.shipConfirmed(orderId, { box, checked }); // チェック不足と、取り消しの途中はここで止まる。出荷済みなら何もしない
     const added = db.prepare('INSERT OR IGNORE INTO confirmations VALUES (?,?,?,?,?)').run(orderId, box, seq, now().toISOString(), by).changes === 1;
-    if (isUndone(orderId, box, seq)) throw new Error('この出荷確定は取り消されています。箱をチェックし直してください');
+    if (isUndone(orderId, box, seq)) throw new UserError('この出荷確定は取り消されています。箱をチェックし直してください');
     // 制作しない完成品・梱包箱は、この箱で出した分だけ減らす。名入れ材料は減らさない（制作の記録で減らす）。
     const view = enclosures.view(orderId);
-    stock?.shipped(orderId, { run: runOf(box, seq), channel: view.channel, lines: view.boxes.find((b) => b.no === box).skus });
+    asUser(() => stock?.shipped(orderId, { run: runOf(box, seq), channel: view.channel, lines: view.boxes.find((b) => b.no === box).skus }));
     return { added };
   }
 
   // 出荷の取り消し。申請と承認は封入物の側（unship / decideUnship）にあり、承認された箱だけがここに来る。
-  // u = { request, orderId, boxes: [{ no, seq }], reason, by, at, approvedBy, approvedAt }。途中で止まったら、同じ u でもう一度呼ばれる。
-  const asUser = (work) => { try { return work(); } catch (e) { throw e instanceof StockError ? new UserError(e.message) : e; } };
+  // u = { request, orderId, boxes: [{ no, seq }], reason, by, at, approvedBy, approvedAt, boxCounted }。途中で止まったら、同じ u でもう一度呼ばれる。
   const link = {
     // 始める前の確認。戻せない理由があれば投げて、何も変えない。
     check: (u) => asUser(() => {
       if (!stock) throw new UserError('在庫の部品とつながっていないので、出荷の取り消しは承認できません');
-      for (const b of u.boxes) stock.checkUnshipped(u.orderId, { run: runOf(b.no, b.seq), since: u.at });
+      for (const b of u.boxes) stock.checkUnshipped(u.orderId, { run: runOf(b.no, b.seq), boxCounted: u.boxCounted });
     }),
     undo: (u) => asUser(() => u.boxes.map((b) => {
       tx(() => {
@@ -62,7 +73,7 @@ function createShipConfirm({ file, enclosures, stock = null, now = () => new Dat
           db.prepare('DELETE FROM drafts WHERE key = ?').run(key);
         }
       });
-      return stock.unshipped(u.orderId, { run: runOf(b.no, b.seq), since: u.at, by: u.by, approvedBy: u.approvedBy, reason: u.reason }).note;
+      return stock.unshipped(u.orderId, { run: runOf(b.no, b.seq), since: u.at, by: u.by, approvedBy: u.approvedBy, approvedAt: u.approvedAt, reason: u.reason, boxCounted: u.boxCounted }).note;
     }).filter(Boolean)),
   };
 
@@ -92,8 +103,9 @@ function createShipConfirm({ file, enclosures, stock = null, now = () => new Dat
 
   const undoneDrafts = () => db.prepare('SELECT * FROM undone_drafts ORDER BY rowid').all().map((r) => ({ ...r }));
 
+  const release = stock?.connectUndos(() => enclosures.openUndos().flatMap((u) => u.boxes.map((b) => ({ orderId: u.orderId, run: runOf(b.no, b.seq) }))));
   const disconnect = enclosures.connectShipping(link); // 途中で止まっていた取り消しがあれば、ここで続きをする
-  return { confirm, list, history, saveDrafts, drafts, undoneDrafts, close: () => { disconnect(); db.close(); } };
+  return { confirm, list, history, saveDrafts, drafts, undoneDrafts, close: () => { release?.(); disconnect(); db.close(); } };
 }
 
 module.exports = { createShipConfirm };

@@ -724,3 +724,58 @@ test('新しい材料の最初の数は、別の管理者が承認するまで0'
   s.store.decideCount(c.id, boss);
   assert.equal(s.m('NEW').stock, 50);
 });
+
+test('お店のコードは、別の商品へ黙って付け替えられない。変更は別の管理者の承認で', (t) => {
+  const s = setup(t);
+  const now = () => s.store.codes().find((c) => c.channel === 'rakuten' && c.sku === 'r-clock-01').product;
+  s.store.mapCode('rakuten', 'r-clock-01', 'DEMO-CLOCK'); // 同じつなぎ先の保存し直しはそのまま
+  assert.throws(() => s.store.mapCode('rakuten', 'r-clock-01', 'DEMO-SET'), /もう商品 DEMO-CLOCK につながっています/);
+  assert.equal(now(), 'DEMO-CLOCK');
+  const change = (extra = {}) => s.store.requestCodeChange({ channel: 'rakuten', sku: 'r-clock-01', product: 'DEMO-SET', reason: 'つなぎ間違い', by: 'hanako', ...extra });
+  assert.throws(() => change({ reason: '' }), /理由/);
+  assert.throws(() => change({ product: 'DEMO-CLOCK' }), /もうその商品/);
+  assert.throws(() => change({ sku: 'nai' }), /つながっていない/);
+  s.order('R1', 'r-clock-01', 2);
+  s.order('R2', 'r-set-01', 1);
+  const id = change();
+  assert.throws(() => change(), /承認待ち/);
+  assert.throws(() => s.store.decideCodeChange(id, { by: 'taro', role: 'staff', approve: true }), /スーパーユーザー/);
+  assert.throws(() => s.store.decideCodeChange(id, { by: 'hanako', role: 'admin', approve: true }), /自分が申請/);
+  assert.equal(now(), 'DEMO-CLOCK');
+  assert.equal(s.store.decideCodeChange(id, { by: 'boss', role: 'admin', approve: true }), true);
+  assert.equal(s.store.decideCodeChange(id, { by: 'boss', role: 'admin', approve: true }), false);
+  assert.equal(now(), 'DEMO-SET');
+  const [log] = s.store.codeChanges();
+  assert.deepEqual([log.before, log.after, log.by, log.decidedBy, log.status], ['DEMO-CLOCK', 'DEMO-SET', 'hanako', 'boss', 'approved']);
+  // 取り置き済みの注文は、取り込み直すまで知らせが出る
+  assert.deepEqual([s.store.needsReimport('R1'), s.store.needsReimport('R2')], [true, false]);
+  assert.match(s.store.digestLines().join(), /取り込み直してください：R1/);
+  const lines = () => s.store.productions().find((o) => o.id === 'R1').lines.map((l) => [l.code, l.quantity]);
+  assert.deepEqual(lines(), [['DEMO-CLOCK', 2]]);
+  s.order('R1', 'r-clock-01', 2);
+  assert.deepEqual(lines(), [['DEMO-SET', 2]]);
+  assert.equal(s.store.needsReimport('R1'), false);
+  assert.doesNotMatch(s.store.digestLines().join(), /取り込み直してください/);
+  const back = change({ product: 'DEMO-CLOCK' });
+  assert.equal(s.store.decideCodeChange(back, { by: 'hanako', role: 'staff', approve: false }), true); // 取り下げは本人でもできる
+  assert.equal(now(), 'DEMO-SET');
+});
+
+test('画面：お店のコードの変更を申請し、別の管理者が承認する', async (t) => {
+  const s = setup(t);
+  grant(s.store, 'taro', 'master.edit', 'remove');
+  const server = makeServer({ store: s.store, apiToken: 'x'.repeat(32) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const go = (p, user, role, body) => fetch(base + p, { method: body ? 'POST' : 'GET', redirect: 'manual', headers: { 'x-oms-user': user, 'x-oms-role': role, origin: base }, body: body && new URLSearchParams(body) });
+  const form = { channel: 'rakuten', sku: 'r-clock-01', product: 'DEMO-SET' };
+  const refused = await go('/code', 'hanako', 'staff', form);
+  assert.equal(refused.status, 400);
+  assert.match(await refused.text(), /理由を入れて申請/);
+  assert.equal((await go('/code/change', 'taro', 'staff', { ...form, reason: 'x' })).status, 403); // 権限なし
+  assert.equal((await go('/code/change', 'hanako', 'staff', { ...form, reason: 'つなぎ間違い' })).status, 303);
+  assert.match(await (await go('/products', 'boss', 'admin')).text(), /つなぎ間違い[\s\S]*承認してつなぎ先を変える/);
+  assert.equal((await go('/code/decide', 'boss', 'admin', { id: '1', decision: 'approve' })).status, 303);
+  assert.equal(s.store.codes().find((c) => c.sku === 'r-clock-01').product, 'DEMO-SET');
+});

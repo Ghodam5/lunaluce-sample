@@ -2,11 +2,11 @@
 // 配送方法の切り替え：便の中身（商品コードと個数）から、送り方と箱の大きさを選ぶ。通信も保存もせず、注文の金額も変えない。
 // 注文の明細には sku が必要。便は ../ordersplit の plan をそのまま使う。
 const { split } = require('../ordersplit/split.cjs');
+const { paymentKind } = require('../ordersplit/payment.cjs');
 
 const BOX_REASON = '箱が分かれる';
 const EPS = 1e-9;
 const TEMPS = ['normal', 'cool', 'frozen'];
-const COD = '代金引換';
 
 function checkConfig(config) {
   const problems = [];
@@ -77,9 +77,11 @@ function chooseParcel(order, parcel, config) {
     else items.push({ lineId, quantity, sku, capacity: c.capacity, temp: c.temp || 'normal' });
   }
   if (unknown.length) return manual(...unknown);
+  const payment = paymentKind(order.paymentMethod);
+  if (payment === 'unknown') return manual(`支払方法「${order.paymentMethod || 'なし'}」が代引きかどうか分からない`);
 
   const neko = config.nekopos;
-  const cod = order.paymentMethod === COD;
+  const cod = payment === 'cod';
   if (neko.enabled && items.every((i) => i.capacity.nekopos)) {
     const why = [];
     if (!neko.allowMixedProducts && new Set(items.map((i) => i.sku)).size > 1) why.push('違う商品は同梱できない');

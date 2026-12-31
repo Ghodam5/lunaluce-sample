@@ -13,7 +13,7 @@ const base = require('./config.json');
 const templates = require('./templates.json');
 
 const order = (extra = {}) => ({
-  id: '9001', number: '00009001', channel: 'shop', weddingDate: '2027-05-08',
+  id: '9001', number: '00009001', channel: 'shop', paymentMethod: '銀行振込', weddingDate: '2027-05-08',
   buyer: { name: '見本 花子', email: 'hanako@example.com' },
   lines: [
     { id: '1', name: '見本A', quantity: 30, options: {} },

@@ -57,7 +57,7 @@ function mainPage(store, message, me) {
   const names = (ids) => ids.map((id) => items.find((i) => i.id === id)?.name).join('、');
   const alerts = store.held().map((m) => `<div class="note">チェックがなく出荷を止めています：<a href="/order?id=${encodeURIComponent(m.id)}">${escape(m.id)}</a>（${escape(m.items.join('、'))}）。スマホの作業画面でチェックすると解けます。</div>`).join('');
   const approvals = requestSection('出荷の取り消し（承認待ち）', store.unshipRequests(), (r) => `<a href="/order?id=${encodeURIComponent(r.orderId)}">${escape(r.orderId)}</a>（箱${r.boxes.join('・')}）${r.reason ? `／理由：${escape(r.reason)}` : ''}${r.place ? `／箱の場所：${store.PLACES[r.place]}` : ''}${r.status === 'correcting' ? '／<strong>訂正の途中です。もう一度承認すると続きをします</strong>' : ''}`, '/unship/decide', '承認して取り消す', me,
-    (r) => (r.status === 'pending' ? check('箱の現物が店内にあるのを確かめた', 'inStore', '1', false) : ''))
+    (r) => (r.status === 'pending' ? `${check('箱の現物が店内にあるのを確かめた', 'inStore', '1', false)}<label>出荷の後に棚卸しをした時は、この箱の中身も数えたか <select name="boxCounted"><option value="">棚卸しはしていない</option><option value="yes">中身も数えた</option><option value="no">中身は数えていない</option></select></label>` : ''))
     + requestSection('封入物の数（承認待ち）', store.itemCounts(), (r) => `${escape(r.name)}：${r.recorded} → <strong>${r.counted}</strong>`, '/count/decide', '承認して残りを変える', me);
   return layout('封入物と条件', `${alerts}${approvals}<h2>封入物</h2><table><tr><th>名前</th><th>残り</th><th>発送前に使う分</th><th>入れてよい販路</th><th>期限・条件</th></tr>${items.map((i) =>
     `<tr${i.lowNow ? ' class="low"' : ''}><td>${escape(i.name)}${i.active ? '' : '（使わない）'}</td><td>${i.stock}${form('/stock', `<input type="hidden" name="id" value="${i.id}"><input name="stock" type="number" min="0" value="${Math.max(i.stock, 0)}" aria-label="数えた数">`, '承認に回す')}</td><td>${i.reserved}</td><td>${i.channels.map((c) => CHANNELS[c]).join('・')}</td><td>${escape(i.expires)} ${escape(i.terms)}</td></tr>`).join('')}</table>
@@ -147,7 +147,7 @@ function makeServer({ store, apiToken, identify = omsLogin, onError = () => {} }
           return json(res, { requested, request: store.unshipRequests().find((r) => r.orderId === String(data.id) && (data.box == null || r.boxes.includes(data.box))) ?? null });
         }
         if (req.method === 'POST' && url.pathname === '/api/unship/decide') {
-          const decided = store.decideUnship(data.id, { by: data.by, role: data.role, approve: data.approve === true, inStore: data.inStore === true });
+          const decided = store.decideUnship(data.id, { by: data.by, role: data.role, approve: data.approve === true, inStore: data.inStore === true, boxCounted: data.boxCounted });
           return json(res, { decided, request: store.unshipRequests().find((r) => r.id === Number(data.id)) });
         }
         if (req.method === 'GET' && url.pathname === '/api/unship/requests') return json(res, { requests: store.unshipRequests() });
@@ -169,7 +169,7 @@ function makeServer({ store, apiToken, identify = omsLogin, onError = () => {} }
       if (url.pathname === '/item') store.saveItem({ id: g('id'), name: g('name'), channels: f.getAll('channels'), shopOnly: f.has('shopOnly'), coupon: f.has('coupon'), expires: g('expires'), terms: g('terms'), stock: g('stock'), low: g('low'), active: f.has('active') }, { by: me.user });
       else if (url.pathname === '/stock') store.submitItemCount(g('id'), g('stock'), { by: me.user });
       else if (url.pathname === '/count/decide') store.decideItemCount(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
-      else if (url.pathname === '/unship/decide') store.decideUnship(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve', inStore: f.has('inStore') });
+      else if (url.pathname === '/unship/decide') store.decideUnship(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve', inStore: f.has('inStore'), boxCounted: { yes: true, no: false }[g('boxCounted')] });
       else if (url.pathname === '/unship') {
         store.unship(g('order'), { box: Number(g('box')), by: me.user, reason: g('reason'), place: g('place'), seq: g('seq') ? Number(g('seq')) : undefined });
         back = `/order?id=${encodeURIComponent(g('order'))}&done=1`;
@@ -188,7 +188,7 @@ function makeServer({ store, apiToken, identify = omsLogin, onError = () => {} }
       if (!known) onError(error);
       const message = known ? error.message : 'エラーが起きました';
       const status = error instanceof Blocked ? 409 : known ? 400 : 500;
-      return api ? reply(res, status, JSON.stringify({ error: message, missing: error.missing }), 'application/json') : reply(res, known ? 400 : 500, layout('できませんでした', '<p><a href="/">最初に戻る</a></p>', message));
+      return api ? reply(res, status, JSON.stringify({ error: message, missing: error.missing, need: known ? error.need : undefined }), 'application/json') : reply(res, known ? 400 : 500, layout('できませんでした', '<p><a href="/">最初に戻る</a></p>', message));
     }
   });
 }

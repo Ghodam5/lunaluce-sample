@@ -5,7 +5,9 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 const { createPermissions } = require('./permissions.cjs');
 
-class UserError extends Error {}
+class UserError extends Error {
+  constructor(message, more = {}) { super(message); Object.assign(this, more); }
+}
 const fail = (message) => { throw new UserError(message); };
 const CHANNELS = { shop: '本店', rakuten: '楽天', yahoo: 'Yahoo!', amazon: 'Amazon' };
 const int = (value, label, min = 0) => {
@@ -45,6 +47,8 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     CREATE TABLE IF NOT EXISTS moves (at TEXT NOT NULL, material_id INTEGER NOT NULL, change INTEGER NOT NULL, stock INTEGER NOT NULL, reason TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS sent (channel TEXT NOT NULL, sku TEXT NOT NULL, qty INTEGER NOT NULL, at TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', PRIMARY KEY(channel, sku)) STRICT;
     CREATE TABLE IF NOT EXISTS imported (channel TEXT PRIMARY KEY, at TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS code_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, sku TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL, reason TEXT NOT NULL,
+      by TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '') STRICT;
     CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, text TEXT NOT NULL) STRICT;`);
   const at = () => now().toISOString();
   const tx = (work) => {
@@ -193,6 +197,20 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   const receipts = () => db.prepare('SELECT r.*, m.code, m.name FROM receipts r JOIN materials m ON m.id = r.material_id ORDER BY r.id DESC').all().map((r) => ({
     id: r.id, code: r.code, name: r.name, ordered: r.ordered, extra: r.extra, reason: r.reason, by: r.by, at: r.at, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at, note: r.note,
   }));
+  // 出荷の取り消しを待っている箱に入っている物は、取り消しが承認か却下されるまで棚卸しを止める。
+  // undos() は { orderId, run } の一覧を返す。createShipConfirm がつなぐ。外す関数を返す。
+  let undos = null;
+  function connectUndos(list) {
+    undos = list;
+    return () => { if (undos === list) undos = null; };
+  }
+  function countable(ids) {
+    for (const u of undos?.() ?? []) {
+      const saved = db.prepare('SELECT parts FROM ship_parts WHERE order_id = ? AND run = ?').get(String(u.orderId), `ship:${u.run}`);
+      const hit = saved && JSON.parse(saved.parts).find(([id, qty]) => qty && ids.includes(id));
+      if (hit) fail(`${material(hit[0]).name}は、出荷の取り消しを待っている箱（${u.orderId}）に入っています。取り消しが承認か却下されてから、数え直してください`);
+    }
+  }
   // 棚卸し：数えた結果を出して承認に回す。出しただけでは棚の数は変わらない。
   function submitCount(counts, { reason, by } = {}) {
     const who = text(by, 40, '担当者');
@@ -207,6 +225,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
         lines.push([m.id, m.stock, int(actual, '数えた数')]);
       }
       if (!lines.length) fail('数えた数を入れてください');
+      countable(lines.map(([m]) => m));
       const id = Number(db.prepare('INSERT INTO stock_counts(counted_at, by, reason) VALUES (?,?,?)').run(at(), who, why).lastInsertRowid);
       for (const line of lines) db.prepare('INSERT INTO stock_count_lines VALUES (?,?,?,?)').run(id, ...line);
       return id;
@@ -220,7 +239,9 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       if (c.status !== 'pending') return false;
       if (approve && c.by === by) fail('自分が数えた結果は承認できません。別のスーパーユーザーの承認まで保留です');
       if (approve) {
-        for (const l of db.prepare('SELECT * FROM stock_count_lines WHERE count_id = ?').all(c.id)) {
+        const counted = db.prepare('SELECT * FROM stock_count_lines WHERE count_id = ?').all(c.id);
+        countable(counted.map((l) => l.material_id));
+        for (const l of counted) {
           const m = material(l.material_id);
           if (db.prepare("SELECT 1 FROM moves WHERE material_id = ? AND at >= ? AND reason LIKE '訂正%'").get(m.id, c.counted_at)) fail(`${m.name}は、数えた後に訂正が確定しています。却下して数え直してください`);
           const diff = l.counted - l.recorded;
@@ -272,11 +293,54 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       db.prepare("INSERT OR IGNORE INTO codes VALUES ('shop', ?, ?)").run(id, id);
     });
   }
+  // お店のコードを商品につなぐ。もう別の商品につながっているコードは、ここでは変えない（requestCodeChange へ）。
   function mapCode(channel, sku, code) {
     if (!CHANNELS[channel]) fail('お店を選んでください');
     if (!product(code)) fail('商品番号がありません');
-    db.prepare('INSERT INTO codes VALUES (?,?,?) ON CONFLICT(channel, sku) DO UPDATE SET product = excluded.product').run(channel, text(sku, 100, 'お店の商品コード'), code);
+    const key = text(sku, 100, 'お店の商品コード');
+    tx(() => {
+      const old = codeOf(channel, key);
+      if (old && old !== code) fail(`${CHANNELS[channel]}の「${key}」は、もう商品 ${old} につながっています。変えるには、理由を入れて申請してください`);
+      if (!old) db.prepare('INSERT INTO codes VALUES (?,?,?)').run(channel, key, code);
+    });
   }
+  // つなぎ先の変更。申請した人とは別の管理者が承認するまで変わらない。
+  function requestCodeChange({ channel, sku, product: code, reason, by } = {}) {
+    if (!CHANNELS[channel]) fail('お店を選んでください');
+    if (!product(code)) fail('商品番号がありません');
+    const key = text(sku, 100, 'お店の商品コード');
+    const why = text(reason, 100, '変える理由');
+    const who = text(by, 40, '担当者');
+    return tx(() => {
+      const old = codeOf(channel, key) || fail('まだどの商品にもつながっていないコードです');
+      if (old === code) fail('もうその商品につながっています');
+      if (db.prepare("SELECT 1 FROM code_changes WHERE channel = ? AND sku = ? AND status = 'pending'").get(channel, key)) fail('このコードは、承認待ちの変更があります');
+      return Number(db.prepare('INSERT INTO code_changes(channel, sku, before, after, reason, by, at) VALUES (?,?,?,?,?,?,?)').run(channel, key, old, code, why, who, at()).lastInsertRowid);
+    });
+  }
+  function decideCodeChange(id, { by, role, approve } = {}) {
+    return tx(() => {
+      const c = db.prepare('SELECT * FROM code_changes WHERE id = ?').get(Number(id)) || fail('変更の申請がありません');
+      if (!by) fail('ログインが必要です');
+      if (!(!approve && c.by === by) && role !== 'admin') fail('お店のコードの変更を承認できるのは、スーパーユーザー（OMSの管理者）だけです');
+      if (c.status !== 'pending') return false;
+      if (approve && c.by === by) fail('自分が申請した変更は承認できません。別のスーパーユーザーの承認まで保留です');
+      if (approve) {
+        if (codeOf(c.channel, c.sku) !== c.before) fail('申請の後につなぎ先が変わっています。却下して、申請し直してください');
+        db.prepare('UPDATE codes SET product = ? WHERE channel = ? AND sku = ?').run(c.after, c.channel, c.sku);
+        // 前のつなぎ先で取り置いた注文は、取り込み直すまで前の商品のまま。取り込み直すと、この知らせは消える（order）。
+        for (const o of db.prepare("SELECT id, lines FROM orders WHERE state = 'reserved'").all()) {
+          if (JSON.parse(o.lines)[c.before]) note(`recode:${o.id}`, `お店のコードを変えたので、注文を取り込み直してください：${o.id}（${CHANNELS[c.channel]}の「${c.sku}」）`);
+        }
+      }
+      db.prepare('UPDATE code_changes SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(approve ? 'approved' : 'rejected', by, at(), c.id);
+      return true;
+    });
+  }
+  const codeChanges = () => db.prepare('SELECT * FROM code_changes ORDER BY id DESC').all().map((c) => ({
+    id: c.id, channel: c.channel, sku: c.sku, before: c.before, after: c.after, reason: c.reason, by: c.by, at: c.at, status: c.status, decidedBy: c.decided_by, decidedAt: c.decided_at,
+  }));
+  const needsReimport = (id) => Boolean(db.prepare('SELECT 1 FROM notes WHERE key = ?').get(`recode:${id}`));
   const codes = () => db.prepare('SELECT channel, sku, product FROM codes ORDER BY product, channel, sku').all();
   // 全部空欄なら分けない（全店が同じ数）。入れるときは合計100%まで。
   function setRatios(code, ratios) {
@@ -364,6 +428,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
       }
       db.prepare("INSERT INTO orders(id, state, need, unknown, lines) VALUES (?, 'reserved', '{}', ?, ?) ON CONFLICT(id) DO UPDATE SET unknown=excluded.unknown, lines=excluded.lines")
         .run(key, JSON.stringify(unknown), JSON.stringify(ordered));
+      db.prepare('DELETE FROM notes WHERE key = ?').run(`recode:${key}`);
       return { state: recompute(key), unknown };
     });
   }
@@ -435,26 +500,38 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
   }
   // 出荷確定した便の取り消し。戻すのは、その便を出した時に減らした完成品・梱包箱だけ（制作で使った材料と失敗の分は戻さない）。
   // 申請と承認は ../enclosure の unship / decideUnship、呼ぶのは ../shipconfirm。since は申請の時刻。
-  function shippedParts(key, runId, since) {
-    if (!db.prepare('SELECT 1 FROM uses WHERE order_id = ? AND run = ?').get(key, runId)) return []; // 在庫を減らす前に止まっていた便
+  // 出荷の後に棚卸しをした物は、数に箱の中身を入れたかどうかで戻す数が変わる。boxCounted は、承認する人の答え（true=中身も数えた、false=数えていない）。
+  function shippedParts(key, runId) {
+    const used = db.prepare('SELECT at FROM uses WHERE order_id = ? AND run = ?').get(key, runId);
+    if (!used) return []; // 在庫を減らす前に止まっていた便
     const saved = db.prepare('SELECT parts FROM ship_parts WHERE order_id = ? AND run = ?').get(key, runId) || fail('この出荷は、減らした数の記録がない古い記録です。取り消しは保留にして、棚卸しで数を合わせてください');
-    const parts = JSON.parse(saved.parts);
-    for (const [id] of parts) {
-      if (db.prepare("SELECT 1 FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE l.material_id = ? AND c.status = 'pending' AND c.counted_at >= ?").get(id, since)) fail(`${material(id).name}は、承認待ちの棚卸しがあります。先に棚卸しを承認か却下してください`);
-    }
-    return parts;
+    return JSON.parse(saved.parts).map(([id, qty]) => {
+      if (db.prepare("SELECT 1 FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE l.material_id = ? AND c.status = 'pending' AND c.counted_at >= ?").get(id, used.at)) fail(`${material(id).name}は、承認待ちの棚卸しがあります。先に棚卸しを却下して、取り消しが終わってから数えてください`);
+      return { id, qty, countedAt: db.prepare('SELECT MAX(at) AS at FROM counted WHERE material_id = ? AND at >= ?').get(id, used.at).at };
+    });
   }
   // 戻せない時は理由を投げる。何も変えない。
-  const checkUnshipped = (id, { run, since }) => { if (!shipUndo(String(id), `ship:${run}`)) shippedParts(String(id), `ship:${run}`, since); };
+  function checkUnshipped(id, { run, boxCounted } = {}) {
+    if (shipUndo(String(id), `ship:${run}`)) return;
+    for (const p of shippedParts(String(id), `ship:${run}`)) {
+      if (p.countedAt && typeof boxCounted !== 'boolean') throw new UserError(`${material(p.id).name}は、出荷の後に棚卸しをしています。最後に数えた時に、この箱の中身も数えたかを選んでください`, { need: 'boxCounted' });
+    }
+  }
   // 同じ便は一度だけ戻す。二度目からは changed: false と、前に残した note を返す。
-  function unshipped(id, { run, since, by, approvedBy, reason } = {}) {
+  function unshipped(id, { run, since, by, approvedBy, approvedAt, reason, boxCounted } = {}) {
     const key = text(id, 64, '注文番号');
     const runId = text(`ship:${run}`, 64, '記録の番号');
     return tx(() => {
       const old = shipUndo(key, runId);
       if (old) return { changed: false, note: old.note };
       const label = `出荷の取り消し ${key}（申請 ${by}・承認 ${approvedBy}）：${reason}`;
-      const notes = shippedParts(key, runId, since).map(([m, n]) => adjustShelf(m, n, since, label)).filter(Boolean).join('／');
+      // 承認の後（訂正の途中）に数えた物と、答えのない前の版の承認で申請の後に数えた物は、戻った分も数に入っているとみなす。
+      const included = (p) => p.countedAt && ((approvedAt && p.countedAt > approvedAt) || (boxCounted ?? p.countedAt >= since));
+      const notes = shippedParts(key, runId).map((p) => {
+        if (included(p)) return `${material(p.id).name}は、棚卸しの数に箱の中身が入っているので、棚の数は変えていません`;
+        if (p.qty) move(p.id, p.qty, label);
+        return '';
+      }).filter(Boolean).join('／');
       db.prepare('INSERT INTO ship_undos VALUES (?,?,?,?,?,?,?)').run(key, runId, text(by, 40, '申請した人'), text(approvedBy, 40, '承認した人'), text(reason, 100, '理由'), at(), notes);
       if (orderRow(key)) recompute(key);
       return { changed: true, note: notes };
@@ -792,7 +869,7 @@ function createStock({ file, config, now = () => new Date(), ledger = null }) {
     return [...(list.length ? ['【発注するもの】', ...list] : []), ...soldOut().map((p) => `・売り切れ：${p.name}（${p.code}）`), ...problems().map((t) => `・${t}`)];
   }
 
-  return { can: permissions.can, changePermission: permissions.change, permissionHistory: permissions.history, submitCount, decideCount, countRequests, requestCorrection, decideCorrection, correctable, corrections, purchase, foodLines, use, shipped, checkUnshipped, unshipped, spoil, productions, saveMaterial, materials, ordered, receive, decideReceipt, receipts, decideOrder, orderExtras, decideSpoil, spoils, saveProduct, product, products, mapCode, codes, setRatios,
+  return { requestCodeChange, decideCodeChange, codeChanges, needsReimport, connectUndos, can: permissions.can, changePermission: permissions.change, permissionHistory: permissions.history, submitCount, decideCount, countRequests, requestCorrection, decideCorrection, correctable, corrections, purchase, foodLines, use, shipped, checkUnshipped, unshipped, spoil, productions, saveMaterial, materials, ordered, receive, decideReceipt, receipts, decideOrder, orderExtras, decideSpoil, spoils, saveProduct, product, products, mapCode, codes, setRatios,
     order, cancel, applyWorkState, sellable, quantities, markImported, importFresh, sync, reorderList, soldOut, problems, digestLines, close: () => db.close() };
 }
 

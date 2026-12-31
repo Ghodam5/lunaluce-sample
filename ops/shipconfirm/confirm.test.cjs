@@ -30,7 +30,7 @@ function setup(t) {
   enclosures.assign({ ...order, parcels: plan.parcels, recipient: order.buyer });
   enclosures.setManual('9001', [card], '試験');
   const file = path.join(dir, 'confirm.db');
-  const open = () => createShipConfirm({ file, enclosures, stock });
+  const open = () => createShipConfirm({ file, enclosures, stock, canShip: () => true });
   let store = open();
   const outbox = createOutbox({ file: ':memory:', config: { ...require('../ordermail/config.json'), mode: 'preview' }, templates: require('../ordermail/templates.json'), transport: null });
   const jobs = (rows = receipts, orders = [order]) => shippingJobs(orders, { 9001: plan }, rows, { partialShipment: 'each' }, store.list());

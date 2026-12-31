@@ -152,6 +152,7 @@ function countPage(store, message, me) {
     return form('/count/decide', `${hidden('id', c.id)}<select name="decision"><option value="approve">承認して棚の数を変える</option><option value="reject">却下する</option></select>`, '実行');
   };
   return layout('棚卸し', `<p>数えた結果を出すと承認待ちになります。承認されるまで、棚の数は変わりません。</p>
+    <p class="note">発送ボタンを押した箱の中身は、店内に残っていても数えないでください。その箱の出荷を取り消す時に、数えたかどうかを聞きます。</p>
     <h2>承認待ち</h2>${pending.map((c) => `<section><p>数えた人：${escape(c.by)}（${clock(c.countedAt)}）／理由：${escape(c.reason)}</p>${table(c)}${decide(c)}</section>`).join('') || '<p>ありません。</p>'}
     <h2>数えた結果を出す</h2><p>数えた材料だけ入れてください。空欄は出しません。</p>${form('/count', `<table><tr><th>番号</th><th>名前</th><th>今の記録</th><th>数えた数</th></tr>${store.materials().map((m) =>
       `<tr><td>${escape(m.code)}</td><td>${escape(m.name)}</td><td>${m.stock}</td><td>${num(`m${m.id}`, `${m.name}の数えた数`)}</td></tr>`).join('')}</table>${field('数えた理由（必須）', 'reason', '', 'required maxlength="100"')}`, '承認に回す')}
@@ -176,13 +177,29 @@ const parseParts = (value) => value.split(/\n/).map((s) => s.trim()).filter(Bool
 const productForm = (p = {}) => form('/product', `${field('商品番号（台帳の番号）', 'code', p.code, `required maxlength="64"${p.code ? ' readonly' : ''}`)}${field('商品名', 'name', p.name, 'required maxlength="80"')}
   <label>1つ作るのに使うもの（1行に「材料の番号 数」。セットは「商品:商品番号 数」）<br><textarea name="parts" rows="4" cols="40">${escape(partsText(p.parts || []))}</textarea></label>`, '保存');
 
-function productsPage(store, message) {
+// お店のコードのつなぎ先の変更（承認待ち）。
+function codeChangeSection(store, me) {
+  const all = store.codeChanges();
+  const what = (c) => `${CHANNELS[c.channel]}の「${escape(c.sku)}」：${escape(c.before)} → <strong>${escape(c.after)}</strong>／理由：${escape(c.reason)}／申請：${escape(c.by)}（${clock(c.at)}）`;
+  const decide = (c) => {
+    const withdraw = form('/code/decide', `${hidden('id', c.id)}${hidden('decision', 'reject')}`, '取り下げる');
+    if (c.by === me.user) return `<p class="note">自分の申請は承認できません。別のスーパーユーザーの承認まで保留です。</p>${withdraw}`;
+    if (me.role !== 'admin') return '<p>スーパーユーザーの承認を待っています。</p>';
+    return form('/code/decide', `${hidden('id', c.id)}<select name="decision"><option value="approve">承認してつなぎ先を変える</option><option value="reject">却下する</option></select>`, '実行');
+  };
+  if (!all.length) return '';
+  return `<h2>お店のコードの変更（承認待ち）</h2>${all.filter((c) => c.status === 'pending').map((c) => `<section><p>${what(c)}</p>${decide(c)}</section>`).join('') || '<p>ありません。</p>'}
+    <details><summary>承認・却下の記録</summary>${all.filter((c) => c.status !== 'pending').map((c) => `<p>${c.status === 'approved' ? '承認' : '却下'} ${escape(c.decidedBy)}（${clock(c.decidedAt)}）／${what(c)}</p>`).join('') || '<p>ありません。</p>'}</details>`;
+}
+
+function productsPage(store, message, me) {
   const codes = store.codes();
-  return layout('商品・お店のコード', `${store.products().map((p) => {
+  return layout('商品・お店のコード', `${codeChangeSection(store, me)}${store.products().map((p) => {
     const q = store.quantities(p.code);
     return `<details><summary>${escape(p.code)}　${escape(p.name)}：${q ? Object.entries(q).map(([c, n]) => `${CHANNELS[c]} ${n}`).join('／') : '中身が未登録'}</summary>${productForm(p)}
       <p>お店のコード：${codes.filter((c) => c.product === p.code).map((c) => `${CHANNELS[c.channel]} ${escape(c.sku)}`).join('、')}</p>
       ${form('/code', `${hidden('product', p.code)}<label>お店 <select name="channel">${Object.entries(CHANNELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>${field('そのお店の商品コード', 'sku', '', 'required maxlength="100"')}`, 'コードを足す')}
+      <details><summary>ほかの商品につながっているコードを、この商品に変える</summary>${form('/code/change', `${hidden('product', p.code)}<label>お店 <select name="channel">${Object.entries(CHANNELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>${field('そのお店の商品コード', 'sku', '', 'required maxlength="100"')}${field('変える理由', 'reason', '', 'required maxlength="100"')}`, '承認に回す')}</details>
       <p>お店ごとの割合（％）。全部空欄なら分けず、全店が同じ数。</p>${form('/ratios', `${hidden('product', p.code)}${Object.entries(CHANNELS).map(([k, v]) => `${v} ${num(k, `${v}の割合`, p.ratios?.[k] ?? '')}`).join('　')} `, '割合を保存')}</details>`;
   }).join('')}<details><summary>商品を足す</summary>${productForm()}</details>`, message);
 }
@@ -211,7 +228,7 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
   const json = (res, body) => reply(res, 200, JSON.stringify(body), 'application/json');
   // 画面の操作ごとに要る権限。承認と確定は管理者かどうかで、stock.cjs が確かめる。
   const NEEDS = { '/production': 'production.record', '/spoil': 'production.record', '/ordered': 'purchase.order', '/food': 'purchase.confirm', '/receive': 'stock.receive', '/count': 'stock.count',
-    '/material': 'master.edit', '/product': 'master.edit', '/code': 'master.edit', '/ratios': 'master.edit', '/corrections/request': 'correction.request' };
+    '/material': 'master.edit', '/product': 'master.edit', '/code': 'master.edit', '/code/change': 'master.edit', '/ratios': 'master.edit', '/corrections/request': 'correction.request' };
   const pages = { '/': mainPage, '/production': productionPage, '/corrections': correctionsPage, '/count': countPage, '/permissions': permissionsPage, '/products': productsPage };
 
   return http.createServer(async (req, res) => {
@@ -278,6 +295,12 @@ function makeServer({ store, adapters = {}, apiToken, identify = omsLogin, onErr
       } else if (url.pathname === '/permissions') {
         store.changePermission({ by: me.user, role: me.role, account: g('account'), permission: g('permission'), action: g('permissionAction') });
         back = '/permissions';
+      } else if (url.pathname === '/code/change') {
+        store.requestCodeChange({ channel: g('channel'), sku: g('sku'), product: g('product'), reason: g('reason'), by: me.user });
+        back = '/products';
+      } else if (url.pathname === '/code/decide') {
+        store.decideCodeChange(g('id'), { by: me.user, role: me.role, approve: g('decision') === 'approve' });
+        back = '/products';
       } else if (['/product', '/code', '/ratios'].includes(url.pathname)) {
         if (url.pathname === '/product') store.saveProduct({ code: g('code'), name: g('name'), parts: parseParts(g('parts')) });
         else if (url.pathname === '/code') store.mapCode(g('channel'), g('sku'), g('product'));

@@ -1,6 +1,7 @@
 # 出荷確定（発送ボタン）
 B2の送り状を箱に貼る → 箱チェック完了（発送準備完了） → 集荷でヤマトが読み取り、半券を受け取る → 発送ボタン。
-`confirm(orderId, { box, checked, by, yamatoReceived: true })` が出荷確定。封入物はここで箱ごとに減る。名入れ材料はここでは減らさず、`../stock` で制作数（`use`）か失敗（`spoil`）を記録した時だけ減る。制作しない完成品・梱包箱は、この箱で出した分をここで減らす。
+`confirm(orderId, { box, checked, by, yamatoReceived: true })` が出荷確定。`createShipConfirm({ file, enclosures, stock, canShip })` の `canShip(注文番号, 箱)` は、受注の取り消し・保留・決済（後払いは審査OKなら入金前でも可）などを見て、出してよい時だけ `true`、だめな時は理由の文字を、その場で（Promiseでなく）返す。渡していないか、`true` 以外なら確定しない。確定できない理由は全部 `UserError` で、入口に載せる時は 400（チェック不足は 409）にする。
+封入物はここで箱ごとに減る。名入れ材料はここでは減らさず、`../stock` で制作数（`use`）か失敗（`spoil`）を記録した時だけ減る。制作しない完成品・梱包箱は、この箱で出した分をここで減らす。
 発送メールは `list()` を `ordermail/shipments.cjs` の confirmed に渡して作り、`saveDrafts` で便ごとに1通だけ残す。送る機能はない。
 出荷確定の取り消しは、申請と承認が `../enclosure`（`/api/unship`、`/api/unship/decide`）、確定の記録と在庫を戻すのがここ。元の確定は消さず、`history(orderId)` に対象・理由・申請者・承認者・時刻が残る。`list()` は有効な確定だけを返す。取り消した便の下書きは `undoneDrafts()` に移り、使わない。`saveDrafts` は、作った後で取り消された便を `unconfirmed` に返す。
 保存先が3つ（封入物・在庫・出荷確定）に分かれているので、途中で止まっても続きができるように、どの段も一度だけ効く作りにしている。

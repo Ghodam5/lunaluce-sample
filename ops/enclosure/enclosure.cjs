@@ -3,7 +3,9 @@
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
-class UserError extends Error {}
+class UserError extends Error {
+  constructor(message, more = {}) { super(message); Object.assign(this, more); }
+}
 // チェックが足りないので出荷できない。
 class Blocked extends UserError {
   constructor(missing, why = 'チェックがない') {
@@ -25,11 +27,13 @@ const count = (value, label, min = 0) => {
   if (!Number.isInteger(n) || n < min || n > 1e7) fail(`${label}は${min}以上の整数にしてください`);
   return n;
 };
-// 注文した人と届け先が違う（直接届けるギフト）かどうか。どちらかの情報がなければ分からない（null）。
+// 注文した人と届け先が違う（直接届けるギフト）かどうか。1つでも違えばギフト。
+// 名前・郵便番号・住所のどれかが足りなければ、同じとは言い切れないので分からない（null）。電話だけは無くてもよい。
 const same = (v) => String(v ?? '').normalize('NFKC').replace(/[\s\-‐ー―−]/g, '').toLowerCase();
 function isGift(buyer, recipient) {
   if (!same(buyer?.name) || !same(recipient?.name)) return null;
-  return ['name', 'postal', 'address', 'phone'].some((k) => same(buyer[k]) && same(recipient[k]) && same(buyer[k]) !== same(recipient[k]));
+  if (['name', 'postal', 'address', 'phone'].some((k) => same(buyer[k]) && same(recipient[k]) && same(buyer[k]) !== same(recipient[k]))) return true;
+  return ['postal', 'address'].every((k) => same(buyer[k]) && same(recipient[k])) ? false : null;
 }
 const yen = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
 const channelList = (list) => {
@@ -62,7 +66,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
   // 前の版のファイルに、足りない欄と出荷の記録を足す。前の版で出した箱は、出荷確定を通ったものとして扱う。
   tx(() => {
     const has = new Set(db.prepare('PRAGMA table_info(unship_requests)').all().map((c) => c.name));
-    for (const [name, value] of [['reason', "''"], ['place', "''"], ['seqs', "'{}'"]]) if (!has.has(name)) db.exec(`ALTER TABLE unship_requests ADD COLUMN ${name} TEXT NOT NULL DEFAULT ${value}`);
+    for (const [name, value] of [['reason', "''"], ['place', "''"], ['seqs', "'{}'"], ['box_counted', "''"]]) if (!has.has(name)) db.exec(`ALTER TABLE unship_requests ADD COLUMN ${name} TEXT NOT NULL DEFAULT ${value}`);
     for (const r of db.prepare("SELECT id, shipped FROM orders WHERE shipped <> '[]'").all()) {
       for (const no of JSON.parse(r.shipped)) if (!db.prepare('SELECT 1 FROM shipments WHERE order_id = ? AND box = ? AND undone_by = 0').get(r.id, no)) db.prepare('INSERT INTO shipments(order_id, box, seq, confirmed, at) VALUES (?,?,?,1,?)').run(r.id, no, seqOf(r.id, no), at());
     }
@@ -119,6 +123,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     const value = count(counted, '数えた数');
     return tx(() => {
       const it = item(Number(id));
+      countable(it);
       if (db.prepare("SELECT 1 FROM item_counts WHERE item_id = ? AND status = 'pending'").get(it.id)) fail(`「${it.name}」は、承認待ちの数があります`);
       return Number(db.prepare('INSERT INTO item_counts(item_id, recorded, counted, by, at) VALUES (?,?,?,?,?)').run(it.id, it.stock, value, who, at()).lastInsertRowid);
     });
@@ -128,6 +133,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     return tx(() => {
       const r = db.prepare('SELECT * FROM item_counts WHERE id = ?').get(Number(requestId)) || fail('数え直しの申請がありません');
       if (!approver(r, how, '数え直し')) return false;
+      if (how.approve) countable(item(r.item_id));
       if (how.approve && r.counted !== r.recorded) {
         const it = item(r.item_id);
         if (it.stock + r.counted - r.recorded < 0) fail(`「${it.name}」の残りがマイナスになります。却下して数え直してください`);
@@ -281,7 +287,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     }
     // 金額は、ギフトでないと分かっていて、値段がそろっているときだけ載せる。
     const priced = info.gift === false && info.lines.length > 0 && info.lines.every((l) => l.price !== null);
-    if (info.gift === null) warnings.push('注文した人か届け先の情報がないので、納品書に金額を載せません');
+    if (info.gift === null) warnings.push('注文した人か届け先の情報（名前・郵便番号・住所）が足りないので、納品書に金額を載せません');
     else if (!info.gift && !priced) warnings.push('値段が届いていないので、納品書に金額を載せられません');
     const total = priced ? info.lines.reduce((sum, l) => sum + l.price * l.quantity, info.fees.shippingFee + info.fees.codFee - info.fees.discount) : null;
     return { id, channel: info.channel, gift: info.gift, priced, fees: info.fees, total, items: picked, boxes, manual: row.manual, rules: JSON.parse(row.rules), shipped: boxes.every((b) => b.shipped), started: shipped.length > 0, stale: staleReason(id), warnings };
@@ -403,6 +409,23 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     });
   }
 
+  // 承認で戻す見込みのある、終わっていない取り消し。この間は、箱の中身の棚卸しを止める（../stock と submitItemCount）。
+  // 引き渡した箱と場所が分からない箱の申請は、そのままでは承認できず長く残ることがあるので、棚卸しは止めない。
+  function openUndos() {
+    return db.prepare("SELECT * FROM unship_requests WHERE status IN ('pending', 'correcting') ORDER BY id").all().flatMap((r) => {
+      const boxes = requestBoxes(r);
+      if (!boxes.length || (r.status === 'pending' && r.place !== 'store' && boxes.some((b) => isConfirmed(r.order_id, b)))) return [];
+      return [{ request: r.id, orderId: r.order_id, boxes: boxes.map((b) => ({ no: b.no, seq: b.seq })) }];
+    });
+  }
+  // 封入物は最初の箱に入っている。
+  function countable(it) {
+    for (const u of openUndos()) {
+      const v = view(u.orderId);
+      if (u.boxes.some((b) => b.no === v.boxes[0].no) && v.items.some((i) => i.id === it.id)) fail(`「${it.name}」は、出荷の取り消しを待っている箱（${u.orderId}）に入っています。取り消しが承認か却下されてから、数え直してください`);
+    }
+  }
+
   // 出荷確定と在庫を一緒に戻す口。createShipConfirm がつなぐ。外す関数を返す。
   let shipping = null;
   function connectShipping(link) {
@@ -420,21 +443,25 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     const seqs = JSON.parse(r.seqs);
     return view(r.order_id).boxes.filter((b) => b.shipped && JSON.parse(r.boxes).includes(b.no) && (seqs[b.no] ?? b.seq) === b.seq);
   }
-  // 最初の箱なら、戻す封入物。申請の後に数え直した物は、戻った分も数に入っているので足さない（recounted）。
-  function itemsBack(r, list) {
+  // 最初の箱なら、戻す封入物。出荷の後に数え直した物は、数に箱の中身が入っていれば足さない（recounted）。
+  // 中身を数えたかどうかは、承認する人が答える（box_counted）。ask の時に答えがなければ止める。
+  function itemsBack(r, list, ask = false) {
     const v = view(r.order_id);
     if (!list.some((b) => b.no === v.boxes[0].no)) return [];
+    const sentAt = db.prepare('SELECT at FROM shipments WHERE order_id = ? AND box = ? AND seq = ?').get(r.order_id, v.boxes[0].no, v.boxes[0].seq)?.at ?? r.at;
     return v.items.map((it) => {
-      const recount = db.prepare("SELECT status FROM item_counts WHERE item_id = ? AND at >= ? AND status <> 'rejected' ORDER BY status = 'pending' DESC").get(it.id, r.at);
-      if (recount?.status === 'pending') fail(`「${it.name}」は、承認待ちの数え直しがあります。先に承認か却下をしてください`);
-      return { ...it, recounted: Boolean(recount) };
+      const recount = db.prepare("SELECT status, at FROM item_counts WHERE item_id = ? AND at >= ? AND status <> 'rejected' ORDER BY status = 'pending' DESC, at DESC").get(it.id, sentAt);
+      if (recount?.status === 'pending') fail(`「${it.name}」は、承認待ちの数え直しがあります。先に数え直しを却下して、取り消しが終わってから数えてください`);
+      if (ask && recount && !r.box_counted) throw new UserError(`「${it.name}」は、出荷の後に数え直しています。最後に数えた時に、この箱の中身も数えたかを選んでください`, { need: 'boxCounted' });
+      const late = recount && r.decided_at && recount.at > r.decided_at; // 承認の後（訂正の途中）に数えた物
+      return { ...it, recounted: Boolean(recount && (late || (r.box_counted ? r.box_counted === 'yes' : recount.at >= r.at))) };
     });
   }
   function undoShipment(r, by, notes = []) {
     const id = r.order_id;
     const list = requestBoxes(r);
     for (const it of itemsBack(r, list)) {
-      if (it.recounted) notes.push(`${it.name}は申請の後に数え直したので、残りは変えていません`);
+      if (it.recounted) notes.push(`${it.name}は、数え直した数に箱の中身が入っているので、残りは変えていません`);
       else move(it.id, 1, `発送の取り消し ${id}（申請 ${r.by}・承認 ${by}）`);
     }
     const left = shippedBoxes(known(id)).filter((no) => !list.some((b) => b.no === no));
@@ -442,12 +469,14 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     for (const b of list) db.prepare('UPDATE shipments SET undone_by = ? WHERE order_id = ? AND box = ? AND seq = ?').run(r.id, id, b.no, b.seq);
     return notes.join('／');
   }
-  const forShipping = (r, list) => ({ request: r.id, orderId: r.order_id, boxes: list.map((b) => ({ no: b.no, seq: b.seq })), reason: r.reason, by: r.by, at: r.at, approvedBy: r.decided_by, approvedAt: r.decided_at });
+  const forShipping = (r, list) => ({ request: r.id, orderId: r.order_id, boxes: list.map((b) => ({ no: b.no, seq: b.seq })), reason: r.reason, by: r.by, at: r.at, approvedBy: r.decided_by, approvedAt: r.decided_at,
+    boxCounted: r.box_counted ? r.box_counted === 'yes' : undefined });
 
   // by と role は OMS のログインから渡す。inStore は、承認する人が箱の現物を店内で確かめた時だけ true。
   // 出荷確定を通った箱は、承認（correcting）→ 確定の取り消しを記録 → 在庫を戻す → 封入物を戻す（approved）の順。
   // 保存先が3つに分かれているので、途中で止まったら同じ申請をもう一度承認するか、起動し直すと続きをする。どの段も一度だけ効く。
-  function decideUnship(requestId, { by, role, approve, inStore } = {}) {
+  // boxCounted は、出荷の後に棚卸し（数え直し）をした物がある時だけ要る。最後に数えた時、この箱の中身も数えたなら true、数えていないなら false。
+  function decideUnship(requestId, { by, role, approve, inStore, boxCounted } = {}) {
     const next = tx(() => {
       const r = requestRow(requestId);
       const open = approver(r, { by, role, approve }, '出荷の取り消し');
@@ -459,12 +488,16 @@ function createEnclosures({ file, config, now = () => new Date() }) {
       const decided = (status, note = '') => db.prepare('UPDATE unship_requests SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(status, by, at(), note, r.id);
       if (!approve) { decided('rejected'); return 'done'; }
       const list = requestBoxes(r);
-      if (!list.some((b) => isConfirmed(r.order_id, b))) { decided('approved', undoShipment(r, by)); return 'done'; }
+      if (typeof boxCounted === 'boolean') {
+        r.box_counted = boxCounted ? 'yes' : 'no';
+        db.prepare('UPDATE unship_requests SET box_counted = ? WHERE id = ?').run(r.box_counted, r.id);
+      }
+      if (!list.some((b) => isConfirmed(r.order_id, b))) { itemsBack(r, list, true); decided('approved', undoShipment(r, by)); return 'done'; }
       if (r.place === 'handed') fail('ヤマトに引き渡した箱は、この取り消しでは戻せません。荷物が返り、現物を確かめるまで保留です');
       if (r.place !== 'store') fail('箱の場所が分からないので保留です。店内にあるのを確かめてから、申請し直してください');
       if (inStore !== true) fail('箱の現物が店内にあるのを確かめてから承認してください');
       if (!shipping) fail('出荷確定の部品とつながっていないので、出荷の取り消しは承認できません');
-      itemsBack(r, list);
+      itemsBack(r, list, true);
       shipping.check(forShipping(r, list));
       decided('correcting');
       return 'finish';
@@ -483,7 +516,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
     });
   }
   const unshipRequests = () => db.prepare('SELECT * FROM unship_requests ORDER BY id DESC').all().map((r) => ({
-    id: r.id, orderId: r.order_id, boxes: JSON.parse(r.boxes), by: r.by, at: r.at, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at, note: r.note, reason: r.reason, place: r.place, seqs: JSON.parse(r.seqs),
+    id: r.id, orderId: r.order_id, boxes: JSON.parse(r.boxes), by: r.by, at: r.at, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at, note: r.note, reason: r.reason, place: r.place, seqs: JSON.parse(r.seqs), boxCounted: r.box_counted ? r.box_counted === 'yes' : null,
   }));
   function move(itemId, change, reason) {
     db.prepare('UPDATE items SET stock = stock + ? WHERE id = ?').run(change, itemId);
@@ -540,7 +573,7 @@ function createEnclosures({ file, config, now = () => new Date() }) {
   seed();
 
   return { items: stockList, item, saveItem, setStock, submitItemCount, decideItemCount, itemCounts, rules, saveRule, toggleRule, assign, view, setManual, resetManual,
-    cardSteps, addToSteps, check, ship, shipConfirmed, connectShipping, PLACES, unship, decideUnship, unshipRequests, applyWorkState, held, digestLines, close: () => db.close() };
+    cardSteps, addToSteps, check, ship, shipConfirmed, connectShipping, PLACES, unship, decideUnship, unshipRequests, openUndos, applyWorkState, held, digestLines, close: () => db.close() };
 }
 
 module.exports = { createEnclosures, isGift, UserError, Blocked, CHANNELS };

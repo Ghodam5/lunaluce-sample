@@ -255,7 +255,13 @@ test('届け先が変わって金額の有無が変わったら、納品書は�
   s.store.assign({ ...samples[0], recipient: { name: '別の人', address: '別の町' } });
   assert.throws(() => s.store.ship(s.shop, { checked: before }), /納品書/);
   const { isGift } = require('./enclosure.cjs');
-  assert.equal(isGift({ name: '山田 花子', phone: '090-1111-2222' }, { name: '山田花子', phone: '09011112222' }), false);
+  const me = { name: '山田 花子', postal: '000-0000', address: '見本市1-1', phone: '090-1111-2222' };
+  const same = { name: '山田花子', postal: '0000000', address: '見本市１－１', phone: '09011112222' };
+  assert.equal(isGift(me, same), false);
+  assert.equal(isGift(me, { ...same, phone: '' }), false); // 電話だけは無くてもよい
+  for (const k of ['name', 'postal', 'address']) assert.equal(isGift(me, { ...same, [k]: '' }), null, k); // 足りなければ分からない
+  assert.equal(isGift({ name: '山田花子' }, { name: '山田花子' }), null);
+  assert.equal(isGift(me, { name: '山田花子', address: '別の町' }), true); // 1つでも違えばギフト
 });
 
 test('分けた注文の金額：箱ごとの計と、最初の箱に注文の合計', (t) => {
@@ -334,21 +340,28 @@ test('封入物の数え直しと最初の数は、別の管理者が承認す�
   assert.equal(s.store.item(card).stock, 89);
 });
 
-test('取り消しの申請の後に数え直した物は、二重に戻さない', (t) => {
+test('取り消しを待つ間は数え直せない。箱の中身も数えた物は、二重に戻さない', (t) => {
   const s = setup(t);
   const boss = { by: 'yoshi', role: 'admin', approve: true };
   const card = s.byName('お礼カード').id;
   s.store.setStock(card, 100);
   s.store.ship(s.yahoo, { checked: s.all(s.yahoo) });
-  s.store.unship(s.yahoo, { by: 'hanako' });
   s.clock.at = new Date('2026-12-22T02:00:00Z');
-  const c = s.store.submitItemCount(card, 100, { by: 'taro' });
+  const first = s.store.submitItemCount(card, 100, { by: 'taro' });
+  s.store.unship(s.yahoo, { by: 'hanako' });
   const [r] = s.store.unshipRequests();
-  assert.throws(() => s.store.decideUnship(r.id, boss), /先に承認か却下/);
-  s.store.decideItemCount(c, boss);
-  s.store.decideUnship(r.id, boss);
+  assert.throws(() => s.store.decideUnship(r.id, boss), /先に数え直しを却下/);
+  assert.throws(() => s.store.decideItemCount(first, boss), /取り消しを待っている箱/);
+  s.store.decideItemCount(first, { ...boss, approve: false });
+  assert.throws(() => s.store.submitItemCount(card, 100, { by: 'taro' }), /取り消しを待っている箱/);
+  s.store.decideUnship(r.id, { ...boss, approve: false }); // 取り消しを却下すれば数えられる
+  s.store.decideItemCount(s.store.submitItemCount(card, 100, { by: 'taro' }), boss);
+  s.store.unship(s.yahoo, { by: 'hanako' });
+  r.id = s.store.unshipRequests()[0].id;
+  assert.throws(() => s.store.decideUnship(r.id, boss), /この箱の中身も数えたか/);
+  s.store.decideUnship(r.id, { ...boss, boxCounted: true });
   assert.equal(s.store.item(card).stock, 100);
-  assert.match(s.store.unshipRequests()[0].note, /数え直した/);
+  assert.match(s.store.unshipRequests()[0].note, /箱の中身が入っている/);
 });
 
 test('画面：取り消しの申請と承認。承認の欄は管理者の別の人にだけ出る', async (t) => {
@@ -363,8 +376,8 @@ test('画面：取り消しの申請と承認。承認の欄は管理者の別�
   const post = async (p, body, user, role) => (await fetch(base + p, { method: 'POST', redirect: 'manual', headers: { ...as(user, role), origin: base }, body: new URLSearchParams(body) })).status;
   const view = async (p, user, role) => (await fetch(base + p, { headers: as(user, role) })).text();
   assert.match(await view(`/order?id=${s.yahoo}`, 'hanako'), /箱1の取り消しを申請/);
-  assert.equal(await post('/unship', { order: s.yahoo, box: '1' }, 'hanako'), 303);
   assert.equal(await post('/stock', { id: s.byName('お礼カード').id, stock: '5' }, 'hanako'), 303);
+  assert.equal(await post('/unship', { order: s.yahoo, box: '1' }, 'hanako'), 303);
   assert.ok(!(await view('/', 'taro')).includes('承認して'));
   const page = await view('/', 'yoshi', 'admin');
   assert.ok(page.includes('承認して取り消す') && page.includes('承認して残りを変える'));
@@ -376,4 +389,15 @@ test('画面：取り消しの申請と承認。承認の欄は管理者の別�
   assert.equal(await post('/count/decide', { id: c.id, decision: 'reject' }, 'yoshi', 'admin'), 303);
   assert.equal(await post('/unship/decide', { id: u.id, decision: 'approve' }, 'yoshi', 'admin'), 303);
   assert.equal(s.byName('お礼カード').stock, 100);
+});
+
+test('届け先の住所が足りない注文は、名前が同じでも、箱の納品書に金額を載せない', (t) => {
+  const s = setup(t);
+  const { buyer } = samples[0];
+  for (const [i, recipient] of [{ name: buyer.name }, { ...buyer, postal: '' }, { ...buyer, address: undefined }].entries()) {
+    s.store.assign({ ...samples[0], id: `LACK-${i}`, recipient });
+    const v = s.store.view(`LACK-${i}`);
+    assert.deepEqual([v.gift, v.priced, v.total], [null, false, null]);
+    assert.match(v.warnings.join(), /足りないので、納品書に金額を載せません/);
+  }
 });

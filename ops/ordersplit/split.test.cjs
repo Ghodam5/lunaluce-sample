@@ -91,3 +91,11 @@ test('a wrong or reused tracking number writes nothing', () => {
   throws(() => s.importTracking([plan], [{ ref: '1001', tracking: '111122223333' }, { ref: '1001-2', tracking: '111122223333' }]), /同じ伝票番号/);
   assert.equal(plan.parcels[0].tracking.length, 0);
 });
+
+test('代引きは書き方が違っても分けられない。分からない支払方法は人が確認する', () => {
+  const at = (paymentMethod) => () => cut(start(), [{ lineId: '1', quantity: 1 }], {}, config, { ...order, paymentMethod });
+  for (const name of ['代金引換', '代引き', '代引', '代引換', '代金引換（ヤマト）', 'ヤマト代金引き換え', ' 代 引 き ', 'COD', 'cod', 'cash_on_delivery', 'クレジットカード（代引き）']) throws(at(name), /代金引換の注文は分けられない/);
+  for (const name of [undefined, '', 'その他', '店頭払い', 'CODE決済']) throws(at(name), /分からない/);
+  for (const name of ['クレジットカード', '銀行振込（テスト）', 'ＰａｙＰａｙ', 'Amazon Pay', 'NP後払い', 'コンビニ決済', 'card', 'credit_card', 'bank_transfer', 'deferred']) assert.equal(at(name)().parcels.length, 2, name);
+  assert.equal(cut(start(), [{ lineId: '1', quantity: 1 }], {}, { ...config, allowCashOnDelivery: true }, { ...order, paymentMethod: '代引き' }).parcels.length, 2);
+});

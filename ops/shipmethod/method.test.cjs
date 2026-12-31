@@ -112,3 +112,16 @@ test('name items sent later get their own method', () => {
   const sent = s.markExported(plan, [1], { at: 'T' });
   assert.deepEqual(m.choose(o, sent, config).map((r) => r.state), ['locked', 'ok']);
 });
+
+test('代引きは書き方が違ってもネコポスにしない。分からない支払方法は要確認', () => {
+  for (const paymentMethod of ['代引き', '代金引換（ヤマト）', 'COD']) {
+    const r = run(order([['n', 1]], { paymentMethod }));
+    assert.deepEqual([r.state, r.boxes[0].method], ['ok', '宅急便'], paymentMethod);
+    assert.equal(run(order([['p', 81]], { paymentMethod })).state, 'manual', paymentMethod); // 2箱になる代引き
+  }
+  for (const paymentMethod of [undefined, '', 'その他']) {
+    const r = run(order([['n', 1]], { paymentMethod }));
+    assert.deepEqual([r.state, r.boxes.length], ['manual', 0]);
+    assert.match(r.problems[0], /支払方法/);
+  }
+});

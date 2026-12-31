@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createShipConfirm } = require('./confirm.cjs');
-const { createEnclosures } = require('../enclosure/enclosure.cjs');
+const { createEnclosures, UserError } = require('../enclosure/enclosure.cjs');
 const { makeServer } = require('../enclosure/server.cjs');
 const { createStock } = require('../stock/stock.cjs');
 
@@ -18,7 +18,8 @@ function setup(t) {
   const s = { dir, clock };
   s.openEnclosures = () => createEnclosures({ file: path.join(dir, 'e.db'), config: require('../enclosure/config.json'), now });
   s.openStock = () => createStock({ file: path.join(dir, 's.db'), config: require('../stock/config.json'), now });
-  s.openConfirm = (enclosures = s.enclosures, stock = s.stock) => createShipConfirm({ file: path.join(dir, 'c.db'), enclosures, stock, now });
+  s.openConfirm = (enclosures = s.enclosures, stock = s.stock) => createShipConfirm({ file: path.join(dir, 'c.db'), enclosures, stock, now, canShip: (id, box) => s.canShip(id, box) });
+  s.canShip = () => true; // 受注側の判定の代わり
   s.enclosures = s.openEnclosures();
   s.stock = s.openStock();
   s.confirm = s.openConfirm();
@@ -244,20 +245,21 @@ test('材料の表を変えても、戻すのは出した時に減らした数',
   assert.equal(s.cup('stock'), 19);
 });
 
-test('棚卸し：申請の後の承認待ちは先に決める。数え直した物は足さない。申請の前に数えた物は足す', (t) => {
+test('棚卸し：取り消しを待つ間は、数えた結果の確定を止める。終われば数えられ、その後の出荷には響かない', (t) => {
   const s = setup(t);
   const { id } = s.stock.materials().find((m) => m.code === 'CUP');
   const count = (n) => s.stock.submitCount({ [id]: n }, { reason: '見本', by: 'hanako' });
   s.press(1);
   s.stock.decideCount(count(15), { by: 'yoshi', role: 'admin', approve: true });
-  s.ask();
   const c = count(19);
-  assert.throws(() => s.approve(), /棚卸しがあります/);
+  s.ask();
+  assert.throws(() => s.approve(), /承認待ちの棚卸しがあります/);
   assert.deepEqual([s.state(), s.request().status], [[15, 9, 1], 'pending']); // 何も始めていない
-  s.stock.decideCount(c, { by: 'yoshi', role: 'admin', approve: true });
-  s.approve();
+  assert.throws(() => s.stock.decideCount(c, { by: 'yoshi', role: 'admin', approve: true }), /取り消しを待っている箱/);
+  s.stock.decideCount(c, { by: 'yoshi', role: 'admin', approve: false });
+  s.approve({ boxCounted: false }); // 最後に承認された15個は、箱の中身を数えていない
+  s.stock.decideCount(count(19), { by: 'yoshi', role: 'admin', approve: true }); // 取り消しの後は数えられる
   assert.deepEqual(s.state(), [19, 10, 0]);
-  assert.match(s.request().note, /棚卸し済み/);
   s.press(1);
   s.ask({ seq: 2 }); s.approve();
   assert.deepEqual(s.state(), [19, 10, 0]);
@@ -328,5 +330,174 @@ test('前の版のファイルを開いても、確定済みの箱を取り消�
   assert.deepEqual([s.state(), s.request().status], [[15, 9, 1], 'pending']);
   s.press(2); // 新しい版で出した箱は戻せる
   s.ask({ box: 2 }); s.approve();
+  assert.deepEqual(s.state(), [15, 9, 1]);
+});
+
+// 出荷の前は19個、箱1は4個。取り消した後の正しい数は、いつ、どう数えても19個。
+for (const when of ['申請の前', '申請の後']) for (const boxCounted of [false, true]) {
+  test(`棚卸し：${when}に、箱の中身を${boxCounted ? '入れて' : '入れずに'}数えても、取り消した後は19個`, (t) => {
+    const s = setup(t);
+    const { id } = s.stock.materials().find((m) => m.code === 'CUP');
+    const count = () => s.stock.decideCount(s.stock.submitCount({ [id]: boxCounted ? 19 : 15 }, { reason: '見本', by: 'hanako' }), { by: 'yoshi', role: 'admin', approve: true });
+    s.press(1);
+    if (when === '申請の前') count();
+    s.ask();
+    if (when === '申請の後') { // 取り消しの部品とつながっていない別の在庫画面から数えた時も、数は合う
+      const other = s.openStock();
+      const c = other.submitCount({ [id]: boxCounted ? 19 : 15 }, { reason: '見本', by: 'hanako' });
+      other.decideCount(c, { by: 'yoshi', role: 'admin', approve: true });
+      other.close();
+    }
+    assert.throws(() => s.approve(), (e) => e.need === 'boxCounted' && /この箱の中身も数えたか/.test(e.message));
+    assert.throws(() => s.approve({ boxCounted: 'yes' }), /この箱の中身も数えたか/); // true か false だけ
+    assert.deepEqual([s.request().status, s.request().boxCounted, s.confirm.list().length], ['pending', null, 1]); // 何も始めていない
+    s.approve({ boxCounted });
+    assert.deepEqual([s.state(), s.request().boxCounted], [[19, 10, 0], boxCounted]);
+    s.approve({ boxCounted: !boxCounted }); // 承認の再送で答えを変えても動かない
+    assert.deepEqual(s.state(), [19, 10, 0]);
+  });
+}
+
+test('棚卸し：封入物の数え直しも、箱の中身を数えたかで戻す数が変わる', (t) => {
+  for (const boxCounted of [false, true]) {
+    const s = setup(t);
+    s.press(1);
+    s.enclosures.decideItemCount(s.enclosures.submitItemCount(s.card, boxCounted ? 10 : 9, { by: 'hanako' }), { by: 'yoshi', role: 'admin', approve: true });
+    s.ask();
+    assert.throws(() => s.approve(), (e) => e.need === 'boxCounted');
+    s.approve({ boxCounted });
+    assert.deepEqual(s.state(), [19, 10, 0]);
+  }
+});
+
+test('棚卸し：出荷より前に数えた物や、別の材料の棚卸しでは聞かない', (t) => {
+  const s = setup(t);
+  const { id } = s.stock.materials().find((m) => m.code === 'CUP');
+  const seal = s.stock.materials().find((m) => m.code === 'SEAL').id;
+  const count = (counts) => s.stock.decideCount(s.stock.submitCount(counts, { reason: '見本', by: 'hanako' }), { by: 'yoshi', role: 'admin', approve: true });
+  count({ [id]: 19 });
+  s.press(1);
+  count({ [seal]: 40 });
+  s.ask(); s.approve();
+  assert.deepEqual(s.state(), [19, 10, 0]);
+});
+
+test('棚卸しの答えは、途中で止まっても残り、再起動で続きに使う', (t) => {
+  for (const boxCounted of [false, true]) {
+    const s = setup(t);
+    const { id } = s.stock.materials().find((m) => m.code === 'CUP');
+    s.press(1);
+    s.stock.decideCount(s.stock.submitCount({ [id]: boxCounted ? 19 : 15 }, { reason: '見本', by: 'hanako' }), { by: 'yoshi', role: 'admin', approve: true });
+    s.ask();
+    const real = s.stock.unshipped;
+    s.stock.unshipped = () => { throw new Error('停電'); };
+    assert.throws(() => s.approve({ boxCounted }), /停電/);
+    assert.equal(s.request().status, 'correcting');
+    s.stock.unshipped = real;
+    s.restart();
+    assert.deepEqual([s.request().status, s.state()], ['approved', [19, 10, 0]]);
+  }
+});
+
+test('OMSの入口と画面から：棚卸しをした時だけ、箱の中身を数えたかを聞く', async (t) => {
+  const s = setup(t);
+  const call = await api(t, s);
+  const { id } = s.stock.materials().find((m) => m.code === 'CUP');
+  s.press(1);
+  s.stock.decideCount(s.stock.submitCount({ [id]: 15 }, { reason: '見本', by: 'hanako' }), { by: 'yoshi', role: 'admin', approve: true });
+  s.ask();
+  const r = await call('/api/unship/decide', { id: s.request().id, ...s.boss });
+  assert.deepEqual([r.status, r.need], [400, 'boxCounted']);
+  assert.equal((await call('/api/unship/decide', { id: s.request().id, ...s.boss, boxCounted: false })).decided, true);
+  assert.deepEqual(s.state(), [19, 10, 0]);
+});
+
+test('出荷してよいかの判定：true の時だけ確定する。だめな時は何も動かず、理由が出る', (t) => {
+  const s = setup(t);
+  const checked = s.checked(1);
+  for (const [answer, message] of [['受注が取り消されています', /受注が取り消されています/], [false, /確かめられません/], [undefined, /確かめられません/], [Promise.resolve(true), /確かめられません/]]) {
+    s.canShip = () => answer;
+    assert.throws(() => s.press(1, { checked }), (e) => e instanceof UserError && message.test(e.message));
+  }
+  assert.deepEqual([s.state(), s.confirm.history('T1')], [[19, 10, 0], []]);
+  const asked = [];
+  s.canShip = (...a) => { asked.push(a); return true; };
+  s.press(1);
+  assert.deepEqual([asked, s.state()], [[['T1', 1]], [15, 9, 1]]);
+  s.canShip = () => '受注が取り消されています';
+  assert.deepEqual(s.press(1), { added: false }); // もう出した箱の押し直しは、何も変えない
+  assert.throws(() => s.press(2), /受注が取り消されています/);
+  assert.deepEqual(s.state(), [15, 9, 1]);
+  const bare = createShipConfirm({ file: ':memory:', enclosures: s.enclosures, stock: s.stock });
+  assert.throws(() => bare.confirm('T1', { box: 2, checked: s.checked(2), by: 'hanako', yamatoReceived: true }), /判定.*つながっていない/);
+  bare.close();
+});
+
+test('途中で止まった確定の続きは、その後で注文が取り消されても最後まで記録する', (t) => {
+  const s = setup(t);
+  const real = s.stock.shipped;
+  s.stock.shipped = () => { throw new Error('停電'); };
+  assert.throws(() => s.press(1), /停電/);
+  s.stock.shipped = real;
+  s.canShip = () => '受注が取り消されています';
+  s.press(1);
+  assert.deepEqual(s.state(), [15, 9, 1]);
+});
+
+test('確定できない理由は、全部、画面に出せる形で返る', (t) => {
+  const s = setup(t);
+  for (const [how, message] of [[{ yamatoReceived: false }, /半券/], [{ by: '' }, /担当者/], [{ box: undefined }, /どの箱/], [{ box: 9 }, /その箱はありません/], [{ checked: [] }, /出荷できません/]]) {
+    assert.throws(() => s.press(1, how), (e) => e instanceof UserError && message.test(e.message));
+  }
+  assert.deepEqual(s.state(), [19, 10, 0]);
+});
+
+test('お店のコードを変えた注文は、取り込み直すまで確定できない', (t) => {
+  const s = setup(t);
+  s.stock.saveProduct({ code: 'NEW', name: '別の完成品', parts: [{ material: 'CUP', qty: 1 }] });
+  s.stock.decideCodeChange(s.stock.requestCodeChange({ channel: 'shop', sku: 'CUPS', product: 'NEW', reason: 'つなぎ間違い', by: 'hanako' }), { by: 'yoshi', role: 'admin', approve: true });
+  assert.throws(() => s.press(1), /取り込み直して/);
+  assert.deepEqual(s.state(), [19, 10, 0]);
+  s.stock.order({ id: 'T1', channel: 'shop', lines: [{ sku: 'CUPS', quantity: 10 }] });
+  s.press(1);
+  assert.deepEqual(s.state(), [15, 9, 1]);
+});
+
+test('棚卸し：取り消しの申請中と訂正の途中は、その箱に入っている物だけ数えられない', (t) => {
+  const s = setup(t);
+  const id = (code) => s.stock.materials().find((m) => m.code === code).id;
+  const count = (code, n) => s.stock.submitCount({ [id(code)]: n }, { reason: '見本', by: 'hanako' });
+  const other = s.enclosures.saveItem({ name: '別のカード', channels: ['shop'], stock: 5, low: 0 }, { opening: true });
+  s.press(1);
+  s.ask();
+  const stopped = () => {
+    assert.throws(() => count('CUP', 15), (e) => /見本の完成品は、出荷の取り消しを待っている箱（T1）/.test(e.message));
+    assert.throws(() => s.enclosures.submitItemCount(s.card, 9, { by: 'hanako' }), /見本のカード.*取り消しを待っている箱/);
+  };
+  stopped();
+  s.stock.decideCount(count('SEAL', 40), { by: 'yoshi', role: 'admin', approve: true });
+  s.enclosures.decideItemCount(s.enclosures.submitItemCount(other, 4, { by: 'hanako' }), { by: 'yoshi', role: 'admin', approve: true });
+  const real = s.stock.unshipped;
+  s.stock.unshipped = () => { throw new Error('停電'); };
+  assert.throws(() => s.approve(), /停電/);
+  stopped(); // correcting
+  s.stock.unshipped = real;
+  s.approve();
+  assert.deepEqual(s.state(), [19, 10, 0]);
+  s.stock.decideCount(count('CUP', 19), { by: 'yoshi', role: 'admin', approve: true });
+  s.enclosures.submitItemCount(s.card, 10, { by: 'hanako' });
+  assert.deepEqual(s.state(), [19, 10, 0]);
+});
+
+test('棚卸し：却下した後と、引き渡した箱・場所が分からない箱の保留中は、数えられる', (t) => {
+  const s = setup(t);
+  const { id } = s.stock.materials().find((m) => m.code === 'CUP');
+  const count = () => { const c = s.stock.submitCount({ [id]: 15 }, { reason: '見本', by: 'hanako' }); s.stock.decideCount(c, { by: 'yoshi', role: 'admin', approve: true }); };
+  s.press(1);
+  s.ask();
+  assert.throws(count, /取り消しを待っている箱/);
+  s.approve({ approve: false });
+  count();
+  for (const place of ['handed', 'unknown']) { s.ask({ place }); count(); s.approve({ approve: false }); }
   assert.deepEqual(s.state(), [15, 9, 1]);
 });

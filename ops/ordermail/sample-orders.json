@@ -2,6 +2,7 @@
   "orders": [
     {
       "id": "9001",
+      "paymentMethod": "銀行振込",
       "number": "00009001",
       "channel": "shop",
       "purchaseCount": 2,
@@ -43,6 +44,7 @@
     },
     {
       "id": "9002",
+      "paymentMethod": "銀行振込",
       "number": "00009002",
       "channel": "shop",
       "purchaseCount": 1,
@@ -66,6 +68,7 @@
     },
     {
       "id": "9003",
+      "paymentMethod": "銀行振込",
       "number": "00009003",
       "channel": "shop",
       "buyer": {
@@ -88,6 +91,7 @@
     },
     {
       "id": "9004",
+      "paymentMethod": "銀行振込",
       "number": "00009004",
       "channel": "rakuten",
       "buyer": {
@@ -110,6 +114,7 @@
     },
     {
       "id": "9005",
+      "paymentMethod": "銀行振込",
       "number": "00009005",
       "channel": "shop",
       "cancelled": true,
@@ -133,6 +138,7 @@
     },
     {
       "id": "9006",
+      "paymentMethod": "銀行振込",
       "number": "00009006",
       "channel": "shop",
       "hold": true,
@@ -156,6 +162,7 @@
     },
     {
       "id": "9007",
+      "paymentMethod": "銀行振込",
       "number": "00009007",
       "channel": "shop",
       "buyer": {
@@ -178,6 +185,7 @@
     },
     {
       "id": "9008",
+      "paymentMethod": "銀行振込",
       "number": "00009008",
       "channel": "shop",
       "orderedAt": "2027-03-30T10:00:00+09:00",
@@ -209,6 +217,7 @@
     },
     {
       "id": "9009",
+      "paymentMethod": "銀行振込",
       "number": "00009009",
       "channel": "shop",
       "orderedAt": "2027-03-30T10:00:00+09:00",
@@ -232,6 +241,7 @@
     },
     {
       "id": "9010",
+      "paymentMethod": "銀行振込",
       "number": "00009010",
       "channel": "shop",
       "orderedAt": "2027-03-30T10:00:00+09:00",
@@ -255,6 +265,7 @@
     },
     {
       "id": "9011",
+      "paymentMethod": "銀行振込",
       "number": "00009011",
       "channel": "shop",
       "orderedAt": "2027-03-30T10:00:00+09:00",
@@ -278,6 +289,7 @@
     },
     {
       "id": "9012",
+      "paymentMethod": "銀行振込",
       "number": "00009012",
       "channel": "shop",
       "orderedAt": "2027-03-30T10:00:00+09:00",
@@ -309,6 +321,7 @@
     },
     {
       "id": "9013",
+      "paymentMethod": "銀行振込",
       "number": "00009013",
       "channel": "shop",
       "purchaseCount": 2,
