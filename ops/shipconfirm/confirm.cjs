@@ -2,7 +2,7 @@
 // 出荷確定（発送ボタン）。ヤマトが送り状を読み取り、半券を受け取ったのを確かめて押す。
 // 箱のチェックが終わっていない箱は確定できない。在庫が動くのも、発送メールの下書きも、ここから一度だけ。
 const { DatabaseSync } = require('node:sqlite');
-const { UserError } = require('../enclosure/enclosure.cjs');
+const { UserError, Blocked } = require('../enclosure/enclosure.cjs');
 const { UserError: StockError } = require('../stock/stock.cjs');
 
 // canShip(注文番号, 箱) は、今その箱を出してよいかの判定（受注の取り消し・保留・決済など。OMSの受注側が渡す）。
@@ -13,6 +13,8 @@ function createShipConfirm({ file, enclosures, stock = null, canShip = null, now
   db.exec(`PRAGMA busy_timeout=3000;
     CREATE TABLE IF NOT EXISTS confirmations (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, seq INTEGER NOT NULL, shipped_at TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY(order_id, parcel, seq)) STRICT;
     CREATE TABLE IF NOT EXISTS undone (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, seq INTEGER NOT NULL, request INTEGER NOT NULL, reason TEXT NOT NULL, requested_by TEXT NOT NULL, requested_at TEXT NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT NOT NULL, PRIMARY KEY(order_id, parcel, seq)) STRICT;
+    CREATE TABLE IF NOT EXISTS finished (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(order_id, parcel, seq)) STRICT;
+    CREATE TABLE IF NOT EXISTS packed (order_id TEXT NOT NULL, parcel INTEGER NOT NULL, seq INTEGER NOT NULL, steps TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(order_id, parcel)) STRICT;
     CREATE TABLE IF NOT EXISTS drafts (key TEXT PRIMARY KEY, tracking TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS undone_drafts (key TEXT NOT NULL, tracking TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, request INTEGER NOT NULL) STRICT;`);
   // 前の版の記録（1箱1件）は、1回目の出荷として写す。
@@ -33,11 +35,32 @@ function createShipConfirm({ file, enclosures, stock = null, canShip = null, now
   const runOf = (no, seq) => (seq > 1 ? `box-${no}-r${seq}` : `box-${no}`);
 
   const asUser = (work) => { try { return work(); } catch (e) { throw e instanceof StockError ? new UserError(e.message, { need: e.need }) : e; } };
-  function allow(orderId, box) {
-    if (!canShip) throw new UserError('出荷してよいかの判定（受注の取り消し・決済）とつながっていないので、出荷を確定できません');
+  // 今その箱を出せない理由。出せるなら空。画面と確定の両方が、これだけを見る。
+  function stopReason(orderId, box) {
+    if (!canShip) return '出荷してよいかの判定（受注の取り消し・決済）とつながっていないので、出荷を確定できません';
     const answer = canShip(orderId, box);
-    if (answer !== true) throw new UserError(`この注文は出荷できません：${typeof answer === 'string' && answer ? answer : '出荷してよいか確かめられません'}`);
-    if (stock?.needsReimport(orderId)) throw new UserError('お店のコードを変えた後、まだ取り込み直していない注文です。取り込み直してから確定してください');
+    if (answer !== true) return `この注文は出荷できません：${typeof answer === 'string' && answer ? answer : '出荷してよいか確かめられません'}`;
+    if (stock?.needsReimport(orderId)) return 'お店のコードを変えた後、まだ取り込み直していない注文です。取り込み直してから確定してください';
+    return '';
+  }
+  const boxOf = (orderId, no) => enclosures.view(orderId).boxes.find((b) => b.no === no);
+
+  // 箱チェック完了（発送準備完了）の記録。在庫も発送の状態も動かない。
+  function pack(orderId, { box, checked = [], by } = {}) {
+    if (!Number.isInteger(box)) throw new UserError('どの箱かを指定してください');
+    if (!by) throw new UserError('担当者の名前を入れてください');
+    const { ok, missing } = enclosures.check(orderId, { box, checked });
+    if (!ok) throw new Blocked(missing, '箱チェックが終わっていない');
+    const { seq, shipped } = boxOf(orderId, box);
+    if (shipped) throw new UserError('この箱は出荷済みです');
+    db.prepare('INSERT OR REPLACE INTO packed VALUES (?,?,?,?,?,?)').run(orderId, box, seq, JSON.stringify(checked), by, now().toISOString());
+  }
+  // valid が false なら、チェックの後で中身が変わったか、出荷が取り消された（seq が今の箱と違う）。
+  function packed(orderId, box) {
+    const row = db.prepare('SELECT * FROM packed WHERE order_id = ? AND parcel = ?').get(orderId, box);
+    if (!row) return null;
+    const checked = JSON.parse(row.steps);
+    return { by: row.by, at: row.at, seq: row.seq, checked, valid: enclosures.check(orderId, { box, checked }).ok };
   }
 
   // checked はチェック済みの工程 id。途中で止まっても、同じ操作をもう一度すれば続きからになる。
@@ -46,15 +69,19 @@ function createShipConfirm({ file, enclosures, stock = null, canShip = null, now
     if (!by) throw new UserError('担当者の名前を入れてください');
     if (yamatoReceived !== true) throw new UserError('ヤマトの読み取りと半券の受け取りを確かめてから押してください');
     // もう出した箱は判定し直さない（途中で止まった確定の続きを、残さず記録するため）。
-    if (!enclosures.view(orderId).boxes.find((b) => b.no === box)?.shipped) allow(orderId, box);
+    const stop = boxOf(orderId, box)?.shipped ? '' : stopReason(orderId, box);
+    if (stop) throw new UserError(stop);
     const { seq } = enclosures.shipConfirmed(orderId, { box, checked }); // チェック不足と、取り消しの途中はここで止まる。出荷済みなら何もしない
     const added = db.prepare('INSERT OR IGNORE INTO confirmations VALUES (?,?,?,?,?)').run(orderId, box, seq, now().toISOString(), by).changes === 1;
     if (isUndone(orderId, box, seq)) throw new UserError('この出荷確定は取り消されています。箱をチェックし直してください');
     // 制作しない完成品・梱包箱は、この箱で出した分だけ減らす。名入れ材料は減らさない（制作の記録で減らす）。
     const view = enclosures.view(orderId);
     asUser(() => stock?.shipped(orderId, { run: runOf(box, seq), channel: view.channel, lines: view.boxes.find((b) => b.no === box).skus }));
+    db.prepare('INSERT OR IGNORE INTO finished VALUES (?,?,?)').run(orderId, box, seq);
     return { added };
   }
+  // 封入物・確定の記録・在庫の3つとも終わったか。出荷済みなのに false の箱は、confirm をもう一度呼ぶと続きをする。
+  const isFinished = (orderId, no, seq) => Boolean(db.prepare('SELECT 1 FROM finished WHERE order_id = ? AND parcel = ? AND seq = ?').get(orderId, no, seq));
 
   // 出荷の取り消し。申請と承認は封入物の側（unship / decideUnship）にあり、承認された箱だけがここに来る。
   // u = { request, orderId, boxes: [{ no, seq }], reason, by, at, approvedBy, approvedAt, boxCounted }。途中で止まったら、同じ u でもう一度呼ばれる。
@@ -105,7 +132,7 @@ function createShipConfirm({ file, enclosures, stock = null, canShip = null, now
 
   const release = stock?.connectUndos(() => enclosures.openUndos().flatMap((u) => u.boxes.map((b) => ({ orderId: u.orderId, run: runOf(b.no, b.seq) }))));
   const disconnect = enclosures.connectShipping(link); // 途中で止まっていた取り消しがあれば、ここで続きをする
-  return { confirm, list, history, saveDrafts, drafts, undoneDrafts, close: () => { release?.(); disconnect(); db.close(); } };
+  return { pack, packed, stopReason, isFinished, confirm, list, history, saveDrafts, drafts, undoneDrafts, close: () => { release?.(); disconnect(); db.close(); } };
 }
 
 module.exports = { createShipConfirm };
